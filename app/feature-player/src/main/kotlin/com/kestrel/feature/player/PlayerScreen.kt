@@ -493,6 +493,8 @@ fun PlayerScreen(
     }
     var tvSeekToastText by remember { mutableStateOf<String?>(null) }
     var tvSeekToastJob by remember { mutableStateOf<Job?>(null) }
+    val internalEngineStore = remember(context) { InternalPlayerEngineStore.get(context) }
+    val internalPlayerEngine by internalEngineStore.engine.collectAsStateWithLifecycle()
     val pinchToZoomEnabled by internalEngineStore.pinchToZoomEnabled.collectAsStateWithLifecycle()
     var videoZoomScale by remember(session.selectedSource.id, session.selectedEpisode?.id) { mutableFloatStateOf(1f) }
     var videoPanOffset by remember(session.selectedSource.id, session.selectedEpisode?.id) { mutableStateOf(Offset.Zero) }
@@ -611,8 +613,6 @@ fun PlayerScreen(
     val latestSheetMode by rememberUpdatedState(sheetMode)
     val latestFormatFallbackMode by rememberUpdatedState(formatFallbackMode)
     val latestFirstFormatError by rememberUpdatedState(firstFormatError)
-    val internalEngineStore = remember(context) { InternalPlayerEngineStore.get(context) }
-    val internalPlayerEngine by internalEngineStore.engine.collectAsStateWithLifecycle()
     val pendingEngineResumePosRef = remember { longArrayOf(0L) }
     var forceSurfaceView by remember(session.selectedSource.id, cinemaConfig.frameCompositor, internalPlayerEngine) {
         mutableStateOf(
