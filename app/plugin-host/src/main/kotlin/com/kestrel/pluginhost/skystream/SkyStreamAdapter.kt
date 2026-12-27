@@ -317,13 +317,13 @@ class SkyStreamAdapter(
         getLinks(data = data, timeoutMs = 45_000L)
 
     override suspend fun getLinks(data: String, timeoutMs: Long): Result<ResolvedLinks> =
-        sandbox.execute(pluginId = pluginId, timeoutMs = timeoutMs.coerceAtLeast(10_000L)) {
+        sandbox.execute(pluginId = pluginId, timeoutMs = timeoutMs.coerceIn(18_000L, 45_000L)) {
             val arr: JSONArray = if (data.startsWith(INLINE_STREAMS_PREFIX)) {
                 val b64 = data.removePrefix(INLINE_STREAMS_PREFIX)
                 val decoded = String(Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
                 JSONArray(decoded)
             } else {
-                val innerTimeout = (timeoutMs - 2_000L).coerceAtLeast(8_000L)
+                val innerTimeout = (timeoutMs.coerceIn(18_000L, 45_000L) - 2_000L).coerceAtLeast(15_000L)
                 val out = engine.loadStreams(
                     pluginId = pluginId,
                     packageName = plugin.internalName,
@@ -339,9 +339,10 @@ class SkyStreamAdapter(
             val allSubtitles = mutableListOf<SubtitleTrack>()
 
             for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
+                runCatching {
+                val o = arr.optJSONObject(i) ?: return@runCatching
                 val rawStreamUrlRaw = o.optString("url").trim()
-                if (rawStreamUrlRaw.isBlank()) continue
+                if (rawStreamUrlRaw.isBlank()) return@runCatching
                 val rawStreamUrl = if (rawStreamUrlRaw.startsWith("//")) "https:$rawStreamUrlRaw" else rawStreamUrlRaw
                 val headers = parseHeaders(o.optJSONObject("headers"))
                 val streamUrl = engine.resolveMagicUrl(rawStreamUrl, headers)
@@ -380,6 +381,7 @@ class SkyStreamAdapter(
                         subtitles = subs
                     )
                 )
+                }
             }
 
             ResolvedLinks(

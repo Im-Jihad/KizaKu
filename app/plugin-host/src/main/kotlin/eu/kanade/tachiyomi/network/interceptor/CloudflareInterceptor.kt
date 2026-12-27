@@ -767,6 +767,9 @@ class CloudflareInterceptor(
 
     companion object {
         private val SKIP_HOSTS = setOf(
+            "127.0.0.1",
+            "localhost",
+            "::1",
             "dns.google",
             "1.1.1.1",
             "cloudflare-dns.com",
@@ -782,10 +785,10 @@ class CloudflareInterceptor(
             "api.introdb.app"
         )
         private const val WEBVIEW_WAIT_SECONDS = 20L
-        private const val MAX_WEBVIEW_WAITERS = 12
+        private const val MAX_WEBVIEW_WAITERS = 16
         private const val CHALLENGE_TIMEOUT_SECONDS = 18L
         private const val COOKIE_POLL_MS = 450L
-        private const val FAILED_HOST_COOLDOWN_MS = 30_000L
+        private const val FAILED_HOST_COOLDOWN_MS = 12_000L
         private val CHALLENGE_MARKERS = listOf(
             "cf-browser-verification",
             "cf_chl_opt",

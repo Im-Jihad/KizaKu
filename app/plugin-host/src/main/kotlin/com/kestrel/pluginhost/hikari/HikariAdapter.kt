@@ -225,7 +225,7 @@ class HikariAdapter(
     ): Result<ResolvedLinks> =
         sandbox.execute(
             pluginId = pluginId,
-            timeoutMs = timeoutMs.coerceIn(4_000L, 45_000L),
+            timeoutMs = timeoutMs.coerceIn(18_000L, 45_000L),
             maxRetries = 0
         ) {
             BackgroundThreadPriority.runWithElevatedPriority {
@@ -237,6 +237,7 @@ class HikariAdapter(
                 val seenSubKeys = HashSet<String>()
 
                 rawStreams.forEachIndexed { idx, s ->
+                    runCatching {
                     val subs = s.subtitles
                         .filter { it.url.isNotBlank() }
                         .map { sub ->
@@ -287,6 +288,7 @@ class HikariAdapter(
                             streams.add(mapped)
                             onStream(mapped)
                         }
+                    }
                     }
                 }
 

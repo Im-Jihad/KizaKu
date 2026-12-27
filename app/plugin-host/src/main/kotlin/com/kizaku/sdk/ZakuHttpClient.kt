@@ -1,5 +1,9 @@
 package com.kizaku.sdk
 
+import com.kestrel.core.network.DisguisedHlsMediaInterceptor
+import com.kestrel.core.network.KestrelCookieJar
+import com.kestrel.core.network.KestrelDohDns
+import com.kestrel.core.network.KestrelGlobalInterceptors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -14,9 +18,18 @@ class ZakuHttpClient(
     private val defaultUserAgent: String =
         "Mozilla/5.0 (Linux; Android 14; Kestrel) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 ) {
+    // Share the exact same DoH, CookieJar, Accept-Encoding sanitizer, disguised media sniffing,
+    // and automatic Cloudflare WebView bypass pipeline used by CloudStream & other runtimes.
     val okHttp: OkHttpClient = OkHttpClient.Builder()
+        .dns(KestrelDohDns)
+        .cookieJar(KestrelCookieJar)
+        .addInterceptor(KestrelGlobalInterceptors.acceptEncodingSanitizer)
+        .addInterceptor(DisguisedHlsMediaInterceptor)
+        .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()

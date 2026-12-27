@@ -52,9 +52,20 @@ class SkyLocalProxyService @Inject constructor(
     private val proxyOrder = ConcurrentLinkedQueue<String>()
 
     private val proxyClient: OkHttpClient by lazy {
+        // Dedicated HTTP/1.1 media dispatcher/pool matches PlayerScreen so proxied SkyStream
+        // HLS/MP4 streams never stall or hit HTTP/2 RST_STREAM drops mid-playback.
         okHttpClient.newBuilder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .dispatcher(
+                okhttp3.Dispatcher().apply {
+                    maxRequests = 32
+                    maxRequestsPerHost = 10
+                }
+            )
+            .connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
