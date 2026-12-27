@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PlayCircleOutline
@@ -51,12 +52,14 @@ import com.kestrel.domain.model.HomeDiscoverType
 enum class DiscoverCategory(val label: String) {
     MOVIES("Movies"),
     TV_SHOWS("TV shows"),
+    TV("TV"),
     ANIME("Anime"),
     FOR_YOU("For you");
 
     fun toHomeDiscoverType(): HomeDiscoverType = when (this) {
         MOVIES -> HomeDiscoverType.MOVIES
         TV_SHOWS -> HomeDiscoverType.TV_SHOWS
+        TV -> HomeDiscoverType.TV
         ANIME -> HomeDiscoverType.ANIME
         FOR_YOU -> HomeDiscoverType.FOR_YOU
     }
@@ -190,6 +193,19 @@ fun KestrelHomeDrawerContent(
         ) {
             onSelectCategory(
                 if (selectedCategory == DiscoverCategory.TV_SHOWS) null else DiscoverCategory.TV_SHOWS
+            )
+        }
+        DrawerNavItem(
+            icon = Icons.Outlined.LiveTv,
+            label = "TV",
+            selected = selectedCategory == DiscoverCategory.TV,
+            accent = accent,
+            onAccent = onAccent,
+            itemInk = itemInk,
+            iconInk = iconInk
+        ) {
+            onSelectCategory(
+                if (selectedCategory == DiscoverCategory.TV) null else DiscoverCategory.TV
             )
         }
         DrawerNavItem(

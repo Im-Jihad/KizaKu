@@ -1253,6 +1253,7 @@ class HomeViewModel @Inject constructor(
                     val typeMatches = when (type) {
                         HomeDiscoverType.MOVIES -> item.type == MediaType.MOVIE
                         HomeDiscoverType.TV_SHOWS -> item.type == MediaType.TV_SERIES
+                        HomeDiscoverType.TV -> item.type == MediaType.LIVE || item.type == MediaType.TV_SERIES
                         HomeDiscoverType.ANIME -> item.type == MediaType.ANIME || item.type == MediaType.OVA
                         HomeDiscoverType.FOR_YOU -> true
                     }
@@ -1267,6 +1268,7 @@ class HomeViewModel @Inject constructor(
                     when (type) {
                         HomeDiscoverType.MOVIES -> item.type == MediaType.MOVIE
                         HomeDiscoverType.TV_SHOWS -> item.type == MediaType.TV_SERIES
+                        HomeDiscoverType.TV -> item.type == MediaType.LIVE || item.type == MediaType.TV_SERIES
                         HomeDiscoverType.ANIME -> item.type == MediaType.ANIME || item.type == MediaType.OVA
                         HomeDiscoverType.FOR_YOU -> true
                     }

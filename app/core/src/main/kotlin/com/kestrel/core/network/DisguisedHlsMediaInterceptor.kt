@@ -36,6 +36,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
     private enum class HeaderStrategy {
         ORIGINAL,
+        REFERER_ORIGIN,
         NO_ORIGIN,
         REFERER_ONLY,
         UA_ONLY,
@@ -142,6 +143,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             !chain.call().isCanceled()
         ) {
             val fallbacks = listOf(
+                HeaderStrategy.REFERER_ORIGIN,
                 HeaderStrategy.NO_ORIGIN,
                 HeaderStrategy.REFERER_ONLY,
                 HeaderStrategy.UA_ONLY,
@@ -374,6 +376,23 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         when (strategy) {
             HeaderStrategy.ORIGINAL -> Unit
+            HeaderStrategy.REFERER_ORIGIN -> {
+                if (!existingRef.isNullOrBlank()) {
+                    val refOrigin = runCatching {
+                        val u = URI(existingRef)
+                        val scheme = u.scheme?.takeIf { it.isNotBlank() }
+                        val host = u.host?.takeIf { it.isNotBlank() }
+                        val p = u.port
+                        if (scheme != null && host != null) {
+                            if (p > 0 && p != 80 && p != 443) "$scheme://$host:$p" else "$scheme://$host"
+                        } else null
+                    }.getOrNull()
+                    if (!refOrigin.isNullOrBlank()) {
+                        builder.header("Referer", existingRef)
+                        builder.header("Origin", refOrigin)
+                    }
+                }
+            }
             HeaderStrategy.NO_ORIGIN -> builder.removeHeader("Origin")
             HeaderStrategy.REFERER_ONLY -> {
                 builder.removeHeader("Origin")

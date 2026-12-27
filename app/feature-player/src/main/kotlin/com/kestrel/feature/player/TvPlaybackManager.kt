@@ -28,9 +28,13 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -487,8 +491,9 @@ class TvPlaybackManager(
         exoPlayer.volume = 1f
         val builtItem = mediaItemBuilder.build()
         val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
-        if (mimeType == MimeTypes.APPLICATION_M3U8 && !isLocal) {
-            val hlsSource = HlsMediaSource.Factory(dataSourceFactory)
+        val errorPolicy = kestrelFastLoadErrorPolicy()
+        val videoSource: MediaSource? = when {
+            mimeType == MimeTypes.APPLICATION_M3U8 && !isLocal -> HlsMediaSource.Factory(dataSourceFactory)
                 .setExtractorFactory(
                     DefaultHlsExtractorFactory(
                         DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
@@ -496,13 +501,31 @@ class TvPlaybackManager(
                         true
                     )
                 )
-                .setAllowChunklessPreparation(true)
-                .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
+                .setAllowChunklessPreparation(false)
+                .setLoadErrorHandlingPolicy(errorPolicy)
                 .createMediaSource(builtItem)
+            mimeType == MimeTypes.APPLICATION_MPD && !isLocal -> DashMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(errorPolicy)
+                .createMediaSource(builtItem)
+            !source.companionAudioUrl.isNullOrBlank() && !isLocal -> ProgressiveMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(errorPolicy)
+                .createMediaSource(builtItem)
+            else -> null
+        }
+        val companionAudio = source.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) && !isLocal }
+        val finalSource: MediaSource? = if (videoSource != null && companionAudio != null) {
+            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(errorPolicy)
+                .createMediaSource(MediaItem.fromUri(KestrelDecoderCompat.normalizePlaybackUri(companionAudio)))
+            MergingMediaSource(videoSource, audioSource)
+        } else {
+            videoSource
+        }
+        if (finalSource != null) {
             if (startPosition > 0L) {
-                exoPlayer.setMediaSource(hlsSource, startPosition)
+                exoPlayer.setMediaSource(finalSource, startPosition)
             } else {
-                exoPlayer.setMediaSource(hlsSource)
+                exoPlayer.setMediaSource(finalSource)
             }
         } else if (startPosition > 0L) {
             exoPlayer.setMediaItem(builtItem, startPosition)

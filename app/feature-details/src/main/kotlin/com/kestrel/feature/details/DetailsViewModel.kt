@@ -709,7 +709,8 @@ class DetailsViewModel @Inject constructor(
                 selectedEpisode = episode,
                 selectedSource = source,
                 links = links,
-                resumePositionMs = resumeMs
+                resumePositionMs = resumeMs,
+                isManuallySelected = true
             )
         )
         _uiState.update { it.copy(isSourceSheetOpen = false, isResolvingSelectedPlay = false) }

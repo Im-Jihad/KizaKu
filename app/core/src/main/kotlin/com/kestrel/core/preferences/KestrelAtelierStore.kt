@@ -125,7 +125,8 @@ enum class AtelierNavBarPreset(val displayLabel: String) {
     AURA_GLASS("Aura Glass"),
     DYNAMIC_CAPSULE("Dynamic Capsule"),
     EDGE_DOCK("Edge Dock"),
-    HIKARI("Hikari")
+    HIKARI("Hikari"),
+    ZANGETSU("Zangetsu")
 }
 
 @Serializable

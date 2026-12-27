@@ -375,7 +375,10 @@ fun KestrelAnisuShellHost(
                     onRetryCatalog = onRetryCatalog,
                     onPlayMedia = onPlayMedia,
                     dynamicBackgroundEnabled = dynamicBackgroundEnabled,
-                    onOpenMenu = { showingDrawer = true }
+                    onOpenMenu = { showingDrawer = true },
+                    onOpenIptv = onOpenIptv,
+                    onOpenDownloads = onOpenDownloads,
+                    onOpenSearch = { selectedTabName = AtelierNavTabId.SEARCH.name }
                 )
                 AtelierNavTabId.SEARCH -> {
                     val openExtensionsFromSearch = {
@@ -617,7 +620,7 @@ fun KestrelAnisuShellHost(
             selectedTabName = AtelierNavTabId.SEARCH.name
         }
         val searchCategory = when (drawerCategory) {
-            DiscoverCategory.TV_SHOWS -> SearchContentCategory.SERIES
+            DiscoverCategory.TV_SHOWS, DiscoverCategory.TV -> SearchContentCategory.SERIES
             DiscoverCategory.ANIME -> SearchContentCategory.ANIME
             DiscoverCategory.MOVIES, DiscoverCategory.FOR_YOU -> SearchContentCategory.MOVIES
         }
@@ -643,6 +646,7 @@ fun KestrelAnisuShellHost(
             val drawerSelectedCategory = when (activeDiscoverType) {
                 HomeDiscoverType.MOVIES -> DiscoverCategory.MOVIES
                 HomeDiscoverType.TV_SHOWS -> DiscoverCategory.TV_SHOWS
+                HomeDiscoverType.TV -> DiscoverCategory.TV
                 HomeDiscoverType.ANIME -> DiscoverCategory.ANIME
                 HomeDiscoverType.FOR_YOU -> DiscoverCategory.FOR_YOU
                 null -> null

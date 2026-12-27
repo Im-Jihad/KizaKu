@@ -183,9 +183,11 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -499,6 +501,10 @@ fun PlayerScreen(
     val pinchToZoomEnabled by internalEngineStore.pinchToZoomEnabled.collectAsStateWithLifecycle()
     var videoZoomScale by remember(session.selectedSource.id, session.selectedEpisode?.id) { mutableFloatStateOf(1f) }
     var videoPanOffset by remember(session.selectedSource.id, session.selectedEpisode?.id) { mutableStateOf(Offset.Zero) }
+    var tvZoomAdjustMode by remember(session.selectedSource.id, session.selectedEpisode?.id) { mutableStateOf(false) }
+    var adaptiveDrawerOpen by remember { mutableStateOf(false) }
+    val latestAdaptiveDrawerOpen by rememberUpdatedState(adaptiveDrawerOpen)
+    val latestTvZoomAdjustMode by rememberUpdatedState(tvZoomAdjustMode)
     var showZoomBadge by remember { mutableStateOf(false) }
     LaunchedEffect(videoZoomScale) {
         if (videoZoomScale > 1.01f) {
@@ -632,7 +638,7 @@ fun PlayerScreen(
                 serverManager = viewModel.tvServerManager,
                 defaultUserAgent = DEFAULT_PLAYER_UA,
                 onRequestAutoFailover = { resumePosMs ->
-                    val switched = viewModel.tryNextHealthyStreamSourceForTv(resumePosMs)
+                    val switched = viewModel.tryNextHealthyStreamSourceForTv(resumePosMs, fromAutoFailover = true)
                     if (switched != null) {
                         playerError = null
                         isBuffering = true
@@ -667,9 +673,9 @@ fun PlayerScreen(
             .dispatcher(mediaDispatcher)
             .connectionPool(mediaPool)
             .retryOnConnectionFailure(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
         http1Builder.interceptors().removeAll {
             it === KestrelGlobalInterceptors.cloudflareBypass || it === DisguisedHlsMediaInterceptor
         }
@@ -717,9 +723,9 @@ fun PlayerScreen(
                 }
             }
             .retryOnConnectionFailure(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -765,13 +771,13 @@ fun PlayerScreen(
             val is32Bit = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ if (is32Bit) 20_000 else 30_000,
+                    /* minBufferMs = */ if (is32Bit) 18_000 else 25_000,
                     /* maxBufferMs = */ if (is32Bit) 42_000 else 60_000,
-                    /* bufferForPlaybackMs = */ 1_000,
-                    /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_500
                 )
                 .setBackBuffer(/* backBufferDurationMs = */ if (is32Bit) 6_000 else 12_000, /* retainBackBufferFromKeyframe = */ true)
-                .setTargetBufferBytes((if (is32Bit) 32 else 64) * 1024 * 1024)
+                .setTargetBufferBytes((if (is32Bit) 24 else 48) * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             val audioAttrs = AudioAttributes.Builder()
@@ -865,8 +871,11 @@ fun PlayerScreen(
             else -> session.resumePositionMs
         }
         if (!isSameSourceReload && lastLoadedSourceKeyRef[0].isNotEmpty()) {
-            // Stop previous stream cleanly so stale HTTP loaders never compete with the new server.
+            // Stop and clear previous stream cleanly so stale DASH/HLS buffers or tracks never
+            // leak into the newly selected server (e.g. switching MovieBox DASH -> AniSnatch HLS).
             runCatching { exoPlayer.stop() }
+            runCatching { exoPlayer.clearMediaItems() }
+            hasReachedReadyForSource = false
             durationMs = 0L
             positionMs = effectiveResumePos
         }
@@ -942,10 +951,13 @@ fun PlayerScreen(
                         DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
                     true
                 )
-                val mediaSource = when {
+                val baseMediaSource = when {
                     mimeType == MimeTypes.APPLICATION_M3U8 -> HlsMediaSource.Factory(dsFactory)
                         .setExtractorFactory(hlsExtractorFactory)
-                        .setAllowChunklessPreparation(effectiveFallbackMode != 3)
+                        .setAllowChunklessPreparation(false)
+                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
+                        .createMediaSource(builtItem)
+                    mimeType == MimeTypes.APPLICATION_MPD -> DashMediaSource.Factory(dsFactory)
                         .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
                         .createMediaSource(builtItem)
                     effectiveFallbackMode == 2 -> ProgressiveMediaSource.Factory(
@@ -960,6 +972,18 @@ fun PlayerScreen(
                     )
                         .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
                         .createMediaSource(builtItem)
+                }
+                val companionAudioUrl = src.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+                val mediaSource = if (companionAudioUrl != null) {
+                    val audioSource = ProgressiveMediaSource.Factory(
+                        DefaultDataSource.Factory(context, dsFactory),
+                        extractorsFactory
+                    )
+                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
+                        .createMediaSource(MediaItem.fromUri(KestrelDecoderCompat.normalizePlaybackUri(companionAudioUrl)))
+                    MergingMediaSource(baseMediaSource, audioSource)
+                } else {
+                    baseMediaSource
                 }
                 if (effectiveResumePos > 0L) {
                     exoPlayer.setMediaSource(mediaSource, effectiveResumePos)
@@ -1263,10 +1287,11 @@ fun PlayerScreen(
                     isBuffering = true
                     if (isLiveStream || error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                         exoPlayer.seekToDefaultPosition()
-                    } else {
-                        val resumeAt = exoPlayer.currentPosition.coerceAtLeast(0L)
-                        exoPlayer.seekTo(resumeAt)
+                    } else if (error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE) {
+                        exoPlayer.seekTo(exoPlayer.currentPosition.coerceAtLeast(0L))
                     }
+                    // For VOD transient segment drops, do NOT seek backward (seeking snaps to the
+                    // previous HLS keyframe and causes the 00:00/00:05 restart loop).
                     exoPlayer.prepare()
                     exoPlayer.playWhenReady = true
                     return
@@ -1336,7 +1361,7 @@ fun PlayerScreen(
                     viewModel.tvServerManager.recordFatalError(curSession.selectedSource)
                     val isLive = exoPlayer.isCurrentMediaItemLive || curSession.details.type == MediaType.LIVE
                     val resumeAt = if (latestHasReachedReady && !isLive) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-                    if (viewModel.tryNextHealthyStreamSourceForTv(resumeAt) != null) {
+                    if (viewModel.tryNextHealthyStreamSourceForTv(resumeAt, fromAutoFailover = true) != null) {
                         playerError = null
                         isBuffering = true
                     } else if (isCapsOrDecoder && decoderCompatMode != DecoderCompatMode.RELAXED_CAPABILITIES) {
@@ -1350,7 +1375,7 @@ fun PlayerScreen(
                 } else {
                     val isLive = exoPlayer.isCurrentMediaItemLive || curSession.details.type == MediaType.LIVE
                     val resumeAt = if (latestHasReachedReady && !isLive) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-                    if (viewModel.tryNextStreamSource(resumeAt) != null) {
+                    if (viewModel.tryNextStreamSource(resumeAt, fromAutoFailover = true) != null) {
                         playerError = null
                         isBuffering = true
                     } else if (isCapsOrDecoder && decoderCompatMode != DecoderCompatMode.RELAXED_CAPABILITIES) {
@@ -1493,9 +1518,11 @@ fun PlayerScreen(
                     positionMs = livePos
                 }
                 // Phone stall watchdog: prevents infinite black-screen spinning on dead/hung servers
+                // Pause while user is browsing Stream Sources drawer so nothing changes behind the sheet.
                 val actuallyBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING && latestIsBuffering
                 if (actuallyBuffering && latestPlayerError == null && exoPlayer.playWhenReady &&
                     !latestIsHorizontalSeeking && latestSheetMode == PlayerSheetMode.NONE &&
+                    !latestAdaptiveDrawerOpen &&
                     !KestrelDecoderCompat.isLocalSource(curSrc.url)
                 ) {
                     val nowMs = SystemClock.elapsedRealtime()
@@ -1504,7 +1531,7 @@ fun PlayerScreen(
                         phoneBufferingStartMs = nowMs
                     } else if (phoneBufferingStartMs == 0L) {
                         phoneBufferingStartMs = nowMs
-                    } else if (nowMs - phoneBufferingStartMs >= 12_000L) {
+                    } else if (nowMs - phoneBufferingStartMs >= 18_000L) {
                         phoneBufferingStartMs = nowMs
                         val isLiveNow = exoPlayer.isCurrentMediaItemLive || latestSession.details.type == MediaType.LIVE
                         val resumeAt = if (latestHasReachedReady && !isLiveNow) livePos else 0L
@@ -1515,9 +1542,8 @@ fun PlayerScreen(
                             DisguisedHlsMediaInterceptor.clearHostCache()
                             if (isLiveNow) {
                                 exoPlayer.seekToDefaultPosition()
-                            } else if (resumeAt > 0L) {
-                                exoPlayer.seekTo(resumeAt)
                             }
+                            // Do NOT seek backward on VOD during stall recovery (prevents 5s restart loop).
                             exoPlayer.prepare()
                             exoPlayer.playWhenReady = true
                             playerError = null
@@ -1528,7 +1554,7 @@ fun PlayerScreen(
                             formatFallbackMode = 3
                             playerError = null
                             isBuffering = true
-                        } else if (!isLiveNow && latestSession.links.streams.size > 1 && viewModel.tryNextStreamSource(resumeAt) != null) {
+                        } else if (!isLiveNow && latestSession.links.streams.size > 1 && viewModel.tryNextStreamSource(resumeAt, fromAutoFailover = true) != null) {
                             playerError = null
                             isBuffering = true
                         } else {
@@ -1647,6 +1673,52 @@ fun PlayerScreen(
             .background(Color(0xFF14171C))
             .onPreviewKeyEvent { ev ->
                 if (!isTvLayout) return@onPreviewKeyEvent false
+                if (latestTvZoomAdjustMode) {
+                    if (ev.type == KeyEventType.KeyDown) {
+                        when (ev.key) {
+                            Key.DirectionUp -> {
+                                val nextPct = ((videoZoomScale * 100f).roundToInt() + 5).coerceIn(100, 200)
+                                videoZoomScale = nextPct / 100f
+                                videoPanOffset = Offset.Zero
+                                interactionNonce++
+                                return@onPreviewKeyEvent true
+                            }
+                            Key.DirectionDown -> {
+                                val nextPct = ((videoZoomScale * 100f).roundToInt() - 5).coerceIn(100, 200)
+                                videoZoomScale = nextPct / 100f
+                                videoPanOffset = Offset.Zero
+                                interactionNonce++
+                                return@onPreviewKeyEvent true
+                            }
+                            Key.DirectionLeft -> {
+                                videoZoomScale = 1f
+                                videoPanOffset = Offset.Zero
+                                interactionNonce++
+                                return@onPreviewKeyEvent true
+                            }
+                            Key.DirectionRight -> return@onPreviewKeyEvent true
+                            Key.DirectionCenter, Key.Enter, Key.Back -> {
+                                tvZoomAdjustMode = false
+                                controlsVisible = true
+                                interactionNonce++
+                                return@onPreviewKeyEvent true
+                            }
+                            else -> Unit
+                        }
+                    } else if (ev.type == KeyEventType.KeyUp &&
+                        ev.key in setOf(
+                            Key.DirectionUp,
+                            Key.DirectionDown,
+                            Key.DirectionLeft,
+                            Key.DirectionRight,
+                            Key.DirectionCenter,
+                            Key.Enter,
+                            Key.Back
+                        )
+                    ) {
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 if (ev.type == KeyEventType.KeyUp && ev.key == Key.Back) {
                     when {
                         tvPopup != TvPlayerPopup.NONE -> {
@@ -1969,11 +2041,11 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        if (!isTvLayout && videoZoomScale > 1.001f) {
+                        if (videoZoomScale > 1.001f) {
                             scaleX = videoZoomScale
                             scaleY = videoZoomScale
-                            translationX = videoPanOffset.x
-                            translationY = videoPanOffset.y
+                            translationX = if (isTvLayout) 0f else videoPanOffset.x
+                            translationY = if (isTvLayout) 0f else videoPanOffset.y
                         }
                     }
             ) {
@@ -2156,6 +2228,40 @@ fun PlayerScreen(
                     }
                 }
 
+                if (isTvLayout && (tvZoomAdjustMode || (showZoomBadge && videoZoomScale > 1.01f))) {
+                    val zoomPct = (videoZoomScale * 100f).roundToInt().coerceIn(100, 200)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 24.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xE014171F))
+                            .border(
+                                width = if (tvZoomAdjustMode) 1.5.dp else 1.dp,
+                                color = if (tvZoomAdjustMode) Color.White else Color.White.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Zoom $zoomPct%",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (tvZoomAdjustMode) {
+                            Text(
+                                text = "▲ +5%   ▼ −5%   ◄ Reset   OK Done",
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 if (isTvLayout && !controlsVisible && !tvSeekToastText.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
@@ -2233,7 +2339,6 @@ fun PlayerScreen(
             }
         }
 
-        var adaptiveDrawerOpen by remember { mutableStateOf(false) }
         var hostHandlesBufferingSpinner by remember { mutableStateOf(false) }
 
         if (useStylePlayer) {
@@ -2915,6 +3020,17 @@ fun PlayerScreen(
                         val idx = resizeModes.indexOf(mode)
                         if (idx >= 0) resizeModeIndex = idx
                     },
+                    zoomPercent = (videoZoomScale * 100f).roundToInt().coerceIn(100, 200),
+                    onSelectZoomPercent = { pct ->
+                        videoZoomScale = pct.coerceIn(100, 200) / 100f
+                        videoPanOffset = Offset.Zero
+                    },
+                    onStartDpadZoomAdjust = {
+                        tvPopup = TvPlayerPopup.NONE
+                        controlsVisible = false
+                        tvZoomAdjustMode = true
+                        interactionNonce++
+                    },
                     onSelectAudio = handleTvSelectAudio,
                     onResetAudioDefault = handleTvResetAudioDefault,
                     onSelectSubtitle = handleTvSelectSubtitle,
@@ -2986,6 +3102,17 @@ fun PlayerScreen(
                     onSelectResizeMode = { mode ->
                         val idx = resizeModes.indexOf(mode)
                         if (idx >= 0) resizeModeIndex = idx
+                    },
+                    zoomPercent = (videoZoomScale * 100f).roundToInt().coerceIn(100, 200),
+                    onSelectZoomPercent = { pct ->
+                        videoZoomScale = pct.coerceIn(100, 200) / 100f
+                        videoPanOffset = Offset.Zero
+                    },
+                    onStartDpadZoomAdjust = {
+                        tvPopup = TvPlayerPopup.NONE
+                        controlsVisible = false
+                        tvZoomAdjustMode = true
+                        interactionNonce++
                     },
                     onChangeAudioGainDb = { db ->
                         audioGainDb = db.coerceIn(0, 10)

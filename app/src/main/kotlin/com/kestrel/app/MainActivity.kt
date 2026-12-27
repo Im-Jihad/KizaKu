@@ -67,6 +67,7 @@ import com.kestrel.domain.repository.ExtensionRepository
 import com.kestrel.domain.repository.IntegrationRepository
 import com.kestrel.domain.repository.MangaRepository
 import com.kestrel.domain.repository.SmartNotificationRepository
+import com.kestrel.pluginhost.cloudstream.PluginPromoDialogGuard
 import com.lagradost.cloudstream3.CommonActivity
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
@@ -100,6 +101,7 @@ class MainActivity : com.hikari.app.MainActivity() {
         super.onCreate(savedInstanceState)
         CommonActivity.setActivityInstance(this)
         HikariApp.mainActivity = this
+        PluginPromoDialogGuard.install(this)
 
         // Hydrate System & Surface Studio config immediately, sync NetShield runtime off the main thread.
         KestrelSystemDeckStore.initialize(applicationContext)

@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -207,7 +208,7 @@ object KestrelFastPlaybackHelper {
         val httpDs = createDataSourceFactoryForSource(context, baseClient, source)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpDs)
 
-        return when (mimeType) {
+        val videoSource = when (mimeType) {
             MimeTypes.APPLICATION_M3U8 -> HlsMediaSource.Factory(httpDs)
                 .setExtractorFactory(
                     DefaultHlsExtractorFactory(
@@ -216,7 +217,7 @@ object KestrelFastPlaybackHelper {
                         true
                     )
                 )
-                .setAllowChunklessPreparation(true)
+                .setAllowChunklessPreparation(false)
                 .setLoadErrorHandlingPolicy(errorPolicy)
                 .createMediaSource(mediaItem)
             MimeTypes.APPLICATION_MPD -> DashMediaSource.Factory(httpDs)
@@ -230,6 +231,15 @@ object KestrelFastPlaybackHelper {
             else -> DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(errorPolicy)
                 .createMediaSource(mediaItem)
+        }
+        val audioUrl = source.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+        return if (audioUrl != null) {
+            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(errorPolicy)
+                .createMediaSource(MediaItem.fromUri(KestrelDecoderCompat.normalizePlaybackUri(audioUrl)))
+            MergingMediaSource(videoSource, audioSource)
+        } else {
+            videoSource
         }
     }
 
@@ -263,7 +273,7 @@ object KestrelFastPlaybackHelper {
  */
 @OptIn(UnstableApi::class)
 internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
-    object : DefaultLoadErrorHandlingPolicy(3) {
+    object : DefaultLoadErrorHandlingPolicy(5) {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val httpErr = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
                 .take(6)

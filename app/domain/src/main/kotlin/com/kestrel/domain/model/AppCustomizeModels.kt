@@ -30,7 +30,8 @@ enum class PhoneHeaderStyle(
 ) {
     AURA_CLASSIC("Aura Classic", "Full-bleed hero backdrop with centered title logo & metadata"),
     SPOTLIGHT("Spotlight", "Centered floating poster carousel with peeking neighbor cards"),
-    SHIOPA_SHOWCASE("Showcase Card", "Rounded featured showcase card with category pills & dual action pills")
+    SHIOPA_SHOWCASE("Showcase Card", "Rounded featured showcase card with category pills & dual action pills"),
+    ZANGETSU("Zangetsu", "Dark hero banner with View Details pill, carousel dots & rating badges")
 }
 
 @Serializable

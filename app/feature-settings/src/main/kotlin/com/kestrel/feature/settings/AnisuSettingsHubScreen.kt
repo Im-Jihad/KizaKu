@@ -2891,8 +2891,19 @@ private fun HomeLayoutSettingsContent(
     var customCatalogText by remember { mutableStateOf("") }
     var customCatalogSource by remember { mutableStateOf("tmdb") }
     var customCatalogKind by remember { mutableStateOf("movie") }
+    var rowCategoryFilter by remember { mutableStateOf("all") }
     val effectiveRows = remember(settings.homeRows) {
         com.kestrel.domain.model.mergeMissingDefaultHomeRows(settings.homeRows)
+    }
+    val visibleFilteredRows = remember(effectiveRows, rowCategoryFilter) {
+        effectiveRows.mapIndexed { originalIdx, row -> originalIdx to row }.filter { (_, row) ->
+            when (rowCategoryFilter) {
+                "movie" -> row.mediaKind.equals("movie", ignoreCase = true)
+                "series" -> row.mediaKind.equals("series", ignoreCase = true)
+                "anime" -> row.mediaKind.equals("anime", ignoreCase = true)
+                else -> true
+            }
+        }
     }
     val hasNewDefaultRows = effectiveRows.size > settings.homeRows.size
 
@@ -3065,9 +3076,29 @@ private fun HomeLayoutSettingsContent(
 
         item {
             SettingsSectionLabel("CATALOG ROWS ORDER & VISIBILITY (${effectiveRows.count { it.enabled }} / ${effectiveRows.size} ACTIVE)")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 10.dp)
+            ) {
+                listOf(
+                    "all" to "All",
+                    "movie" to "Movies",
+                    "series" to "Series",
+                    "anime" to "Anime"
+                ).forEach { (key, label) ->
+                    AuraChoicePill(
+                        label = label,
+                        selected = rowCategoryFilter == key,
+                        accent = accent,
+                        onAccent = onAccent,
+                        onClick = { rowCategoryFilter = key }
+                    )
+                }
+            }
             AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
                 Column {
-                    effectiveRows.forEachIndexed { idx, row ->
+                    visibleFilteredRows.forEachIndexed { visIdx, (idx, row) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3076,31 +3107,33 @@ private fun HomeLayoutSettingsContent(
                         ) {
                             IconButton(
                                 onClick = {
-                                    if (idx > 0) {
+                                    if (visIdx > 0) {
+                                        val prevOriginalIdx = visibleFilteredRows[visIdx - 1].first
                                         val list = effectiveRows.toMutableList()
                                         val item = list.removeAt(idx)
-                                        list.add(idx - 1, item)
+                                        list.add(prevOriginalIdx, item)
                                         onUpdate { it.copy(homeRows = list) }
                                         com.kestrel.domain.model.BuiltInCatalogBridge.updateRows(list)
                                     }
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowUp, "Move up", tint = KestrelTheme.colors.textPrimary.copy(alpha = if (idx > 0) 0.8f else 0.25f))
+                                Icon(Icons.Rounded.KeyboardArrowUp, "Move up", tint = KestrelTheme.colors.textPrimary.copy(alpha = if (visIdx > 0) 0.8f else 0.25f))
                             }
                             IconButton(
                                 onClick = {
-                                    if (idx < effectiveRows.lastIndex) {
+                                    if (visIdx < visibleFilteredRows.lastIndex) {
+                                        val nextOriginalIdx = visibleFilteredRows[visIdx + 1].first
                                         val list = effectiveRows.toMutableList()
                                         val item = list.removeAt(idx)
-                                        list.add(idx + 1, item)
+                                        list.add(nextOriginalIdx, item)
                                         onUpdate { it.copy(homeRows = list) }
                                         com.kestrel.domain.model.BuiltInCatalogBridge.updateRows(list)
                                     }
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, "Move down", tint = KestrelTheme.colors.textPrimary.copy(alpha = if (idx < effectiveRows.lastIndex) 0.8f else 0.25f))
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Move down", tint = KestrelTheme.colors.textPrimary.copy(alpha = if (visIdx < visibleFilteredRows.lastIndex) 0.8f else 0.25f))
                             }
                             Spacer(Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -3150,7 +3183,7 @@ private fun HomeLayoutSettingsContent(
                                 }
                             )
                         }
-                        if (idx < effectiveRows.lastIndex) {
+                        if (visIdx < visibleFilteredRows.lastIndex) {
                             HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
                         }
                     }

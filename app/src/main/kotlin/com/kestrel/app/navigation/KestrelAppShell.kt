@@ -785,7 +785,8 @@ fun KestrelAppShell(
                     val iptvViewModel: IptvViewModel = hiltViewModel()
                     IptvManageScreen(
                         viewModel = iptvViewModel,
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        onOpenHomeLines = { openSettingsAt(SettingsDestination.APP_LAYOUT) }
                     )
                 }
 

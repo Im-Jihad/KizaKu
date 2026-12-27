@@ -259,17 +259,42 @@ fun TvHomeScreen(
         state.rows,
         activeFilter,
         customizeSettings.tvHideUnreleasedContent,
-        customizeSettings.tvShowDiscoverSection
+        customizeSettings.tvShowDiscoverSection,
+        customizeSettings.anisuRedesign.homeRows
     ) {
+        val homeRowConfigs = customizeSettings.anisuRedesign.homeRows
+        val disabledIds = homeRowConfigs.filterNot { it.enabled }.map { it.id.lowercase() }.toSet()
+        val disabledTitles = homeRowConfigs.filterNot { it.enabled }.map { it.title.lowercase() }.toSet()
+        val enabledConfigs = homeRowConfigs.filter { it.enabled }
+        val remaining = state.rows.toMutableList()
+        val ordered = mutableListOf<CatalogRow>()
+        for (cfg in enabledConfigs) {
+            val cfgId = cfg.id.lowercase()
+            val cfgTitle = cfg.title.lowercase()
+            val idx = remaining.indexOfFirst {
+                it.id.lowercase() == cfgId || it.title.lowercase() == cfgTitle
+            }
+            if (idx >= 0) {
+                ordered += remaining.removeAt(idx)
+            }
+        }
+        val extra = remaining.filterNot { row ->
+            val isBuiltInRow = row.providerId.equals("builtin", ignoreCase = true) ||
+                row.providerId.equals("built-in", ignoreCase = true) ||
+                row.providerId.equals("built_in", ignoreCase = true)
+            isBuiltInRow && (row.id.lowercase() in disabledIds || row.title.lowercase() in disabledTitles)
+        }
+        val orderedBase = (ordered + extra).distinctBy { "${it.providerId}_${it.id}" }
+
         val base = if (customizeSettings.tvHideUnreleasedContent) {
-            state.rows.mapNotNull { r ->
+            orderedBase.mapNotNull { r ->
                 val released = r.items.filter { item ->
                     item.year == null || item.year!! <= currentCalendarYear
                 }
                 if (released.isEmpty()) null else r.copy(items = released)
             }
         } else {
-            state.rows
+            orderedBase
         }
         val byFilter = when (activeFilter) {
             HomeFeedFilter.ALL -> base

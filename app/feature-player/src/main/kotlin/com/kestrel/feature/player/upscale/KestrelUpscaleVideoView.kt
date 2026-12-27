@@ -286,12 +286,12 @@ fun KestrelGlPlayerVideoSurface(
         }
     }
 
-    // Black-screen watchdog: if ExoPlayer plays audio and advances position for >3.5s on GL
+    // Black-screen watchdog: if ExoPlayer plays audio and advances position for >5s on GL
     // without delivering a single rendered video frame, fall back to native SurfaceView.
     LaunchedEffect(exoPlayer, firstFrameRendered, isPlaying) {
         if (firstFrameRendered || !isPlaying) return@LaunchedEffect
         val startPos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
-        delay(3_500L)
+        delay(5_000L)
         if (!surfaceActive.get() || firstFrameRendered) return@LaunchedEffect
         val advanced = runCatching { exoPlayer.currentPosition - startPos }.getOrDefault(0L)
         val hasVideoTrack = runCatching {
@@ -300,7 +300,7 @@ fun KestrelGlPlayerVideoSurface(
         val readyAndPlaying = runCatching {
             exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying
         }.getOrDefault(false)
-        if (!firstFrameRendered && readyAndPlaying && (advanced > 900L && hasVideoTrack)) {
+        if (!firstFrameRendered && readyAndPlaying && (advanced > 2_000L && hasVideoTrack)) {
             onGlError("GL_BLACK_FRAME_WATCHDOG")
         }
     }

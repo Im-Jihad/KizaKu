@@ -9,6 +9,7 @@ import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.SubtitleTrack
 import com.kestrel.domain.provider.SourceProvider
@@ -279,22 +280,57 @@ class CloudStreamAdapter(
                     }
                 )
             }
+            val pairedStreams = attachCompanionAudioIfNeeded(collectedStreams)
             ResolvedLinks(
-                streams = collectedStreams.sortedByDescending { it.qualityScore },
+                streams = pairedStreams.sortedByDescending { it.qualityScore },
                 subtitles = collectedSubtitles.toList()
             )
         }
 
         // Preserve any real-time streams already emitted before a late timeout or partial extractor error.
         return if (result.isFailure && collectedStreams.isNotEmpty()) {
+            val pairedStreams = attachCompanionAudioIfNeeded(collectedStreams)
             Result.success(
                 ResolvedLinks(
-                    streams = collectedStreams.sortedByDescending { it.qualityScore },
+                    streams = pairedStreams.sortedByDescending { it.qualityScore },
                     subtitles = collectedSubtitles.toList()
                 )
             )
         } else {
             result
+        }
+    }
+
+    /**
+     * Pairs separate audio-only streams (common in YouTube/SmartTube plugins returning adaptive
+     * video + audio ExtractorLinks) onto video-only streams so video never plays silently.
+     */
+    private fun attachCompanionAudioIfNeeded(rawStreams: List<StreamSource>): List<StreamSource> {
+        if (rawStreams.size < 2) return rawStreams
+        fun isAudioOnlyLink(s: StreamSource): Boolean {
+            val u = s.url.lowercase()
+            val n = "${s.extractorName} ${s.qualityLabel}".lowercase()
+            return "mime=audio" in u || "mime%3daudio" in u ||
+                u.endsWith(".m4a") || u.endsWith(".opus") || u.endsWith(".mp3") || u.endsWith(".aac") ||
+                "itag=140" in u || "itag=251" in u || "itag=250" in u || "itag=249" in u ||
+                ("audio only" in n || "audio-only" in n || n.trim() == "audio")
+        }
+        val audioCandidate = rawStreams
+            .filter { isAudioOnlyLink(it) && it.url.startsWith("http", ignoreCase = true) }
+            .maxByOrNull { it.qualityScore }
+            ?: return rawStreams
+        val audioUrl = audioCandidate.url
+        return rawStreams.map { s ->
+            if (isAudioOnlyLink(s) || !s.companionAudioUrl.isNullOrBlank()) {
+                s
+            } else {
+                val u = s.url.lowercase()
+                val looksAdaptiveVideoOnly = s.format == StreamFormat.MP4 &&
+                    ("googlevideo.com" in u || "mime=video" in u || "mime%3dvideo" in u ||
+                        "itag=137" in u || "itag=248" in u || "itag=313" in u ||
+                        "itag=299" in u || "itag=303" in u || "itag=136" in u || "itag=247" in u)
+                if (looksAdaptiveVideoOnly) s.copy(companionAudioUrl = audioUrl) else s
+            }
         }
     }
 }

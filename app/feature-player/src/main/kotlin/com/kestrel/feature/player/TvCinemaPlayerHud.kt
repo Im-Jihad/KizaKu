@@ -248,6 +248,9 @@ fun TvCinemaPlayerHudOverlay(
     onSelectSource: (StreamSource) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSelectResizeMode: (Int) -> Unit,
+    zoomPercent: Int = 100,
+    onSelectZoomPercent: (Int) -> Unit = {},
+    onStartDpadZoomAdjust: () -> Unit = {},
     onChangeAudioGainDb: (Int) -> Unit,
     onSelectAudio: (TrackOption) -> Unit,
     onResetAudioDefault: () -> Unit,
@@ -281,16 +284,20 @@ fun TvCinemaPlayerHudOverlay(
 
     LaunchedEffect(visible, activePopup) {
         if (visible && activePopup == TvPlayerPopup.NONE) {
-            delay(60)
             val targetFocus = if (previousPopup == TvPlayerPopup.EPISODES && episodes.isNotEmpty()) {
                 episodesFocus
             } else {
                 playPauseFocus
             }
-            runCatching { targetFocus.requestFocus() }
+            repeat(5) { attempt ->
+                delay(if (attempt == 0) 60L else 80L)
+                if (runCatching { targetFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            }
         } else if (showInlineEpisodes) {
-            delay(80)
-            runCatching { episodeStripFirstFocus.requestFocus() }
+            repeat(5) { attempt ->
+                delay(if (attempt == 0) 80L else 80L)
+                if (runCatching { episodeStripFirstFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            }
         }
         previousPopup = activePopup
     }
@@ -956,6 +963,7 @@ fun TvCinemaPlayerHudOverlay(
                         TvPlayerPopup.RESIZE, TvPlayerPopup.SPEED, TvPlayerPopup.LANGUAGE -> {
                             TvCinemaDisplayAndSpeedOverlay(
                                 resizeMode = resizeMode,
+                                zoomPercent = zoomPercent,
                                 playbackSpeed = playbackSpeed,
                                 hasPrevEpisode = hasPrevEpisode,
                                 nextEpisode = nextEpisode,
@@ -965,6 +973,11 @@ fun TvCinemaPlayerHudOverlay(
                                     onSelectResizeMode(it)
                                     onUserInteraction()
                                 },
+                                onSelectZoomPercent = {
+                                    onSelectZoomPercent(it)
+                                    onUserInteraction()
+                                },
+                                onStartDpadZoomAdjust = onStartDpadZoomAdjust,
                                 onSelectSpeed = {
                                     onSelectSpeed(it)
                                     onUserInteraction()
@@ -2787,17 +2800,21 @@ private fun TvCinemaSourcesOverlay(
 @Composable
 private fun TvCinemaDisplayAndSpeedOverlay(
     resizeMode: Int,
+    zoomPercent: Int = 100,
     playbackSpeed: Float,
     hasPrevEpisode: Boolean,
     nextEpisode: Episode?,
     scale: Float = 1.0f,
     initialFocus: FocusRequester,
     onSelectResizeMode: (Int) -> Unit,
+    onSelectZoomPercent: (Int) -> Unit = {},
+    onStartDpadZoomAdjust: () -> Unit = {},
     onSelectSpeed: (Float) -> Unit,
     onPreviousEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
     onClose: () -> Unit
 ) {
+    val zoomPresets = listOf(100, 105, 110, 115, 120, 125, 130, 140, 150, 175, 200)
     val modes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit (Original Aspect)",
         AspectRatioFrameLayout.RESIZE_MODE_FILL to "Fill Screen",
@@ -2852,6 +2869,48 @@ private fun TvCinemaDisplayAndSpeedOverlay(
                         focusRequester = if (idx == 0) initialFocus else null,
                         onClick = { onSelectResizeMode(mode) }
                     )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp * scale))
+                Text(
+                    text = "Zoom ($zoomPercent%) — Crop Black Bars",
+                    fontSize = (14f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.76f)
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp * scale),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TvCinemaActionChip(
+                        icon = Icons.Outlined.Remove,
+                        label = "−5%",
+                        scale = scale,
+                        onClick = { onSelectZoomPercent((zoomPercent - 5).coerceIn(100, 200)) }
+                    )
+                    TvCinemaActionChip(
+                        icon = Icons.Outlined.AspectRatio,
+                        label = "$zoomPercent% · D-pad ▲▼",
+                        scale = scale,
+                        onClick = onStartDpadZoomAdjust
+                    )
+                    TvCinemaActionChip(
+                        icon = Icons.Outlined.Add,
+                        label = "+5%",
+                        scale = scale,
+                        onClick = { onSelectZoomPercent((zoomPercent + 5).coerceIn(100, 200)) }
+                    )
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
+                    itemsIndexed(zoomPresets, key = { _, pct -> "tv_zoom_$pct" }) { _, pct ->
+                        TvCinemaTrackCard(
+                            title = "$pct%",
+                            subtitle = null,
+                            selected = zoomPercent == pct,
+                            scale = scale * 0.9f,
+                            onClick = { onSelectZoomPercent(pct) }
+                        )
+                    }
                 }
 
                 if (hasPrevEpisode || nextEpisode != null) {

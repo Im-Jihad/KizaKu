@@ -2,6 +2,7 @@
 package com.kestrel.feature.home
 
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import com.kestrel.core.designsystem.KizakuHomeSkeleton
 import androidx.compose.material.icons.rounded.Menu
@@ -55,13 +56,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -179,7 +183,10 @@ fun AnisuHomeScreen(
     onRetryCatalog: () -> Unit = {},
     onPlayMedia: (MediaSummary) -> Unit = onOpenDetails,
     dynamicBackgroundEnabled: Boolean = settings.dynamicPosterBackground,
-    onOpenMenu: (() -> Unit)? = null
+    onOpenMenu: (() -> Unit)? = null,
+    onOpenIptv: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onOpenSearch: () -> Unit = {}
 ) {
     var expandedCategoryRowKey by remember { mutableStateOf<String?>(null) }
 
@@ -318,6 +325,9 @@ fun AnisuHomeScreen(
         val pullRefreshState = rememberPullToRefreshState()
         val effectiveRefreshing = isRefreshing || (isLoading && orderedRows.isEmpty())
         val homeListState = rememberLazyListState()
+        val scrollGate = remember { ScrollActivityGate() }
+        // Hold incoming provider row updates until active scroll/fling settles so scrolling never sticks.
+        val settledRows = rememberSettledValue(orderedRows, scrollGate, homeListState)
         val baseCardWidth = if (showcase.landscapeCards) 196f else 122f
         val posterScale = (showcase.cardScalePercent.coerceIn(75, 140) / 100f) *
             settings.posterSizeScale.coerceIn(0.75f, 1.40f)
@@ -349,7 +359,8 @@ fun AnisuHomeScreen(
             }
                 .distinctUntilChanged()
                 .collect { lastVisibleRow ->
-                    orderedRows.drop(lastVisibleRow + 1).take(2).forEach { row ->
+                    if (homeListState.isScrollInProgress || scrollGate.isBusy()) return@collect
+                    settledRows.drop(lastVisibleRow + 1).take(2).forEach { row ->
                         row.items.take(4).forEach { item ->
                             val url = if (showcase.landscapeCards) {
                                 item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl
@@ -411,13 +422,30 @@ fun AnisuHomeScreen(
                 WithoutPlatformOverscroll {
                     LazyColumn(
                         state = homeListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollGate.connection),
                         contentPadding = PaddingValues(bottom = 120.dp),
-                        flingBehavior = rememberKestrelFling(1.26f)
+                        flingBehavior = rememberKestrelFling(1.22f)
                     ) {
                         item(key = "aura_hero_banner", contentType = "hero") {
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 when (effectiveHeaderStyle) {
+                                    PhoneHeaderStyle.ZANGETSU -> ZangetsuHeroBanner(
+                                        items = heroSlice,
+                                        heroDetails = heroDetails,
+                                        unreadNotificationCount = unreadNotificationCount,
+                                        onActiveHeroChanged = { media, url ->
+                                            activeHeroMedia = media
+                                            activeHeroPosterUrl = url
+                                        },
+                                        onRequestHeroDetails = onRequestHeroDetails,
+                                        onOpenDetails = onOpenDetails,
+                                        onOpenDownloads = onOpenDownloads,
+                                        onOpenNotifications = onOpenNotifications,
+                                        onOpenSearch = onOpenSearch,
+                                        onOpenProviderPicker = onOpenProviderPicker
+                                    )
                                     PhoneHeaderStyle.SHIOPA_SHOWCASE -> ShiopaShowcaseHeader(
                                         items = heroSlice,
                                         heroDetails = heroDetails,
@@ -475,7 +503,10 @@ fun AnisuHomeScreen(
                                     )
                                 }
 
-                                if (onOpenMenu != null && effectiveHeaderStyle != PhoneHeaderStyle.SHIOPA_SHOWCASE) {
+                                if (onOpenMenu != null &&
+                                    effectiveHeaderStyle != PhoneHeaderStyle.SHIOPA_SHOWCASE &&
+                                    effectiveHeaderStyle != PhoneHeaderStyle.ZANGETSU
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopStart)
@@ -541,6 +572,44 @@ fun AnisuHomeScreen(
                                 accent = accent,
                                 onAccent = onAccent,
                                 onClick = { onSelectDiscoverGenre(if (active) null else g) }
+                            )
+                        }
+                    }
+
+                    if (activeDiscoverType == HomeDiscoverType.TV) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isLightTheme) themeColors.surfaceLow else Color(0xFF141720))
+                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .clickable(onClick = onOpenIptv)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LiveTv,
+                                    contentDescription = "Live TV",
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Open Live TV & IPTV Channels",
+                                    color = themeColors.textPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = accent
                             )
                         }
                     }
@@ -712,14 +781,15 @@ fun AnisuHomeScreen(
                 }
 
                 itemsIndexed(
-                    orderedRows,
-                    key = { idx, row -> "${row.providerId}_${row.id}_$idx" },
+                    settledRows,
+                    key = { _, row -> "${row.providerId}_${row.id}" },
                     contentType = { _, _ -> "catalog_row" }
                 ) { _, row ->
                     AnisuHomePosterRow(
                         row = row,
                         atelierState = atelier,
                         posterWidthDp = posterWidthDp,
+                        zangetsuStyle = effectiveHeaderStyle == PhoneHeaderStyle.ZANGETSU,
                         onSeeAll = { expandedCategoryRowKey = "${row.providerId}_${row.id}" },
                         onOpenDetails = onOpenDetails
                     )
@@ -1500,10 +1570,251 @@ private fun AnisuHomeBackdrop(
 }
 
 @Composable
+private fun ZangetsuHeroBanner(
+    items: List<MediaSummary>,
+    heroDetails: Map<String, MediaDetails>,
+    unreadNotificationCount: Int,
+    onActiveHeroChanged: (MediaSummary, String?) -> Unit,
+    onRequestHeroDetails: (MediaSummary) -> Unit,
+    onOpenDetails: (MediaSummary) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenProviderPicker: () -> Unit
+) {
+    if (items.isEmpty()) return
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    val zangetsuRed = Color(0xFFEF4444)
+
+    LaunchedEffect(pagerState.currentPage, items) {
+        val current = items.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+        val art = current.backdropUrl?.takeIf { it.isNotBlank() } ?: current.posterUrl
+        onActiveHeroChanged(current, art)
+        onRequestHeroDetails(current)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(430.dp)
+            .background(Color(0xFF0A0B0F))
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val media = items.getOrNull(page) ?: return@HorizontalPager
+            val details = heroDetails["${media.providerId}:${media.url}"] ?: heroDetails[media.id]
+            val artUrl = media.backdropUrl?.takeIf { it.isNotBlank() } ?: media.posterUrl
+            val imgReq = rememberKestrelImageRequest(
+                url = artUrl,
+                headers = media.posterHeaders,
+                width = 1080,
+                height = 720
+            )
+            val metaLine = buildList {
+                val genres = (details?.tags?.takeIf { it.isNotEmpty() } ?: media.genres).take(2)
+                genres.forEach { add(it.uppercase()) }
+                val epCount = details?.episodes?.size ?: 0
+                if (epCount > 0) {
+                    add("$epCount EPISODES")
+                } else {
+                    media.year?.let { add(it.toString()) }
+                }
+            }.joinToString("  ·  ")
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (imgReq != null) {
+                    AsyncImage(
+                        model = imgReq,
+                        contentDescription = media.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black.copy(alpha = 0.50f),
+                                    0.38f to Color.Black.copy(alpha = 0.18f),
+                                    0.72f to Color(0xCC0A0B0F),
+                                    1.0f to Color(0xFF0A0B0F)
+                                )
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 42.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = media.title,
+                        color = Color.White,
+                        fontSize = 27.sp,
+                        lineHeight = 31.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (metaLine.isNotBlank()) {
+                        Text(
+                            text = metaLine,
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.1.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable { onOpenDetails(media) }
+                            .padding(horizontal = 28.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "View Details",
+                            color = Color(0xFF0B0D12),
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top Floating Chrome (circular logo left + Downloads / Notifications / Search pill right)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xA614161D))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    .clickable(onClick = onOpenProviderPicker),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "K",
+                    color = zangetsuRed,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xA614161D))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenDownloads),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DownloadForOffline,
+                        contentDescription = "Downloads",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenNotifications),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Notifications,
+                        contentDescription = "Notifications",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    if (unreadNotificationCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 6.dp, end = 6.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(zangetsuRed)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenSearch),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+
+        // Sleek Carousel Pagination Dots (—— • • • • •)
+        if (items.size > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(items.size) { idx ->
+                    val active = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .height(4.dp)
+                            .width(if (active) 22.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.35f))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AnisuHomePosterRow(
     row: CatalogRow,
     atelierState: com.kestrel.core.preferences.KestrelAtelierConfig,
     posterWidthDp: androidx.compose.ui.unit.Dp = 122.dp,
+    zangetsuStyle: Boolean = false,
     onSeeAll: () -> Unit,
     onOpenDetails: (MediaSummary) -> Unit
 ) {
@@ -1522,11 +1833,20 @@ private fun AnisuHomePosterRow(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = "See all ${row.title}",
-                tint = KestrelTheme.colors.textSecondary
-            )
+            if (zangetsuStyle) {
+                Text(
+                    text = "See All",
+                    color = Color(0xFFEF4444),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "See all ${row.title}",
+                    tint = KestrelTheme.colors.textSecondary
+                )
+            }
         }
 
         val stableItems = remember(row.items) { row.items.distinctBy { it.id } }
