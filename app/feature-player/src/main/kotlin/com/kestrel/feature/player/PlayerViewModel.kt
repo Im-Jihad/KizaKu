@@ -29,8 +29,10 @@ import com.kestrel.domain.repository.SettingsRepository
 import com.kestrel.pluginhost.stremio.StremioAdapter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -420,7 +422,7 @@ class PlayerViewModel @Inject constructor(
 
     fun saveProgress(positionMs: Long, durationMs: Long) {
         val session = _uiState.value.session ?: return
-        if (positionMs <= 0L) return
+        if (positionMs <= 1_000L) return
         val details = session.details
         val ep = session.selectedEpisode
         val epLabel = ep?.let {
@@ -436,7 +438,8 @@ class PlayerViewModel @Inject constructor(
         } else {
             positionMs
         }
-        viewModelScope.launch {
+        // Use a process-lived IO scope so pressing Back / closing PlayerScreen never cancels the DB write!
+        progressSaveScope.launch {
             libraryRepository.saveProgress(
                 LibraryEntry(
                     mediaId = details.id,
@@ -453,6 +456,10 @@ class PlayerViewModel @Inject constructor(
                 )
             )
         }
+    }
+
+    companion object {
+        private val progressSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     fun playEpisode(episode: Episode) {

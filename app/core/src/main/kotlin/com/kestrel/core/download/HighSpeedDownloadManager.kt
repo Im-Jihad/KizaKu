@@ -4,7 +4,9 @@ package com.kestrel.core.download
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -18,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.kestrel.core.network.KestrelCookieJar
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.network.VideoInterceptorRegistry
 import com.kestrel.core.preferences.KestrelAtelierStore
 import com.kestrel.core.preferences.KestrelNetworkGate
@@ -123,8 +126,10 @@ class HighSpeedDownloadManager @Inject constructor(
 
     private val _downloads = MutableStateFlow<List<DownloadTask>>(emptyList())
     val downloads: StateFlow<List<DownloadTask>> = _downloads.asStateFlow()
+    private val lastProgressNotifyAtMs = ConcurrentHashMap<String, Long>()
 
     init {
+        activeInstance = this
         KestrelSystemDeckStore.initialize(context)
         scope.launch { loadPersistedIndex() }
     }
@@ -305,6 +310,8 @@ class HighSpeedDownloadManager @Inject constructor(
                 )
             } else it
         }
+        cancelProgressNotification(taskId)
+        syncForegroundServiceState()
         persistIndexAsync()
         dispatchQueuedTasks()
     }
@@ -337,6 +344,8 @@ class HighSpeedDownloadManager @Inject constructor(
             }
         }
         _downloads.update { list -> list.filterNot { it.id == taskId } }
+        cancelProgressNotification(taskId)
+        syncForegroundServiceState()
         persistIndexAsync()
         dispatchQueuedTasks()
     }
@@ -471,6 +480,11 @@ class HighSpeedDownloadManager @Inject constructor(
                         speedBytesPerSec = 0L
                     )
                 }
+                val startedTask = _downloads.value.firstOrNull { it.id == taskId }
+                if (startedTask != null) {
+                    postProgressNotification(startedTask, force = true)
+                    syncForegroundServiceState()
+                }
 
                 val isHls = task.format == StreamFormat.HLS ||
                     task.streamUrl.contains(".m3u8", ignoreCase = true) ||
@@ -495,9 +509,13 @@ class HighSpeedDownloadManager @Inject constructor(
                         errorMessage = msg
                     )
                 }
+                _downloads.value.firstOrNull { it.id == taskId && it.status == DownloadStatus.FAILED }?.let { failed ->
+                    postFailureNotification(failed, msg)
+                }
                 persistIndex()
             } finally {
                 activeJobs.remove(taskId)
+                syncForegroundServiceState()
                 dispatchQueuedTasks()
             }
         }
@@ -941,6 +959,145 @@ class HighSpeedDownloadManager @Inject constructor(
         finalizeCompletedDownload(task, finalFile, finalSize, totalSegments = totalSegments)
     }
 
+    // ==================== LIVE PROGRESS NOTIFICATIONS & FOREGROUND SERVICE ====================
+
+    private fun canPostNotifications(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun syncForegroundServiceState() {
+        val active = _downloads.value.filter { it.status == DownloadStatus.DOWNLOADING }
+        if (active.isEmpty()) {
+            KestrelDownloadService.stop(context)
+            return
+        }
+        val first = active.first()
+        val pct = computeProgressPercent(first)
+        val title = if (active.size == 1) {
+            "Downloading ${first.title}"
+        } else {
+            "Downloading ${active.size} items"
+        }
+        val speedText = if (first.speedBytesPerSec > 0L) {
+            String.format(Locale.US, "%.1f MB/s", first.speedBytesPerSec / (1024.0 * 1024.0))
+        } else {
+            "Connecting…"
+        }
+        val text = if (active.size == 1) {
+            val pctLabel = if (pct in 0..100) "$pct% · " else ""
+            "$pctLabel$speedText"
+        } else {
+            "${first.title} · $speedText"
+        }
+        KestrelDownloadService.startOrUpdate(context, title, text, pct)
+    }
+
+    private fun computeProgressPercent(task: DownloadTask): Int = when {
+        task.totalSegments > 0 && task.completedSegments >= 0 ->
+            ((task.completedSegments * 100L) / task.totalSegments).toInt().coerceIn(0, 100)
+        task.totalBytes > 0L && task.downloadedBytes >= 0L ->
+            ((task.downloadedBytes * 100L) / task.totalBytes).toInt().coerceIn(0, 100)
+        else -> -1
+    }
+
+    private fun postProgressNotification(task: DownloadTask, force: Boolean = false) {
+        if (task.status != DownloadStatus.DOWNLOADING) return
+        val now = System.currentTimeMillis()
+        val last = lastProgressNotifyAtMs[task.id] ?: 0L
+        if (!force && now - last < 900L) return
+        lastProgressNotifyAtMs[task.id] = now
+
+        runCatching {
+            if (!canPostNotifications()) return
+            KestrelDownloadService.ensureProgressChannel(context)
+            val pct = computeProgressPercent(task)
+            val speedMb = task.speedBytesPerSec / (1024.0 * 1024.0)
+            val dlMb = task.downloadedBytes / (1024.0 * 1024.0)
+            val totalMb = task.totalBytes / (1024.0 * 1024.0)
+            val detailParts = buildList {
+                if (pct in 0..100) add("$pct%")
+                if (task.totalSegments > 0) {
+                    add("${task.completedSegments}/${task.totalSegments} segs")
+                } else if (task.totalBytes > 0L) {
+                    add(String.format(Locale.US, "%.1f / %.1f MB", dlMb, totalMb))
+                } else if (task.downloadedBytes > 0L) {
+                    add(String.format(Locale.US, "%.1f MB", dlMb))
+                }
+                if (speedMb >= 0.01) {
+                    add(String.format(Locale.US, "%.1f MB/s", speedMb))
+                }
+            }
+            val title = buildString {
+                append(task.title)
+                task.episodeLabel?.takeIf { it.isNotBlank() }?.let {
+                    append(" • ")
+                    append(it.substringBefore(" •"))
+                }
+            }
+            val pauseIntent = Intent(context, KestrelDownloadActionReceiver::class.java).apply {
+                action = KestrelDownloadActionReceiver.ACTION_PAUSE
+                putExtra(KestrelDownloadActionReceiver.EXTRA_TASK_ID, task.id)
+            }
+            val cancelIntent = Intent(context, KestrelDownloadActionReceiver::class.java).apply {
+                action = KestrelDownloadActionReceiver.ACTION_CANCEL
+                putExtra(KestrelDownloadActionReceiver.EXTRA_TASK_ID, task.id)
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+            val pausePi = PendingIntent.getBroadcast(context, task.id.hashCode() xor 1, pauseIntent, flags)
+            val cancelPi = PendingIntent.getBroadcast(context, task.id.hashCode() xor 2, cancelIntent, flags)
+
+            val builder = NotificationCompat.Builder(context, KestrelDownloadService.PROGRESS_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setContentText(detailParts.joinToString(" · ").ifBlank { "Starting download…" })
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(android.R.drawable.ic_media_pause, "Pause", pausePi)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelPi)
+            if (pct in 0..100) {
+                builder.setProgress(100, pct, false)
+            } else {
+                builder.setProgress(100, 0, true)
+            }
+            NotificationManagerCompat.from(context).notify(progressNotificationId(task.id), builder.build())
+        }
+    }
+
+    private fun cancelProgressNotification(taskId: String) {
+        lastProgressNotifyAtMs.remove(taskId)
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(progressNotificationId(taskId))
+        }
+    }
+
+    private fun postFailureNotification(task: DownloadTask, errorMessage: String) {
+        cancelProgressNotification(task.id)
+        runCatching {
+            if (!canPostNotifications()) return
+            KestrelDownloadService.ensureProgressChannel(context)
+            val builder = NotificationCompat.Builder(context, KestrelDownloadService.PROGRESS_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle("Download failed: ${task.title}")
+                .setContentText(errorMessage.take(120))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            NotificationManagerCompat.from(context).notify(task.id.hashCode(), builder.build())
+        }
+    }
+
+    private fun progressNotificationId(taskId: String): Int =
+        (taskId.hashCode() and 0x7FFFFFFF).coerceAtLeast(1000)
+
     // ==================== COMPLETION: SAF EXPORT + RICH ARTWORK NOTIFICATION ====================
 
     private fun finalizeCompletedDownload(
@@ -949,6 +1106,7 @@ class HighSpeedDownloadManager @Inject constructor(
         finalSize: Long,
         totalSegments: Int
     ) {
+        cancelProgressNotification(task.id)
         updateTask(task.id) {
             it.copy(
                 status = DownloadStatus.COMPLETED,
@@ -963,6 +1121,7 @@ class HighSpeedDownloadManager @Inject constructor(
                 completedAtEpochMs = System.currentTimeMillis()
             )
         }
+        syncForegroundServiceState()
         persistIndex()
 
         val vaultCfg = KestrelSystemDeckStore.current.transferVault
@@ -1120,19 +1279,29 @@ class HighSpeedDownloadManager @Inject constructor(
         rangeHeader: String? = null
     ): Request {
         val builder = Request.Builder().url(overrideUrl)
+        val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(overrideUrl)
+        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(overrideUrl)
+        val sanitized = KestrelHeaderSanitizer.sanitizeMap(task.headers)
         var hasUa = false
         var hasReferer = false
-        task.headers.forEach { (k, v) ->
-            if (k.equals("range", ignoreCase = true)) return@forEach
-            if (k.equals("user-agent", ignoreCase = true)) hasUa = true
-            if (k.equals("referer", ignoreCase = true)) hasReferer = true
+        sanitized.forEach { (k, v) ->
+            val lk = k.lowercase(Locale.US)
+            if (lk == "range" || lk == "host" || lk == "content-length" || lk == "connection") return@forEach
+            if (isSignedCloud && (lk == "referer" || lk == "origin")) return@forEach
+            if (lk == "user-agent") hasUa = true
+            if (lk == "referer") hasReferer = true
             builder.header(k, v)
         }
         if (!hasUa) {
-            builder.header("User-Agent", KestrelCookieJar.getEffectiveUserAgent(overrideUrl))
+            val defaultUa = if (isGoogleVideo) {
+                KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(overrideUrl)
+            } else {
+                KestrelHeaderSanitizer.sanitizeValue(KestrelCookieJar.getEffectiveUserAgent(overrideUrl))
+            }
+            if (defaultUa.isNotBlank()) builder.header("User-Agent", defaultUa)
         }
-        val refererValue = task.referer
-        if (!hasReferer && !refererValue.isNullOrBlank()) {
+        val refererValue = task.referer?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
+        if (!hasReferer && !isSignedCloud && !refererValue.isNullOrBlank()) {
             builder.header("Referer", refererValue)
         }
         if (rangeHeader != null) {
@@ -1311,8 +1480,18 @@ class HighSpeedDownloadManager @Inject constructor(
     }
 
     private fun updateTask(taskId: String, transform: (DownloadTask) -> DownloadTask) {
+        var updatedTask: DownloadTask? = null
         _downloads.update { list ->
-            list.map { if (it.id == taskId) transform(it) else it }
+            list.map {
+                if (it.id == taskId) {
+                    transform(it).also { next -> updatedTask = next }
+                } else it
+            }
+        }
+        updatedTask?.let { task ->
+            if (task.status == DownloadStatus.DOWNLOADING) {
+                postProgressNotification(task)
+            }
         }
     }
 
@@ -1368,6 +1547,9 @@ class HighSpeedDownloadManager @Inject constructor(
     }
 
     companion object {
+        @Volatile
+        internal var activeInstance: HighSpeedDownloadManager? = null
+
         const val DOWNLOAD_CHANNEL_ID = "kestrel_transfer_vault"
         const val MUSIC_PROVIDER_ID = "kestrel_music"
         const val DIRECT_MAX_CONNECTIONS = 12

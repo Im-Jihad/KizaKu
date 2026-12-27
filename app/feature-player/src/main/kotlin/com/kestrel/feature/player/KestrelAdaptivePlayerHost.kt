@@ -4,6 +4,7 @@ package com.kestrel.feature.player
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,21 +13,42 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.FastRewind
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -77,6 +99,7 @@ fun KestrelAdaptivePlayerHost(
     onToggleControls: () -> Unit,
     onToggleLock: () -> Unit,
     onBack: () -> Unit,
+    quickHopMs: Long = 10_000L,
     onTogglePlayPause: () -> Unit,
     onToggleMute: () -> Unit,
     onSeekByMs: (Long) -> Unit,
@@ -116,6 +139,20 @@ fun KestrelAdaptivePlayerHost(
     var isLandscapeMode by remember(initialLandscape) { mutableStateOf(initialLandscape) }
     var activeDrawer by remember { mutableStateOf(KizakuPlayerDrawerKind.NONE) }
     var showColorShadersDrawer by remember { mutableStateOf(false) }
+    var landscapeBoxSize by remember { mutableStateOf(IntSize.Zero) }
+    // Double-tap to seek cumulative indicator (-1 = rewind, +1 = forward, 0 = hidden)
+    var doubleTapSide by remember { mutableIntStateOf(0) }
+    var doubleTapAccumulatedSec by remember { mutableIntStateOf(0) }
+    var doubleTapNonce by remember { mutableIntStateOf(0) }
+    var lastDoubleTapAtMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(doubleTapNonce) {
+        if (doubleTapNonce > 0) {
+            delay(850L)
+            doubleTapSide = 0
+            doubleTapAccumulatedSec = 0
+        }
+    }
 
     LaunchedEffect(isLandscapeMode) {
         onOrientationChanged(isLandscapeMode)
@@ -162,17 +199,87 @@ fun KestrelAdaptivePlayerHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color(0xFF14171C))
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = {
-                                if (activeDrawer != KizakuPlayerDrawerKind.NONE) {
-                                    activeDrawer = KizakuPlayerDrawerKind.NONE
-                                } else if (!showColorShadersDrawer) {
-                                    onToggleControls()
+                        .onSizeChanged { landscapeBoxSize = it }
+                        .pointerInput(isControlsLocked, activeDrawer, showColorShadersDrawer, quickHopMs) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (activeDrawer != KizakuPlayerDrawerKind.NONE) {
+                                        activeDrawer = KizakuPlayerDrawerKind.NONE
+                                    } else if (!showColorShadersDrawer) {
+                                        onToggleControls()
+                                    }
+                                },
+                                onDoubleTap = { offset ->
+                                    if (isControlsLocked || activeDrawer != KizakuPlayerDrawerKind.NONE || showColorShadersDrawer) {
+                                        return@detectTapGestures
+                                    }
+                                    val widthPx = landscapeBoxSize.width.toFloat().coerceAtLeast(1f)
+                                    val xFrac = offset.x / widthPx
+                                    val stepMs = quickHopMs.coerceIn(3_000L, 60_000L)
+                                    val stepSec = (stepMs / 1_000L).toInt()
+                                    val nowMs = System.currentTimeMillis()
+                                    when {
+                                        xFrac < 0.40f -> {
+                                            val chain = doubleTapSide == -1 && (nowMs - lastDoubleTapAtMs) < 900L
+                                            doubleTapSide = -1
+                                            doubleTapAccumulatedSec = if (chain) doubleTapAccumulatedSec + stepSec else stepSec
+                                            lastDoubleTapAtMs = nowMs
+                                            doubleTapNonce++
+                                            onSeekByMs(-stepMs)
+                                            onInteract()
+                                        }
+                                        xFrac > 0.60f -> {
+                                            val chain = doubleTapSide == 1 && (nowMs - lastDoubleTapAtMs) < 900L
+                                            doubleTapSide = 1
+                                            doubleTapAccumulatedSec = if (chain) doubleTapAccumulatedSec + stepSec else stepSec
+                                            lastDoubleTapAtMs = nowMs
+                                            doubleTapNonce++
+                                            onSeekByMs(stepMs)
+                                            onInteract()
+                                        }
+                                        else -> {
+                                            onTogglePlayPause()
+                                            onInteract()
+                                        }
+                                    }
                                 }
-                            })
+                            )
                         }
                 ) {
                     videoSurface()
+
+                    // Double-tap seek visual badge (CloudStream-style left/right cumulative ripple)
+                    AnimatedVisibility(
+                        visible = doubleTapSide != 0 && doubleTapAccumulatedSec > 0,
+                        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.86f),
+                        exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f),
+                        modifier = Modifier
+                            .align(if (doubleTapSide < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                            .padding(horizontal = 42.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color(0xBB0D1017))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                                .padding(horizontal = 22.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (doubleTapSide < 0) Icons.Outlined.FastRewind else Icons.Outlined.FastForward,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Text(
+                                text = if (doubleTapSide < 0) "−${doubleTapAccumulatedSec}s" else "+${doubleTapAccumulatedSec}s",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
 
                     when (uiStyle.landscapePlayerStyle) {
                         KizakuLandscapePlayerStyle.KIZAKU_CINEMA -> {

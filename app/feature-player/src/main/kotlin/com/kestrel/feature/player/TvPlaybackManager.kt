@@ -40,6 +40,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.network.VideoInterceptorRegistry
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.StreamSource
@@ -443,26 +444,24 @@ class TvPlaybackManager(
         consecutiveLowFpsWindows = 0
         resetSmoothnessGuard()
 
-        val rawHeaders = buildMap {
-            putAll(source.headers)
+        val rawHeaders = KestrelHeaderSanitizer.sanitizeMap(source.headers).apply {
             source.referer?.takeIf { it.isNotBlank() }?.let { ref ->
-                if (keys.none { it.equals("referer", ignoreCase = true) }) {
-                    put("Referer", ref)
+                val cleanRef = KestrelHeaderSanitizer.sanitizeValue(ref)
+                if (cleanRef.isNotBlank() && keys.none { it.equals("referer", ignoreCase = true) }) {
+                    put("Referer", cleanRef)
                 }
             }
             if (keys.none { it.equals("accept", ignoreCase = true) }) {
                 put("Accept", "*/*")
             }
         }
+        val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(source.url)
+        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(source.url)
         val userAgent = rawHeaders.entries
             .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
             ?.value
             ?.takeIf { it.isNotBlank() }
-            ?: defaultUserAgent
-        val srcLower = source.url.lowercase()
-        val isSignedCloud = srcLower.contains("r2.cloudflarestorage.com") ||
-            srcLower.contains("pixeldrain.") ||
-            srcLower.contains("x-amz-signature=")
+            ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url) else defaultUserAgent
         val requestHeaders = rawHeaders.filterKeys { k ->
             val lk = k.lowercase()
             val v = rawHeaders[k].orEmpty().trim()

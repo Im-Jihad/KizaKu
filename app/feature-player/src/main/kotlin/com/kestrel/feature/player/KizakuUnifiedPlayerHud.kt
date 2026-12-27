@@ -141,7 +141,11 @@ fun KizakuUnifiedPlayerHud(
     onEnterPip: () -> Unit
 ) {
     val colors = KestrelTheme.colors
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    var dragSeekFraction by remember { mutableStateOf(0f) }
+    val liveProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val progress = if (isDraggingSeek) dragSeekFraction else liveProgress
+    val displayPosMs = if (isDraggingSeek && durationMs > 0L) (dragSeekFraction * durationMs).toLong() else positionMs
 
     AnimatedVisibility(
         visible = visible,
@@ -314,11 +318,19 @@ fun KizakuUnifiedPlayerHud(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(formatDurationHms(positionMs), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text(formatDurationHms(displayPosMs), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         Slider(
                             value = progress,
-                            onValueChange = onSeekToFraction,
+                            onValueChange = { f ->
+                                isDraggingSeek = true
+                                dragSeekFraction = f.coerceIn(0f, 1f)
+                            },
+                            onValueChangeFinished = {
+                                val target = dragSeekFraction.coerceIn(0f, 1f)
+                                isDraggingSeek = false
+                                onSeekToFraction(target)
+                            },
                             colors = SliderDefaults.colors(
                                 thumbColor = colors.accent,
                                 activeTrackColor = colors.accent,

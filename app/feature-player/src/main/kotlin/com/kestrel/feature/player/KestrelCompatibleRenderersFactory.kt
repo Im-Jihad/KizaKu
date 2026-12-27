@@ -17,10 +17,12 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.preferences.AudioOutputDriver
 import com.kestrel.core.preferences.HardwareDecodeMode
 import com.kestrel.core.preferences.InternalPlayerEngine
 import com.kestrel.core.preferences.InternalPlayerEngineStore
+import com.kestrel.core.preferences.KestrelExternalApps
 import com.kestrel.core.preferences.KestrelStudioConfigStore
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.TvDecoderPriority
@@ -72,6 +74,8 @@ object KestrelDecoderCompat {
         // Users can still explicitly opt in via cinema directive `async-queueing=true`.
         val useAsyncQueueing = if (useBackupFfmpeg) false else (asyncQueueingDirective ?: forceAsyncQueueing)
         val preferFfmpeg = useBackupFfmpeg ||
+            resolvedMode == DecoderCompatMode.SOFTWARE_HEVC_FALLBACK ||
+            resolvedMode == DecoderCompatMode.RELAXED_CAPABILITIES ||
             (directives["ffmpeg-prefer"]?.equals("true", ignoreCase = true)
                 ?: (cinemaConfig.decodeStrategy == HardwareDecodeMode.SOFTWARE_SAFE))
 
@@ -132,6 +136,15 @@ object KestrelDecoderCompat {
                     )
                     if (!MimeTypes.isVideo(mimeType)) {
                         codecs
+                    } else if (mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) &&
+                        codecs.none { it.name.contains("dolby", ignoreCase = true) || it.name.contains("dovi", ignoreCase = true) }
+                    ) {
+                        val hevc = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                            MimeTypes.VIDEO_H265,
+                            requiresSecure,
+                            requiresTunneling
+                        )
+                        sortHardwareFirst((codecs + hevc).distinctBy { it.name })
                     } else {
                         sortHardwareFirst(codecs)
                     }
@@ -166,12 +179,6 @@ object KestrelDecoderCompat {
                 if (!MimeTypes.isVideo(mimeType)) {
                     return@MediaCodecSelector direct
                 }
-                // Never force software decoding on plain H.264/AVC: many devices fail in
-                // c2.android.avc.decoder while hardware AVC works flawlessly. Only prefer
-                // software fallback for HEVC / Dolby Vision / AV1.
-                if (mimeType.equals(MimeTypes.VIDEO_H264, ignoreCase = true)) {
-                    return@MediaCodecSelector sortHardwareFirst(direct)
-                }
                 val expanded = if (mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
                     (direct + MediaCodecSelector.DEFAULT.getDecoderInfos(
                         MimeTypes.VIDEO_H265,
@@ -180,6 +187,10 @@ object KestrelDecoderCompat {
                     )).distinctBy { it.name }
                 } else {
                     direct
+                }
+                // Keep HW AVC first unless caller escalated to RELAXED_CAPABILITIES (which tries SW/FFmpeg for Hi10p).
+                if (mimeType.equals(MimeTypes.VIDEO_H264, ignoreCase = true)) {
+                    return@MediaCodecSelector sortHardwareFirst(expanded)
                 }
                 sortSoftwareFirst(expanded)
             }
@@ -191,9 +202,6 @@ object KestrelDecoderCompat {
                 )
                 if (!MimeTypes.isVideo(mimeType)) {
                     return@MediaCodecSelector direct
-                }
-                if (mimeType.equals(MimeTypes.VIDEO_H264, ignoreCase = true)) {
-                    return@MediaCodecSelector sortHardwareFirst(direct)
                 }
                 val expanded = when {
                     mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) -> {
@@ -290,10 +298,22 @@ object KestrelDecoderCompat {
         }
     }
 
+    data class ExternalPlayerApp(
+        val packageName: String,
+        val label: String
+    )
+
+    fun queryInstalledExternalPlayers(context: Context): List<ExternalPlayerApp> =
+        KestrelExternalApps.queryInstalledVideoPlayers(context).map {
+            ExternalPlayerApp(packageName = it.packageName, label = it.label)
+        }
+
     fun openExternalPlayer(
         context: Context,
         source: StreamSource,
-        title: String
+        title: String,
+        preferredPackage: String? = null,
+        resumePositionMs: Long = 0L
     ): Boolean {
         val raw = source.url.trim()
         val mime = if (raw.endsWith(".m4a", true) || raw.endsWith(".mp3", true) || raw.endsWith(".opus", true)) {
@@ -315,11 +335,45 @@ object KestrelDecoderCompat {
         } else {
             Uri.parse(raw)
         }
+        val cleanHeaders = KestrelHeaderSanitizer.sanitizeMap(source.headers)
+        source.referer?.takeIf { it.isNotBlank() }?.let { ref ->
+            val cleanRef = KestrelHeaderSanitizer.sanitizeValue(ref)
+            if (cleanRef.isNotBlank() && cleanHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
+                cleanHeaders["Referer"] = cleanRef
+            }
+        }
+        val headerArray = cleanHeaders.flatMap { (k, v) -> listOf(k, v) }.toTypedArray()
+
+        val targetPkg = preferredPackage?.trim()?.takeIf { it.isNotBlank() }
+            ?: KestrelStudioConfigStore.get(context).cinemaConfig.value.preferredExternalPlayerPackage
+                .trim().takeIf { it.isNotBlank() }
+
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             putExtra("title", title)
+            if (resumePositionMs > 0L) {
+                putExtra("position", resumePositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                putExtra("from_start", false)
+            }
+            if (headerArray.isNotEmpty()) {
+                putExtra("headers", headerArray)
+                val ref = cleanHeaders.entries.firstOrNull { it.key.equals("referer", true) }?.value
+                val ua = cleanHeaders.entries.firstOrNull { it.key.equals("user-agent", true) }?.value
+                if (!ref.isNullOrBlank()) putExtra("referer", ref)
+                if (!ua.isNullOrBlank()) putExtra("user_agent", ua)
+            }
         }
+
+        if (!targetPkg.isNullOrBlank()) {
+            val directIntent = Intent(intent).setPackage(targetPkg)
+            val launchedDirect = runCatching {
+                context.startActivity(directIntent)
+                true
+            }.getOrDefault(false)
+            if (launchedDirect) return true
+        }
+
         return runCatching {
             val chooser = Intent.createChooser(intent, "Open in External Player").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

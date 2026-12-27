@@ -386,13 +386,18 @@ private fun applyGlSubtitleStyle(
         sv.setApplyEmbeddedFontSizes(false)
         val fgColor = subtitlePrefs?.textColorHex?.toInt() ?: customize.tvSubtitleTextColorHex.toInt()
         val bgColor = if (subtitlePrefs != null) {
-            val baseBg = subtitlePrefs.backgroundColorHex.toInt()
-            AndroidColor.argb(
-                (subtitlePrefs.backgroundOpacity.coerceIn(0f, 1f) * 255f).toInt(),
-                AndroidColor.red(baseBg),
-                AndroidColor.green(baseBg),
-                AndroidColor.blue(baseBg)
-            )
+            val opacity = subtitlePrefs.backgroundOpacity.coerceIn(0f, 1f)
+            if (opacity <= 0.005f) {
+                AndroidColor.TRANSPARENT
+            } else {
+                val baseBg = subtitlePrefs.backgroundColorHex.toInt()
+                AndroidColor.argb(
+                    (opacity * 255f).toInt(),
+                    AndroidColor.red(baseBg),
+                    AndroidColor.green(baseBg),
+                    AndroidColor.blue(baseBg)
+                )
+            }
         } else {
             customize.tvSubtitleBgColorHex.toInt()
         }
@@ -423,7 +428,10 @@ private fun applyGlSubtitleStyle(
             (customize.tvSubtitleSizePercent.coerceIn(60, 200)) / 100f
         }
         sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * sizeFactor)
-        val bottomFraction = (customize.tvSubtitleVerticalOffsetPercent.coerceIn(0, 35)) / 100f
+        val bottomFraction = (
+            subtitlePrefs?.verticalOffsetPercent
+                ?: customize.tvSubtitleVerticalOffsetPercent
+            ).coerceIn(0, 45) / 100f
         sv.setBottomPaddingFraction(bottomFraction)
     }
 }

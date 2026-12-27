@@ -202,7 +202,7 @@ class DetailsViewModel @Inject constructor(
                             val entry = withTimeoutOrNull(2_500L) {
                                 _uiState.first { it.libraryEntry != null }.libraryEntry
                             }
-                            val resumeEpisode = details.episodes.firstOrNull { it.id == entry?.lastEpisodeId }
+                            val resumeEpisode = matchEpisodeForEntry(details.episodes, entry)
                                 ?: details.episodes.firstOrNull()
                             resolveForPlay(resumeEpisode)
                         }
@@ -618,9 +618,7 @@ class DetailsViewModel @Inject constructor(
                             fallbackAudio = playerCust.fallbackAudioLanguage
                         ) ?: orderedByPriority.first()
                         val stateNow = _uiState.value
-                        val resumeMs = if (targetEpisode == null || targetEpisode.id == stateNow.libraryEntry?.lastEpisodeId) {
-                            stateNow.libraryEntry?.lastPositionMs ?: 0L
-                        } else 0L
+                        val resumeMs = computeResumePositionMs(targetEpisode, stateNow.libraryEntry)
                         playbackSessionManager.startSession(
                             PlaybackSession(
                                 details = details,
@@ -691,16 +689,41 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
+    private fun matchEpisodeForEntry(episodes: List<Episode>, entry: LibraryEntry?): Episode? {
+        if (entry == null || episodes.isEmpty()) return null
+        val byId = entry.lastEpisodeId?.let { id -> episodes.firstOrNull { it.id == id } }
+        if (byId != null) return byId
+        val label = entry.lastEpisodeLabel?.trim().orEmpty()
+        if (label.isEmpty()) return null
+        val seMatch = Regex("""S(\d+)\s*E(\d+)""", RegexOption.IGNORE_CASE).find(label)
+        if (seMatch != null) {
+            val s = seMatch.groupValues[1].toIntOrNull()
+            val e = seMatch.groupValues[2].toIntOrNull()
+            episodes.firstOrNull { (it.season ?: 1) == s && it.episodeNumber == e }?.let { return it }
+        }
+        val epMatch = Regex("""(?:Episode|Ep\.?|E)\s*(\d+)""", RegexOption.IGNORE_CASE).find(label)
+        if (epMatch != null) {
+            val e = epMatch.groupValues[1].toIntOrNull()
+            episodes.firstOrNull { it.episodeNumber == e }?.let { return it }
+        }
+        return null
+    }
+
+    private fun computeResumePositionMs(episode: Episode?, entry: LibraryEntry?): Long {
+        if (entry == null || entry.lastPositionMs < 5_000L) return 0L
+        if (entry.durationMs > 0L && (entry.lastPositionMs * 100L / entry.durationMs) >= 92L) return 0L
+        if (episode == null) return entry.lastPositionMs
+        if (episode.id == entry.lastEpisodeId) return entry.lastPositionMs
+        val matched = matchEpisodeForEntry(listOf(episode), entry)
+        return if (matched != null) entry.lastPositionMs else 0L
+    }
+
     fun startPlayback(source: StreamSource) {
         val state = _uiState.value
         val details = state.details ?: return
         val links = state.resolvedLinks ?: ResolvedLinks(streams = listOf(source))
         val episode = state.resolvingEpisode
-        val resumeMs = if (episode == null || episode.id == state.libraryEntry?.lastEpisodeId) {
-            state.libraryEntry?.lastPositionMs ?: 0L
-        } else {
-            0L
-        }
+        val resumeMs = computeResumePositionMs(episode, state.libraryEntry)
         autoPlayedInCurrentSearch = true
 
         playbackSessionManager.startSession(

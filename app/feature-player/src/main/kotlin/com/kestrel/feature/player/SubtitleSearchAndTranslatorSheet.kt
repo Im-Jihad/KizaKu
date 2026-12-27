@@ -653,7 +653,26 @@ fun InPlayerSubtitleAndTranslatorDrawer(
                 Slider(
                     value = subPrefs.backgroundOpacity,
                     valueRange = 0f..1f,
-                    onValueChange = { SubtitlePrefsStore.update(subPrefs.copy(backgroundOpacity = it)) },
+                    onValueChange = { v ->
+                        val snapped = if (v < 0.03f) 0f else v
+                        SubtitlePrefsStore.update(subPrefs.copy(backgroundOpacity = snapped))
+                    },
+                    colors = kestrelThemeSliderColors()
+                )
+
+                Text("Vertical Position (${subPrefs.verticalOffsetPercent}% from bottom)", fontSize = 12.sp, color = style.textSecondary)
+                Slider(
+                    value = subPrefs.verticalOffsetPercent.toFloat(),
+                    valueRange = 0f..45f,
+                    onValueChange = { v ->
+                        val pct = v.toInt().coerceIn(0, 45)
+                        SubtitlePrefsStore.update(
+                            subPrefs.copy(
+                                verticalOffsetPercent = pct,
+                                verticalOffsetDp = pct * 2
+                            )
+                        )
+                    },
                     colors = kestrelThemeSliderColors()
                 )
 

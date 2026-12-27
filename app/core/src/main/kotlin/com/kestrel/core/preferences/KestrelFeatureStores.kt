@@ -281,7 +281,8 @@ data class SubtitleStudioPrefs(
     val effect: SubtitleVisualEffect = SubtitleVisualEffect.OUTLINE,
     val outlineWidthDp: Float = 2.0f,
     val shadowBlurDp: Float = 6.0f,
-    val verticalOffsetDp: Int = 28
+    val verticalOffsetDp: Int = 28,
+    val verticalOffsetPercent: Int = 6
 )
 
 object SubtitlePrefsStore {

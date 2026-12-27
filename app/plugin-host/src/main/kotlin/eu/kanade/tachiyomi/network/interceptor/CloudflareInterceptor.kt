@@ -14,6 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.hikari.app.HikariApp
 import com.kestrel.core.network.KestrelCookieJar
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.lagradost.cloudstream3.CommonActivity
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -70,8 +71,12 @@ class CloudflareInterceptor(
         val urlString = request.url.toString()
         val host = request.url.host.lowercase()
 
-        // Never run Cloudflare WebView interception on infrastructure/DoH/metadata hosts or recursive retries.
-        if (host in SKIP_HOSTS) {
+        // Never run Cloudflare WebView interception on infrastructure/DoH/metadata/signed-video hosts or recursive retries.
+        if (host in SKIP_HOSTS ||
+            host.endsWith(".googlevideo.com") ||
+            host.endsWith(".r2.cloudflarestorage.com") ||
+            host.contains("pixeldrain.")
+        ) {
             return chain.proceed(request)
         }
         val active = inFlightUrls.get() ?: HashSet<String>().also { inFlightUrls.set(it) }
@@ -82,6 +87,8 @@ class CloudflareInterceptor(
 
         // Reuse existing solved host User-Agent so cf_clearance always matches its Chromium UA.
         val solvedUa = KestrelCookieJar.getUserAgentForHost(urlString)
+            ?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
+            ?.takeIf { it.isNotBlank() }
         val reqBuilder = request.newBuilder()
         var modified = false
         if (!solvedUa.isNullOrBlank()) {
@@ -349,7 +356,7 @@ class CloudflareInterceptor(
             return ChallengeInfo(false)
         }
 
-        if (code != 403 && code != 503 && code != 429) {
+        if (code != 403 && code != 503 && code != 429 && code != 520) {
             return ChallengeInfo(false)
         }
 

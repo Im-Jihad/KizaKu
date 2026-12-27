@@ -2711,8 +2711,8 @@ private fun SubtitlesSettingsContent(
                         accent = accent,
                         onValueChange = { v ->
                             val pct = v.roundToInt()
-                            SubtitlePrefsStore.update(SubtitlePrefsStore.current.copy(backgroundOpacity = pct / 100f))
-                            onUpdate { it.copy(subtitles = it.subtitles.copy(backgroundOpacityPercent = pct)) }
+                            SubtitlePrefsStore.update(SubtitlePrefsStore.current.copy(backgroundOpacity = if (pct <= 1) 0f else pct / 100f))
+                            onUpdate { it.copy(subtitles = it.subtitles.copy(backgroundOpacityPercent = if (pct <= 1) 0 else pct)) }
                         }
                     )
                     LabeledSliderRow(
@@ -2720,11 +2720,16 @@ private fun SubtitlesSettingsContent(
                         subtitle = "Distance above the bottom edge",
                         valueLabel = "${sub.verticalPositionPercent}%",
                         value = sub.verticalPositionPercent.toFloat(),
-                        valueRange = 5f..35f,
+                        valueRange = 0f..45f,
                         accent = accent,
                         onValueChange = { v ->
-                            val pct = v.roundToInt()
-                            SubtitlePrefsStore.update(SubtitlePrefsStore.current.copy(verticalOffsetDp = pct * 2))
+                            val pct = v.roundToInt().coerceIn(0, 45)
+                            SubtitlePrefsStore.update(
+                                SubtitlePrefsStore.current.copy(
+                                    verticalOffsetPercent = pct,
+                                    verticalOffsetDp = pct * 2
+                                )
+                            )
                             onUpdate { it.copy(subtitles = it.subtitles.copy(verticalPositionPercent = pct)) }
                         }
                     )
@@ -3432,6 +3437,74 @@ private fun PlaybackSettingsContent(
                                     accent = accent,
                                     onAccent = onAccent,
                                     onClick = { engineStore.setEngine(eng) }
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    val cinemaStore = remember(context) { KestrelStudioConfigStore.get(context) }
+                    val cinemaCfg by cinemaStore.cinemaConfig.collectAsStateWithLifecycle()
+                    val installedPlayers = remember(context) {
+                        com.kestrel.core.preferences.KestrelExternalApps.queryInstalledVideoPlayers(context)
+                    }
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Preferred player", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (cinemaCfg.handoffExternalApp) {
+                                val label = cinemaCfg.preferredExternalPlayerLabel.ifBlank { "Ask every time" }
+                                "External player active: $label"
+                            } else {
+                                "Plays in KizaKu's built-in player"
+                            },
+                            color = KestrelTheme.colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AuraChoicePill(
+                                label = "Built-in",
+                                selected = !cinemaCfg.handoffExternalApp,
+                                accent = accent,
+                                onAccent = onAccent,
+                                onClick = {
+                                    cinemaStore.updateCinema {
+                                        it.copy(
+                                            handoffExternalApp = false,
+                                            preferredExternalPlayerPackage = "",
+                                            preferredExternalPlayerLabel = ""
+                                        )
+                                    }
+                                }
+                            )
+                            AuraChoicePill(
+                                label = "External (Ask)",
+                                selected = cinemaCfg.handoffExternalApp && cinemaCfg.preferredExternalPlayerPackage.isBlank(),
+                                accent = accent,
+                                onAccent = onAccent,
+                                onClick = {
+                                    cinemaStore.updateCinema {
+                                        it.copy(
+                                            handoffExternalApp = true,
+                                            preferredExternalPlayerPackage = "",
+                                            preferredExternalPlayerLabel = ""
+                                        )
+                                    }
+                                }
+                            )
+                            installedPlayers.forEach { app ->
+                                AuraChoicePill(
+                                    label = app.label,
+                                    selected = cinemaCfg.handoffExternalApp && cinemaCfg.preferredExternalPlayerPackage == app.packageName,
+                                    accent = accent,
+                                    onAccent = onAccent,
+                                    onClick = {
+                                        cinemaStore.updateCinema {
+                                            it.copy(
+                                                handoffExternalApp = true,
+                                                preferredExternalPlayerPackage = app.packageName,
+                                                preferredExternalPlayerLabel = app.label
+                                            )
+                                        }
+                                    }
                                 )
                             }
                         }

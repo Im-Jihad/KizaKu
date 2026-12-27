@@ -441,6 +441,12 @@ class HomeViewModel @Inject constructor(
         userPickedProvider = true
         PluginLoadPriority.preferredProviderId = providerId ?: "builtin"
         KestrelGlobalInterceptors.resetTransientBlocks()
+        // Clear any active Discover filter so switching providers actually displays that provider's catalog.
+        discoverJob?.cancel()
+        discoverJob = null
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        discoverRowsCache = emptyList()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 homePrefs.edit().putString(KEY_LAST_PROVIDER, providerId ?: "").apply()
@@ -452,16 +458,19 @@ class HomeViewModel @Inject constructor(
         }
         val cachedForProvider = filterRows(allCachedRows, providerId)
         val shouldRefresh = (providerId != null && (hadError || cachedForProvider.isEmpty() || providerId !in explicitlyLoadedProviderIds)) ||
-            (providerId == null && allCachedRows.isEmpty())
+            (providerId == null && allCachedRows.map { it.providerId }.distinct().size < 2)
         val initialVisibleRows = cachedForProvider.ifEmpty {
             if (shouldRefresh) filterRows(snapshotFallbackRows, providerId) else emptyList()
         }
         _uiState.update { state ->
             state.copy(
                 selectedProviderId = providerId,
+                activeDiscoverType = null,
+                activeDiscoverGenre = null,
                 rows = initialVisibleRows,
                 isLoading = shouldRefresh && initialVisibleRows.isEmpty(),
                 isRefreshing = shouldRefresh,
+                isLoadingMore = false,
                 providerErrors = filterErrors(allCachedErrors, providerId)
             )
         }

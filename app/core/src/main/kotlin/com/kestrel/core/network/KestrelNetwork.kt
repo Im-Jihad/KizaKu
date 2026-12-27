@@ -58,7 +58,7 @@ object KestrelCookieJar : CookieJar {
     private val hostUserAgents = ConcurrentHashMap<String, String>()
 
     fun setUserAgentForHost(url: String, userAgent: String) {
-        val ua = userAgent.trim()
+        val ua = KestrelHeaderSanitizer.sanitizeValue(userAgent)
         if (url.isBlank() || ua.isBlank()) return
         val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return
         hostUserAgents[host] = ua
@@ -552,11 +552,18 @@ object KestrelNetShieldRuntime {
 
     private val userAgentInterceptor = Interceptor { chain ->
         val req = chain.request()
-        val overrideUa = KestrelSystemDeckStore.current.netShield.resolveOverrideUserAgent()
-        val updated = if (!overrideUa.isNullOrBlank()) {
+        val rawOverride = KestrelSystemDeckStore.current.netShield.resolveOverrideUserAgent()
+        val overrideUa = rawOverride?.let { KestrelHeaderSanitizer.sanitizeValue(it) }?.takeIf { it.isNotBlank() }
+        val updated = if (overrideUa != null && !KestrelHeaderSanitizer.isGoogleVideoUrl(req.url.toString())) {
             req.newBuilder().header("User-Agent", overrideUa).build()
         } else {
-            req
+            val currentUa = req.header("User-Agent")
+            val sanitizedUa = currentUa?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
+            if (currentUa != null && sanitizedUa != null && currentUa != sanitizedUa && sanitizedUa.isNotBlank()) {
+                req.newBuilder().header("User-Agent", sanitizedUa).build()
+            } else {
+                req
+            }
         }
         chain.proceed(updated)
     }

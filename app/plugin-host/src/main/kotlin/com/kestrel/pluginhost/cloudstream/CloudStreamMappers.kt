@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.cloudstream
 
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.Episode
@@ -226,8 +227,8 @@ internal object CloudStreamMappers {
             qualityLabel = qualityLabel,
             qualityScore = link.quality,
             format = format,
-            headers = link.headers,
-            referer = link.referer.takeIf { it.isNotBlank() }
+            headers = KestrelHeaderSanitizer.sanitizeMap(link.headers),
+            referer = link.referer.takeIf { it.isNotBlank() }?.let { KestrelHeaderSanitizer.sanitizeValue(it) }?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -235,7 +236,7 @@ internal object CloudStreamMappers {
         url = sub.url,
         language = sub.langTag ?: sub.lang,
         label = sub.lang,
-        headers = sub.headers.orEmpty()
+        headers = KestrelHeaderSanitizer.sanitizeMap(sub.headers.orEmpty())
     )
 
     private fun resolveItemUrl(raw: String?, baseUrl: String): String? {

@@ -75,9 +75,15 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val queryLower = originalReq.url.encodedQuery.orEmpty().lowercase()
         val urlStr = originalReq.url.toString()
         val isGet = originalReq.method.equals("GET", ignoreCase = true)
-        val isSignedCloud = hostLower.contains("r2.cloudflarestorage.com") ||
+        val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(urlStr)
+        val isSignedCloud = isGoogleVideo ||
+            hostLower.contains("r2.cloudflarestorage.com") ||
             hostLower.contains("pixeldrain.") ||
             queryLower.contains("x-amz-signature=")
+        // Fast-path GoogleVideo/YouTube signed streams: never spoof Referer/Origin or probe headers.
+        if (isGoogleVideo) {
+            return chain.proceed(originalReq)
+        }
         val isApiLike = !isGet ||
             originalReq.header("Accept").orEmpty().let { a ->
                 a.contains("application/json", ignoreCase = true) ||
@@ -351,13 +357,19 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     ): Request {
         val builder = baseReq.newBuilder()
         val urlStr = baseReq.url.toString()
-        val explicitUa = baseReq.header("User-Agent")?.trim()?.takeIf { it.isNotBlank() }
+        val explicitUa = baseReq.header("User-Agent")
+            ?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
+            ?.takeIf { it.isNotBlank() }
         val isCustomAppUa = explicitUa != null && !explicitUa.contains("Mozilla/", ignoreCase = true)
-        val solvedUa = if (isCustomAppUa) null else KestrelCookieJar.getUserAgentForHost(urlStr)
+        val solvedUa = if (isCustomAppUa) null else KestrelCookieJar.getUserAgentForHost(urlStr)?.let {
+            KestrelHeaderSanitizer.sanitizeValue(it).takeIf { s -> s.isNotBlank() }
+        }
         val effectiveUa = solvedUa
             ?: explicitUa
-            ?: KestrelCookieJar.getEffectiveUserAgent(urlStr)
-        val existingRef = baseReq.header("Referer")?.takeIf { it.isNotBlank() }
+            ?: KestrelHeaderSanitizer.sanitizeValue(KestrelCookieJar.getEffectiveUserAgent(urlStr))
+        val existingRef = baseReq.header("Referer")
+            ?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
+            ?.takeIf { it.isNotBlank() }
 
         // Strip hop-by-hop / stale encoding headers that break HTTP/2 or trigger gzip confusion
         builder.removeHeader("Connection")

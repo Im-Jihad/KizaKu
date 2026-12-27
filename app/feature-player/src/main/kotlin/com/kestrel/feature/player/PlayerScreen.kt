@@ -149,6 +149,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -180,6 +181,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -196,7 +198,11 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelGlobalInterceptors
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.network.VideoInterceptorRegistry
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kestrel.core.designsystem.EmptyStateView
@@ -440,6 +446,17 @@ fun PlayerScreen(
     var horizontalSeekStartMs by remember { mutableLongStateOf(0L) }
     var horizontalSeekTargetMs by remember { mutableLongStateOf(0L) }
     var horizontalSeekDeltaMs by remember { mutableLongStateOf(0L) }
+    var classicDoubleTapSide by remember { mutableIntStateOf(0) }
+    var classicDoubleTapSec by remember { mutableIntStateOf(0) }
+    var classicDoubleTapNonce by remember { mutableIntStateOf(0) }
+    var classicLastDoubleTapAtMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(classicDoubleTapNonce) {
+        if (classicDoubleTapNonce > 0) {
+            kotlinx.coroutines.delay(750L)
+            classicDoubleTapSide = 0
+            classicDoubleTapSec = 0
+        }
+    }
     var isTurboHolding by remember { mutableStateOf(false) }
     LaunchedEffect(playbackPrefs.pictureInPictureEnabled, isPlaying) {
         KestrelPlayerPipRuntime.isPipEnabledByUser = playbackPrefs.pictureInPictureEnabled
@@ -623,6 +640,13 @@ fun PlayerScreen(
     val latestFormatFallbackMode by rememberUpdatedState(formatFallbackMode)
     val latestFirstFormatError by rememberUpdatedState(firstFormatError)
     val pendingEngineResumePosRef = remember { longArrayOf(0L) }
+    val lastGoodPositionRef = remember(session.details.id, session.selectedEpisode?.id) {
+        longArrayOf(session.resumePositionMs.coerceAtLeast(0L))
+    }
+    val pendingResumeSeekRef = remember(session.details.id, session.selectedEpisode?.id) {
+        longArrayOf(session.resumePositionMs.coerceAtLeast(0L))
+    }
+    val latestLifecycleOwner = LocalLifecycleOwner.current
     var forceSurfaceView by remember(session.selectedSource.id, cinemaConfig.frameCompositor, internalPlayerEngine) {
         mutableStateOf(
             cinemaConfig.frameCompositor == FrameCompositorEngine.MEDIACODEC_DIRECT ||
@@ -788,6 +812,7 @@ fun PlayerScreen(
 
             val extractorsFactory = DefaultExtractorsFactory()
                 .setConstantBitrateSeekingEnabled(true)
+                .setConstantBitrateSeekingAlwaysEnabled(true)
                 .apply {
                     if (isBackupFfmpeg) {
                         setTsExtractorFlags(
@@ -809,6 +834,7 @@ fun PlayerScreen(
                 .build()
                 .apply {
                     volume = 1f
+                    setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 }
         }
     }
@@ -816,7 +842,9 @@ fun PlayerScreen(
     val exoPlayer = tvPlaybackManager?.exoPlayer ?: phoneExoPlayer!!
 
     val switchInternalEngine: () -> Unit = {
-        pendingEngineResumePosRef[0] = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val savePos = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+        pendingEngineResumePosRef[0] = savePos
+        lastGoodPositionRef[0] = savePos
         lastLoadedSourceKeyRef[0] = ""
         decoderCompatMode = DecoderCompatMode.STANDARD
         playerError = null
@@ -842,10 +870,14 @@ fun PlayerScreen(
         val hasVideoTrack = exoPlayer.videoFormat != null ||
             exoPlayer.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
         if (!firstFrameRenderedForSource && exoPlayer.isPlaying && advanced > 2_500L && hasVideoTrack) {
+            val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+            pendingEngineResumePosRef[0] = savedAt
+            lastGoodPositionRef[0] = savedAt
             if (!glFallback && (!upscaleState.settings.isPassthrough || compareBeforeAfter)) {
                 glFallback = true
             } else if (decoderCompatMode == DecoderCompatMode.STANDARD) {
-                Log.w("KestrelPlayer", "Zero video frames after 7.5s of audio -> switching to SOFTWARE_HEVC_FALLBACK")
+                Log.w("KestrelPlayer", "Zero video frames after 7.5s of audio -> switching to SOFTWARE_HEVC_FALLBACK (FFmpeg+)")
+                forceSurfaceView = true
                 decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
             }
         }
@@ -870,7 +902,11 @@ fun PlayerScreen(
         val effectiveResumePos = when {
             pendingEnginePos > 0L -> pendingEnginePos
             isSameSourceReload && livePosBeforeReload > 1_000L -> livePosBeforeReload
+            isSameSourceReload && lastGoodPositionRef[0] > 1_000L -> lastGoodPositionRef[0]
             else -> session.resumePositionMs
+        }
+        if (effectiveResumePos > 5_000L) {
+            pendingResumeSeekRef[0] = effectiveResumePos
         }
         if (!isSameSourceReload && lastLoadedSourceKeyRef[0].isNotEmpty()) {
             // Stop previous stream cleanly before replacing its MediaSource (avoid clearMediaItems
@@ -912,24 +948,27 @@ fun PlayerScreen(
 
             exoPlayer.volume = 1f
             val isLocalFile = src.url.startsWith("file:", ignoreCase = true) || src.url.startsWith("/")
-            val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+            val extractorsFactory = DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+                .setConstantBitrateSeekingAlwaysEnabled(true)
             if (!isLocalFile) {
-                // Match CloudStream CS3IPlayer: send plugin headers + Referer without synthesizing a
+                // Match CloudStream CS3IPlayer: send sanitized plugin headers + Referer without synthesizing a
                 // fake Origin header upfront (DisguisedHlsMediaInterceptor adds Origin only on 403 fallback).
-                val rawHeaders = buildMap {
-                    putAll(src.headers)
+                val rawHeaders = KestrelHeaderSanitizer.sanitizeMap(src.headers).apply {
                     src.referer?.takeIf { it.isNotBlank() }?.let { ref ->
-                        if (keys.none { it.equals("referer", ignoreCase = true) }) put("Referer", ref)
+                        val cleanRef = KestrelHeaderSanitizer.sanitizeValue(ref)
+                        if (cleanRef.isNotBlank() && keys.none { it.equals("referer", ignoreCase = true) }) {
+                            put("Referer", cleanRef)
+                        }
                     }
                     if (keys.none { it.equals("accept", ignoreCase = true) }) {
                         put("Accept", "*/*")
                     }
                 }
-                val ua = rawHeaders.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: DEFAULT_PLAYER_UA
-                val urlLower = src.url.lowercase()
-                val isSignedCloud = urlLower.contains("r2.cloudflarestorage.com") ||
-                    urlLower.contains("pixeldrain.") ||
-                    urlLower.contains("x-amz-signature=")
+                val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(src.url)
+                val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(src.url)
+                val ua = rawHeaders.entries.firstOrNull { it.key.equals("user-agent", true) }?.value
+                    ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(src.url) else DEFAULT_PLAYER_UA
                 val safeHeaders = rawHeaders.filterKeys { k ->
                     val lk = k.lowercase()
                     val v = rawHeaders[k].orEmpty().trim()
@@ -1100,12 +1139,18 @@ fun PlayerScreen(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                if (isTvLayout && !playing) {
-                    viewModel.saveProgressThrottledForTv(
-                        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
-                        durationMs = exoPlayer.duration.coerceAtLeast(0L),
-                        force = true
-                    )
+                if (!playing) {
+                    val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val savePos = maxOf(livePos, lastGoodPositionRef[0])
+                    val saveDur = exoPlayer.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
+                    if (savePos > 2_000L) {
+                        lastGoodPositionRef[0] = savePos
+                        if (isTvLayout) {
+                            viewModel.saveProgressThrottledForTv(positionMs = savePos, durationMs = saveDur, force = true)
+                        } else {
+                            viewModel.saveProgress(savePos, saveDur)
+                        }
+                    }
                 }
             }
 
@@ -1127,6 +1172,18 @@ fun PlayerScreen(
                     val readyDur = exoPlayer.duration.coerceAtLeast(0L)
                     if (readyDur > 0L) {
                         durationMs = readyDur
+                    }
+                    // Guaranteed one-shot resume seek for HLS/MKV/HEVC streams that ignore initial startPosition
+                    val wantResume = pendingResumeSeekRef[0]
+                    if (wantResume > 5_000L) {
+                        pendingResumeSeekRef[0] = 0L
+                        val curNow = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val withinDuration = readyDur <= 0L || wantResume < readyDur - 10_000L
+                        if (curNow < 2_500L && withinDuration) {
+                            exoPlayer.seekTo(wantResume)
+                            positionMs = wantResume
+                            lastGoodPositionRef[0] = wantResume
+                        }
                     }
                 } else if (playbackState == Player.STATE_ENDED && isTvLayout) {
                     tvPlaybackEnded = true
@@ -1349,18 +1406,33 @@ fun PlayerScreen(
                     curSession.links.streams.size <= 1
                 if (hasExternalSubs) {
                     disableExternalSubtitles = true
-                } else if (isCapsOrDecoder && !isTvLayout && !forceSurfaceView) {
-                    // SurfaceTexture (TextureView) rejects 10-bit HEVC Main10 on many SoCs;
-                    // switch automatically to SurfaceView + software fallback before failing.
+                } else if (isCapsOrDecoder && !isTvLayout && decoderCompatMode == DecoderCompatMode.STANDARD) {
+                    // Always escalate to SurfaceView + Jellyfin FFmpeg+ software decoder on ANY HEVC /
+                    // 10-bit / Dolby Vision / H.264 MediaCodec error while preserving playback position!
+                    val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    pendingEngineResumePosRef[0] = savedAt
+                    lastGoodPositionRef[0] = savedAt
                     forceSurfaceView = true
                     decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
                     playerError = null
                     isBuffering = true
+                } else if (isCapsOrDecoder && !isTvLayout && decoderCompatMode == DecoderCompatMode.SOFTWARE_HEVC_FALLBACK) {
+                    val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    pendingEngineResumePosRef[0] = savedAt
+                    lastGoodPositionRef[0] = savedAt
+                    forceSurfaceView = true
+                    decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
+                    playerError = null
+                    isBuffering = true
                 } else if (isCapsOrDecoder && isLocalOrSingle && decoderCompatMode == DecoderCompatMode.STANDARD) {
+                    val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    pendingEngineResumePosRef[0] = savedAt
                     decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
                     playerError = null
                     isBuffering = true
                 } else if (isCapsOrDecoder && isLocalOrSingle && decoderCompatMode == DecoderCompatMode.SOFTWARE_HEVC_FALLBACK) {
+                    val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    pendingEngineResumePosRef[0] = savedAt
                     decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
                     playerError = null
                     isBuffering = true
@@ -1398,15 +1470,36 @@ fun PlayerScreen(
             }
         }
         exoPlayer.addListener(listener)
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val savePos = maxOf(livePos, lastGoodPositionRef[0])
+                val saveDur = exoPlayer.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
+                if (savePos > 2_000L) {
+                    lastGoodPositionRef[0] = savePos
+                    if (isTvLayout) {
+                        viewModel.saveProgressThrottledForTv(savePos, saveDur, force = true)
+                    } else {
+                        viewModel.saveProgress(savePos, saveDur)
+                    }
+                }
+            }
+        }
+        latestLifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
-            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val finalDur = exoPlayer.duration.coerceAtLeast(0L)
-            if (isTvLayout) {
-                viewModel.saveProgressThrottledForTv(finalPos, finalDur, force = true)
-            } else {
-                viewModel.saveProgress(finalPos, finalDur)
+            latestLifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val finalPos = maxOf(livePos, lastGoodPositionRef[0])
+            val finalDur = exoPlayer.duration.coerceAtLeast(durationMs).coerceAtLeast(0L)
+            if (finalPos > 2_000L) {
+                if (isTvLayout) {
+                    viewModel.saveProgressThrottledForTv(finalPos, finalDur, force = true)
+                } else {
+                    viewModel.saveProgress(finalPos, finalDur)
+                }
             }
             exoPlayer.removeListener(listener)
+            runCatching { exoPlayer.clearVideoSurface() }
             if (tvPlaybackManager != null) {
                 tvPlaybackManager.release()
             } else {
@@ -1514,6 +1607,9 @@ fun PlayerScreen(
                 }
                 val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val liveDur = exoPlayer.duration.coerceAtLeast(0L)
+                if (livePos > 1_000L) {
+                    lastGoodPositionRef[0] = livePos
+                }
                 if (liveDur > 0L && durationMs != liveDur) {
                     durationMs = liveDur
                 }
@@ -1579,7 +1675,7 @@ fun PlayerScreen(
                     playbackSpeed = state.playbackSpeed
                 )
                 phoneSaveTick++
-                if (phoneSaveTick % 4 == 0 && exoPlayer.isPlaying && livePos > 2_000L) {
+                if (phoneSaveTick % 3 == 0 && exoPlayer.isPlaying && livePos > 2_000L) {
                     viewModel.saveProgress(livePos, durationMs)
                 }
                 delay(if (latestControlsVisible || latestSheetMode != PlayerSheetMode.NONE) 500L else 1_000L)
@@ -2034,14 +2130,71 @@ fun PlayerScreen(
                     }
                 }
             }
-            .clickable(interactionSource = clickInteraction, indication = null) {
-                if (sheetMode != PlayerSheetMode.NONE) {
-                    sheetMode = PlayerSheetMode.NONE
+            .then(
+                if (!useStylePlayer && !isTvLayout) {
+                    Modifier.pointerInput(isControlsLocked, sheetMode, quickHopMs) {
+                        detectTapGestures(
+                            onTap = {
+                                if (sheetMode != PlayerSheetMode.NONE) {
+                                    sheetMode = PlayerSheetMode.NONE
+                                } else {
+                                    controlsVisible = !controlsVisible
+                                    interactionNonce++
+                                }
+                            },
+                            onDoubleTap = { offset ->
+                                if (isControlsLocked || sheetMode != PlayerSheetMode.NONE) return@detectTapGestures
+                                val width = size.width.toFloat().coerceAtLeast(1f)
+                                val frac = offset.x / width
+                                when {
+                                    frac < 0.40f -> {
+                                        val stepSec = (quickHopMs / 1000L).toInt()
+                                        val nowMs = System.currentTimeMillis()
+                                        val chain = classicDoubleTapSide == -1 && (nowMs - classicLastDoubleTapAtMs) < 900L
+                                        classicDoubleTapSide = -1
+                                        classicDoubleTapSec = if (chain) classicDoubleTapSec + stepSec else stepSec
+                                        classicLastDoubleTapAtMs = nowMs
+                                        classicDoubleTapNonce++
+                                        val target = (exoPlayer.currentPosition - quickHopMs).coerceAtLeast(0L)
+                                        lastGoodPositionRef[0] = target
+                                        exoPlayer.seekTo(target)
+                                        positionMs = target
+                                        interactionNonce++
+                                    }
+                                    frac > 0.60f -> {
+                                        val stepSec = (quickHopMs / 1000L).toInt()
+                                        val nowMs = System.currentTimeMillis()
+                                        val chain = classicDoubleTapSide == 1 && (nowMs - classicLastDoubleTapAtMs) < 900L
+                                        classicDoubleTapSide = 1
+                                        classicDoubleTapSec = if (chain) classicDoubleTapSec + stepSec else stepSec
+                                        classicLastDoubleTapAtMs = nowMs
+                                        classicDoubleTapNonce++
+                                        val dur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                        val target = (exoPlayer.currentPosition + quickHopMs).coerceAtMost(dur)
+                                        lastGoodPositionRef[0] = target
+                                        exoPlayer.seekTo(target)
+                                        positionMs = target
+                                        interactionNonce++
+                                    }
+                                    else -> {
+                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        interactionNonce++
+                                    }
+                                }
+                            }
+                        )
+                    }
                 } else {
-                    controlsVisible = !controlsVisible
-                    interactionNonce++
+                    Modifier.clickable(interactionSource = clickInteraction, indication = null) {
+                        if (sheetMode != PlayerSheetMode.NONE) {
+                            sheetMode = PlayerSheetMode.NONE
+                        } else {
+                            controlsVisible = !controlsVisible
+                            interactionNonce++
+                        }
+                    }
                 }
-            }
+            )
     ) {
         val videoSurface: @Composable () -> Unit = {
             Box(
@@ -2061,7 +2214,10 @@ fun PlayerScreen(
                 // OpenGL ES 2.0 shader pipeline mounts ONLY when Anime4K / Upscale / Grading / Compare is active.
                 val useGlShaderSurface = !isTvLayout && !forceSurfaceView && !glFallback &&
                     (!upscaleState.settings.isPassthrough || compareBeforeAfter)
-                key(isTvLayout, forceSurfaceView, glFallback, useGlShaderSurface) {
+                // Include exoPlayer in key(...) so recreating ExoPlayer on decoder fallback/engine switch
+                // mounts a fresh PlayerView & SurfaceView instead of colliding two MediaCodec producers
+                // on the same BufferQueue (which caused dequeueBuffer error -38 / -110 & black video).
+                key(exoPlayer, isTvLayout, forceSurfaceView, glFallback, useGlShaderSurface) {
                     if (useGlShaderSurface) {
                         val effectiveUpscale = remember(upscaleState.settings, cinemaConfig.gpuTierProfile) {
                             if (cinemaConfig.gpuTierProfile == GpuPerformanceTier.FLAGSHIP_GPU) {
@@ -2106,12 +2262,13 @@ fun PlayerScreen(
                                             playerView = this,
                                             customize = appCustomize,
                                             subtitlePrefs = if (isTvLayout) null else subtitlePrefs,
-                                            verticalPositionPercent = if (isTvLayout) null else anisuSubtitles.verticalPositionPercent
+                                            verticalPositionPercent = if (isTvLayout) null else subtitlePrefs.verticalOffsetPercent
                                         )
                                     }
                             },
                             update = { view ->
                                 if (view.player !== exoPlayer) {
+                                    view.player?.clearVideoSurface()
                                     view.player = exoPlayer
                                 }
                                 val targetResize = resizeModes[resizeModeIndex]
@@ -2121,7 +2278,7 @@ fun PlayerScreen(
                                 val styleTag = Triple(
                                     appCustomize.hashCode(),
                                     if (isTvLayout) 0 else subtitlePrefs.hashCode(),
-                                    if (isTvLayout) 0 else anisuSubtitles.verticalPositionPercent
+                                    if (isTvLayout) 0 else subtitlePrefs.verticalOffsetPercent
                                 )
                                 if (view.tag != styleTag) {
                                     view.tag = styleTag
@@ -2129,17 +2286,26 @@ fun PlayerScreen(
                                         playerView = view,
                                         customize = appCustomize,
                                         subtitlePrefs = if (isTvLayout) null else subtitlePrefs,
-                                        verticalPositionPercent = if (isTvLayout) null else anisuSubtitles.verticalPositionPercent
+                                        verticalPositionPercent = if (isTvLayout) null else subtitlePrefs.verticalOffsetPercent
                                     )
                                 }
                             },
-                            onRelease = { view -> view.player = null },
+                            onRelease = { view ->
+                                runCatching { view.player?.clearVideoSurface() }
+                                view.player = null
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
 
                 if (!activeCustomCueText.isNullOrBlank()) {
+                    val customBgOpacity = subtitlePrefs.backgroundOpacity.coerceIn(0f, 1f)
+                    val customBgColor = if (customBgOpacity <= 0.005f) {
+                        Color.Transparent
+                    } else {
+                        Color(subtitlePrefs.backgroundColorHex).copy(alpha = customBgOpacity)
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -2147,10 +2313,10 @@ fun PlayerScreen(
                                 horizontal = 24.dp,
                                 vertical = if (useStylePlayer && !isLandscapeLayout) 8.dp
                                 else if (controlsVisible) 88.dp
-                                else (anisuSubtitles.verticalPositionPercent.coerceIn(5, 35) * 2).dp
+                                else (subtitlePrefs.verticalOffsetPercent.coerceIn(0, 45) * 2).dp
                             )
                             .clip(RoundedCornerShape(if (anisuSubtitles.roundedBackground) 10.dp else 0.dp))
-                            .background(Color(subtitlePrefs.backgroundColorHex).copy(alpha = subtitlePrefs.backgroundOpacity.coerceIn(0f, 1f)))
+                            .background(customBgColor)
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
@@ -2178,6 +2344,25 @@ fun PlayerScreen(
                             text = "2.0x  Turbo Speed",
                             color = cinemaAccentColor,
                             fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (!useStylePlayer && !isTvLayout && classicDoubleTapSide != 0 && classicDoubleTapSec > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(if (classicDoubleTapSide < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                            .padding(horizontal = 42.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xBB0D1017))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = if (classicDoubleTapSide < 0) "-${classicDoubleTapSec}s" else "+${classicDoubleTapSec}s",
+                            color = Color.White,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -2315,8 +2500,8 @@ fun PlayerScreen(
                         .callTimeout(10, TimeUnit.SECONDS)
                         .build()
                     val reqBuilder = okhttp3.Request.Builder().url(preferred.url)
-                    preferred.headers.forEach { (k, v) ->
-                        if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                    KestrelHeaderSanitizer.sanitizeMap(preferred.headers).forEach { (k, v) ->
+                        reqBuilder.header(k, v)
                     }
                     subClient.newCall(reqBuilder.build()).execute().use { resp ->
                         if (!resp.isSuccessful) return@use emptyList<SubtitleCue>()
@@ -2360,6 +2545,10 @@ fun PlayerScreen(
                 val clamped = target.coerceIn(0L, max)
                 exoPlayer.seekTo(clamped)
                 positionMs = clamped
+                lastGoodPositionRef[0] = clamped
+                if (clamped > 2_000L) {
+                    viewModel.saveProgress(clamped, durationMs)
+                }
                 viewModel.broadcastWatchPartyPlayback(
                     isPlaying = exoPlayer.playWhenReady,
                     positionMs = clamped,
@@ -2410,6 +2599,7 @@ fun PlayerScreen(
                     interactionNonce++
                 },
                 onBack = onBack,
+                quickHopMs = quickHopMs,
                 onTogglePlayPause = {
                     val play = !exoPlayer.isPlaying
                     if (play) exoPlayer.play() else exoPlayer.pause()
@@ -2824,7 +3014,8 @@ fun PlayerScreen(
                                 KestrelDecoderCompat.openExternalPlayer(
                                     context = context,
                                     source = session.selectedSource,
-                                    title = session.details.title
+                                    title = session.details.title,
+                                    resumePositionMs = lastGoodPositionRef[0]
                                 )
                             }
                         )

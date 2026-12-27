@@ -15,6 +15,8 @@ import com.kestrel.core.designsystem.isAndroidTvDevice
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelGlobalInterceptors
 import com.kestrel.core.perf.BackgroundThreadPriority
+import com.kestrel.core.preferences.AppUiStylePrefsStore
+import com.kestrel.core.preferences.SubtitlePrefsStore
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import com.kestrel.data.repository.TmdbExtendedDetailsClient
 import com.kestrel.domain.playback.PlaybackSessionManager
@@ -111,6 +113,8 @@ class KestrelApplication : HikariApp() {
         KestrelCrashAndLogcatManager.install(this)
         HikariApp.instance = this
         CloudStreamApp.bindContextOnly(this)
+        SubtitlePrefsStore.initialize(this)
+        AppUiStylePrefsStore.initialize(this)
 
         // Defer OkHttpClient / SSLContext / TrustManagerFactory creation off the main thread
         // so cold startup reaches frame 0 instantaneously with zero main-thread freeze.

@@ -17,6 +17,7 @@ import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.core.network.KestrelDohDns
 import com.kestrel.core.network.KestrelGlobalInterceptors
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.network.KestrelNetShieldRuntime
 import com.lagradost.cloudstream3.utils.DataStore
 import com.lagradost.cloudstream3.utils.Event
@@ -130,13 +131,21 @@ open class CloudStreamApp : Application() {
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                     )
                 for ((headerName, headerValueList) in headers) {
+                    val cleanName = KestrelHeaderSanitizer.sanitizeName(headerName)
+                    if (cleanName.isEmpty()) continue
                     if (headerValueList.size > 1) {
-                        reqBuilder.removeHeader(headerName)
+                        reqBuilder.removeHeader(cleanName)
                         for (headerValue in headerValueList) {
-                            reqBuilder.addHeader(headerName, headerValue)
+                            val cleanVal = KestrelHeaderSanitizer.sanitizeValue(headerValue)
+                            if (cleanVal.isNotEmpty()) {
+                                reqBuilder.addHeader(cleanName, cleanVal)
+                            }
                         }
                     } else if (headerValueList.size == 1) {
-                        reqBuilder.header(headerName, headerValueList[0])
+                        val cleanVal = KestrelHeaderSanitizer.sanitizeValue(headerValueList[0])
+                        if (cleanVal.isNotEmpty()) {
+                            reqBuilder.header(cleanName, cleanVal)
+                        }
                     }
                 }
                 client.newCall(reqBuilder.build()).execute().use { response ->

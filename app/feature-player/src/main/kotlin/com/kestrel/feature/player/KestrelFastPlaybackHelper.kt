@@ -29,6 +29,7 @@ import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelGlobalInterceptors
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -123,25 +124,21 @@ object KestrelFastPlaybackHelper {
         source: StreamSource
     ): OkHttpDataSource.Factory {
         val playerClient = getOrCreatePlayerHttpClient(baseClient)
-        val rawHeaders = LinkedHashMap<String, String>()
-        source.headers.forEach { (k, v) ->
-            if (k.isNotBlank() && v.isNotBlank()) rawHeaders[k] = v
-        }
+        val rawHeaders = KestrelHeaderSanitizer.sanitizeMap(source.headers)
         source.referer?.takeIf { it.isNotBlank() }?.let { ref ->
-            if (rawHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
-                rawHeaders["Referer"] = ref
+            val cleanRef = KestrelHeaderSanitizer.sanitizeValue(ref)
+            if (cleanRef.isNotBlank() && rawHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
+                rawHeaders["Referer"] = cleanRef
             }
         }
+        val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(source.url)
+        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(source.url)
         val userAgent = rawHeaders.entries
             .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
             ?.value
             ?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_USER_AGENT
+            ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url) else DEFAULT_USER_AGENT
 
-        val srcLower = source.url.lowercase()
-        val isSignedCloud = srcLower.contains("r2.cloudflarestorage.com") ||
-            srcLower.contains("pixeldrain.") ||
-            srcLower.contains("x-amz-signature=")
         val requestHeaders = rawHeaders.filterKeys { k ->
             val lk = k.lowercase()
             lk !in setOf(
@@ -187,7 +184,7 @@ object KestrelFastPlaybackHelper {
             }
             .build()
 
-        val errorPolicy = DefaultLoadErrorHandlingPolicy(4)
+        val errorPolicy = kestrelFastLoadErrorPolicy()
         val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
         if (isLocal) {
             val localDs = DefaultDataSource.Factory(context)

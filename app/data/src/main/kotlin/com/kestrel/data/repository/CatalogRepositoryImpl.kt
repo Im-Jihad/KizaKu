@@ -199,11 +199,30 @@ class CatalogRepositoryImpl @Inject constructor(
         var activeNow = runtimeLoader.activeProviders.first()
         var matching = if (providerFilterId != null) {
             val direct = activeNow.filter { it.providerId == providerFilterId }
-            if (direct.isNotEmpty()) direct else {
-                syncEnabledPlugins(force = true)
-                activeNow = runtimeLoader.activeProviders.first()
+            if (direct.isNotEmpty()) {
+                direct
+            } else {
+                // Fast targeted load: load just the requested plugin before falling back to syncing 300+ plugins.
+                val targetPlugin = runCatching {
+                    pluginDao.getInstalledOrUpdatable()
+                        .map { it.toDomain(json) }
+                        .firstOrNull { plugin ->
+                            plugin.isEnabled &&
+                                (plugin.id == providerFilterId || providerFilterId.startsWith("${plugin.id}:"))
+                        }
+                }.getOrNull()
+                if (targetPlugin != null) {
+                    runCatching { runtimeLoader.loadPlugin(targetPlugin) }
+                    activeNow = runtimeLoader.activeProviders.first()
+                }
                 activeNow.filter { it.providerId == providerFilterId }.ifEmpty {
                     listOfNotNull(runtimeLoader.getProvider(providerFilterId))
+                }.ifEmpty {
+                    syncEnabledPlugins(force = true)
+                    activeNow = runtimeLoader.activeProviders.first()
+                    activeNow.filter { it.providerId == providerFilterId }.ifEmpty {
+                        listOfNotNull(runtimeLoader.getProvider(providerFilterId))
+                    }
                 }
             }
         } else {
