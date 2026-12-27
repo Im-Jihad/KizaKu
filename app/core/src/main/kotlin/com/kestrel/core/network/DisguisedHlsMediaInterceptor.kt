@@ -227,12 +227,17 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             // Case 1: Disguised, BOM-prefixed, or double-#EXTM3U HLS playlist
             val extM3uOffset = findExtM3uOffset(sample)
             if (extM3uOffset >= 0) {
+                val hasDup = hasDuplicateExtM3uHeader(sample, extM3uOffset)
+                // Fast zero-overhead passthrough for clean, properly labeled HLS playlists.
+                if (extM3uOffset == 0 && isMpegUrlDeclared && !hasDup) {
+                    return response
+                }
                 if (extM3uOffset > 0) {
                     source.skip(extM3uOffset.toLong())
                 }
                 val origLen = body.contentLength()
                 // Clean adjacent duplicate `#EXTM3U` headers (seen on Ravok/proxy anime mirrors) on small playlists only
-                if (hasDuplicateExtM3uHeader(sample, extM3uOffset)) {
+                if (hasDup) {
                     val exceedsMax = source.request(MAX_PLAYLIST_DEDUPE_BYTES + 1L)
                     if (!exceedsMax && source.buffer.size <= MAX_PLAYLIST_DEDUPE_BYTES) {
                         val rawPlaylist = source.readUtf8()

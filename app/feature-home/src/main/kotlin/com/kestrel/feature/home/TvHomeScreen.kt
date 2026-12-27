@@ -211,6 +211,7 @@ fun TvHomeScreen(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
     onLoadMoreService: (StreamingServiceFilter) -> Unit = {},
+    onLoadMoreCatalog: () -> Unit = {},
     homeViewModel: HomeViewModel = hiltViewModel()
 ) {
     val colors = KestrelTheme.colors
@@ -542,7 +543,10 @@ fun TvHomeScreen(
                         rootBg = rootBg,
                         providerButtonFocusRequester = providerButtonFocusRequester,
                         onOpenProviderPicker = { providerPickerOpen = true },
-                        onLoadMore = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
+                        onLoadMore = {
+                            if (selectedService.usesFeed()) onLoadMoreService(selectedService)
+                            else if (selectedService == StreamingServiceFilter.ALL) onLoadMoreCatalog()
+                        },
                         onSelectFilter = { activeFilter = it },
                         onSelectService = { svc -> openService(svc) },
                         onSelectProvider = chooseCatalogProvider,
@@ -567,6 +571,7 @@ fun TvHomeScreen(
                         onRequestHeroMetadata = requestHeroMetadataOnly,
                         onToggleWatchlist = { media, det -> homeViewModel.toggleWatchlist(media, det) },
                         onOpenProviderPicker = { providerPickerOpen = true },
+                        onLoadMoreCatalog = onLoadMoreCatalog,
                         onOpenMedia = onOpenMedia
                     )
                 }
@@ -593,7 +598,10 @@ fun TvHomeScreen(
                         onRequestHeroMetadata = requestHeroMetadataOnly,
                         onToggleWatchlist = { media, det -> homeViewModel.toggleWatchlist(media, det) },
                         onOpenProviderPicker = { providerPickerOpen = true },
-                        onLoadMoreService = { if (selectedService.usesFeed()) onLoadMoreService(selectedService) },
+                        onLoadMoreService = {
+                            if (selectedService.usesFeed()) onLoadMoreService(selectedService)
+                            else if (selectedService == StreamingServiceFilter.ALL) onLoadMoreCatalog()
+                        },
                         onRetryService = { onSelectService(selectedService) },
                         onClickServiceBrand = { brand -> openService(brand.filter) },
                         onOpenMedia = onOpenMedia
@@ -1988,6 +1996,7 @@ private fun TvHomeClassicBillboardLayout(
     onRequestHeroMetadata: (MediaSummary) -> Unit,
     onToggleWatchlist: (MediaSummary, MediaDetails?) -> Unit,
     onOpenProviderPicker: () -> Unit,
+    onLoadMoreCatalog: () -> Unit = {},
     onOpenMedia: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2187,7 +2196,8 @@ private fun TvHomeClassicBillboardLayout(
                     onFocusItem = { item ->
                         activeRowFocusedItem = item
                     },
-                    onOpenMedia = onOpenMedia
+                    onOpenMedia = onOpenMedia,
+                    onNearEnd = onLoadMoreCatalog
                 )
                 val match = activeRowFocusedItem?.takeIf { focused -> row.items.any { it.id == focused.id } }
                 if (customizeSettings.tvNetflixStyleHome && match != null) {
@@ -2808,8 +2818,8 @@ private fun TvCatalogCarouselRow(
                 key = { idx, item -> "${row.id}_${item.id}_$idx" },
                 contentType = { _, _ -> cardContentType }
             ) { idx, item ->
-                if (idx >= displayItems.size - 6) {
-                    LaunchedEffect(displayItems.size) { onNearEnd() }
+                if (idx >= (displayItems.size - 5).coerceAtLeast(0)) {
+                    LaunchedEffect(row.id, displayItems.size) { onNearEnd() }
                 }
                 TvMediaCard(
                     item = item,

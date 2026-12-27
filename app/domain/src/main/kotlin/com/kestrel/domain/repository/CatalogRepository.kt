@@ -84,6 +84,15 @@ interface CatalogRepository {
         providerFilterIds: Set<String>? = null
     ): List<ProviderSearchResult>
 
+    fun searchAllStream(
+        query: String,
+        page: Int = 1,
+        providerFilterId: String? = null,
+        providerFilterIds: Set<String>? = null
+    ): Flow<ProviderSearchResult> = flow {
+        searchAll(query, page, providerFilterId, providerFilterIds).forEach { emit(it) }
+    }
+
     suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails>
 
     /**

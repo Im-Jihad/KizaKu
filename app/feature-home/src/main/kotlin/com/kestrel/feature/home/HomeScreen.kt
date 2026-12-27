@@ -185,6 +185,7 @@ fun HomeScreen(
             onRefresh = viewModel::refreshCatalogs,
             modifier = modifier,
             onLoadMoreService = viewModel::loadMoreServiceFeed,
+            onLoadMoreCatalog = viewModel::loadMoreHomeCatalogs,
             homeViewModel = viewModel
         )
         return

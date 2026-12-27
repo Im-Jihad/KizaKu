@@ -3365,6 +3365,12 @@ private fun PlaybackSettingsContent(
                         onUpdate { it.copy(playback = it.playback.copy(swipeToSeek = v)) }
                     }
                     HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    val pinchStore = remember(context) { InternalPlayerEngineStore.get(context) }
+                    val pinchZoomOn by pinchStore.pinchToZoomEnabled.collectAsStateWithLifecycle()
+                    SettingsToggleRow("Pinch to zoom", "Use two fingers to zoom & pan the video (1.0x–3.0x)", pinchZoomOn, accent) { v ->
+                        pinchStore.setPinchToZoomEnabled(v)
+                    }
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
                     SettingsToggleRow("Picture-in-Picture", "Continue watching in a floating window", pb.pictureInPictureEnabled, accent) { v ->
                         KestrelPlayerPipRuntime.isPipEnabledByUser = v
                         onUpdate { it.copy(playback = it.playback.copy(pictureInPictureEnabled = v)) }

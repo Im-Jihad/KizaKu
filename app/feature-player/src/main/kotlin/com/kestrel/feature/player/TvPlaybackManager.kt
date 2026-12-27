@@ -529,11 +529,8 @@ class TvPlaybackManager(
                 if (bufferingStartedAtMs == 0L) {
                     bufferingStartedAtMs = now
                 }
-                // Only count as a server rebuffer stall if we were already playing smoothly AND
-                // this buffering was NOT triggered by a user seek or audio/subtitle language switch.
-                if (hasReachedReady && now >= userTransitionGraceUntilMs) {
-                    handleServerAction(serverManager.recordMidPlaybackRebuffer(src))
-                }
+                // Do NOT count transient HLS/live-segment boundary flickers as stalls;
+                // only checkStallWatchdog() triggers failover after sustained real stalling.
             }
             Player.STATE_READY -> {
                 hasReachedReady = true
@@ -555,8 +552,10 @@ class TvPlaybackManager(
 
         val now = SystemClock.elapsedRealtime()
         val elapsed = now - bufStart
+        val isLive = exoPlayer.isCurrentMediaItemLive
         val limitMs = when {
             now < userTransitionGraceUntilMs -> USER_TRANSITION_TIMEOUT_MS
+            isLive -> LIVE_STALL_TIMEOUT_MS
             hasReachedReady -> MID_PLAY_STALL_TIMEOUT_MS
             else -> INITIAL_CONNECT_TIMEOUT_MS
         }
@@ -602,7 +601,7 @@ class TvPlaybackManager(
                 lastFailoverTriggerMs = now
                 val trigger = {
                     if (!released) {
-                        val resumePos = if (hasReachedReady) {
+                        val resumePos = if (hasReachedReady && !exoPlayer.isCurrentMediaItemLive) {
                             exoPlayer.currentPosition.coerceAtLeast(0L)
                         } else {
                             0L
@@ -764,8 +763,9 @@ class TvPlaybackManager(
         private const val TAG = "KestrelTvPlayback"
         private const val MIN_SMOOTH_FPS = 42f
         private const val SEVERE_DROPPED_FPS = 12f
-        private const val INITIAL_CONNECT_TIMEOUT_MS = 18_000L
-        private const val MID_PLAY_STALL_TIMEOUT_MS = 20_000L
+        private const val INITIAL_CONNECT_TIMEOUT_MS = 22_000L
+        private const val MID_PLAY_STALL_TIMEOUT_MS = 26_000L
+        private const val LIVE_STALL_TIMEOUT_MS = 32_000L
         private const val USER_TRANSITION_GRACE_MS = 14_000L
         private const val USER_TRANSITION_TIMEOUT_MS = 24_000L
         private const val FAILOVER_COOLDOWN_MS = 6_000L

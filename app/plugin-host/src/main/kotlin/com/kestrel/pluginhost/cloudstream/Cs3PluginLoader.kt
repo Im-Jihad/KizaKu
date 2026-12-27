@@ -179,27 +179,38 @@ class Cs3PluginLoader @Inject constructor(
                     val instance = pluginClass.getDeclaredConstructor().newInstance()
                     instance.filename = file.absolutePath
 
-                    // Attach plugin APK resources whenever requested or bundled in the zip,
-                    // even if manifest.json omitted requiresResources=true.
+                    // Attach plugin APK resources only when requested or bundled in the zip.
                     if (instance is Plugin && (manifest.requiresResources || hasZipResources(file))) {
                         attachPluginResources(file, instance)
                     }
 
                     val beforeApis = APIHolder.allProviders.toSet()
-                    val activeActivity = liveActivity()
-                    val loadContext: Context = activeActivity ?: context
-                    if (instance is Plugin) {
-                        instance.load(loadContext)
-                    } else {
-                        instance.load()
-                    }
+                    // Always pass applicationContext during background load() so plugins cannot
+                    // leak the host Activity or spam blocking promo Dialogs (e.g. AllForU popup loop).
+                    // Plugins still receive the live FragmentActivity in openOrLoadSettings().
+                    val appContext: Context = context.applicationContext ?: context
+                    val loadErr = runCatching {
+                        if (instance is Plugin) {
+                            instance.load(appContext)
+                        } else {
+                            instance.load()
+                        }
+                    }.exceptionOrNull()
 
                     val bySourcePlugin = APIHolder.allProviders.filter { it.sourcePlugin == file.absolutePath }
                     val newlyAdded = APIHolder.allProviders.filter { it !in beforeApis }
                     val matchingApis = (bySourcePlugin + newlyAdded).distinct()
 
-                    if (activeActivity != null) {
-                        injectActivityIntoApis(matchingApis, activeActivity)
+                    if (loadErr != null) {
+                        val isUiWindowErr = loadErr is android.view.WindowManager.BadTokenException ||
+                            loadErr.message?.contains("Unable to add window", ignoreCase = true) == true ||
+                            loadErr.message?.contains("token", ignoreCase = true) == true ||
+                            loadErr.message?.contains("dialog", ignoreCase = true) == true ||
+                            loadErr.message?.contains("Activity", ignoreCase = true) == true
+                        if (matchingApis.isEmpty() && !isUiWindowErr) {
+                            throw loadErr
+                        }
+                        Log.w(TAG, "Ignored non-fatal plugin load() warning for ${plugin.displayName}: ${loadErr.message}")
                     }
 
                     val adapters = matchingApis.mapIndexed { idx, api ->

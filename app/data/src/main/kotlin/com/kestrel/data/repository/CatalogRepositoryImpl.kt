@@ -263,9 +263,25 @@ class CatalogRepositoryImpl @Inject constructor(
         page: Int,
         providerFilterId: String?,
         providerFilterIds: Set<String>?
-    ): List<ProviderSearchResult> = withContext(ioDispatcher) {
-        if (query.isBlank()) return@withContext emptyList()
-        syncEnabledPlugins(force = false)
+    ): List<ProviderSearchResult> = searchAllStream(
+        query = query,
+        page = page,
+        providerFilterId = providerFilterId,
+        providerFilterIds = providerFilterIds
+    ).toList()
+
+    override fun searchAllStream(
+        query: String,
+        page: Int,
+        providerFilterId: String?,
+        providerFilterIds: Set<String>?
+    ): Flow<ProviderSearchResult> = channelFlow {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@channelFlow
+        val alreadyActive = runtimeLoader.activeProviders.first()
+        if (alreadyActive.isEmpty()) {
+            syncEnabledPlugins(force = false)
+        }
         val allProviders = runtimeLoader.activeProviders.first()
         val effectiveIds = when {
             !providerFilterIds.isNullOrEmpty() -> providerFilterIds
@@ -277,23 +293,34 @@ class CatalogRepositoryImpl @Inject constructor(
         } else {
             allProviders
         }
-        val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
+        if (providers.isEmpty()) return@channelFlow
+        val perProviderTimeoutMs = if (providers.size == 1) 18_000L else 8_500L
+        val semaphore = Semaphore(if (providers.size <= 4) providers.size.coerceAtLeast(1) else MAX_CONCURRENT_SEARCH_STREAM)
         supervisorScope {
-            providers.map { provider ->
-                async {
+            providers.forEach { provider ->
+                launch {
                     semaphore.withPermit {
-                        val result = provider.search(query.trim(), page)
-                        ProviderSearchResult(
-                            providerId = provider.providerId,
-                            providerName = provider.name,
-                            items = result.getOrDefault(emptyList()),
-                            errorMessage = result.exceptionOrNull()?.message
+                        val timed = withTimeoutOrNull(perProviderTimeoutMs) {
+                            provider.search(trimmed, page)
+                        }
+                        val items = timed?.getOrDefault(emptyList()).orEmpty()
+                        val errMsg = when {
+                            timed == null -> "Timed out"
+                            else -> timed.exceptionOrNull()?.message
+                        }
+                        send(
+                            ProviderSearchResult(
+                                providerId = provider.providerId,
+                                providerName = provider.name,
+                                items = items,
+                                errorMessage = errMsg
+                            )
                         )
                     }
                 }
-            }.awaitAll()
+            }
         }
-    }
+    }.flowOn(ioDispatcher)
 
     override suspend fun loadDetails(providerId: String, url: String): Result<MediaDetails> =
         withContext(ioDispatcher) {
@@ -1194,12 +1221,13 @@ class CatalogRepositoryImpl @Inject constructor(
                         (ep.season == null || ep.season == s) && ep.episodeNumber == e
                     } ?: if (target.season == null && target.episode == null) {
                         loaded.episodes.firstOrNull()
-                    } else if (loaded.episodes.size == 1 && (treatAsMovie || (target.episode ?: 1) <= 1)) {
+                    } else if (loaded.episodes.size == 1) {
                         loaded.episodes.firstOrNull()
                     } else if (distinctSeasons <= 1) {
                         loaded.episodes.firstOrNull { ep -> ep.episodeNumber == e }
                     } else {
-                        null
+                        loaded.episodes.firstOrNull { ep -> ep.episodeNumber == e && (ep.season == null || ep.season == 0) }
+                            ?: loaded.episodes.firstOrNull { ep -> ep.episodeNumber == e }
                     }
                     matchedEp?.dataUrl ?: return Result.success(ResolvedLinks())
                 } else {
@@ -1443,13 +1471,22 @@ class CatalogRepositoryImpl @Inject constructor(
         for (item in results) {
             val normItem = normalizeTitle(item.title)
             if (normItem.isBlank()) continue
-            if (year != null && item.year != null && abs(year - item.year!!) > 2) continue
+            if (year != null && item.year != null && abs(year - item.year!!) > 3) continue
             val itemSeasonNum = extractTrailingSeasonOrPart(item.title)
             if (targetSeasonNum != null && itemSeasonNum != null && targetSeasonNum != itemSeasonNum) continue
             val itemTokens = tokenizeTitle(item.title)
+            val normTargetPrefix = normalizeTitle(title.substringBefore(':'))
+            val normItemPrefix = normalizeTitle(item.title.substringBefore(':'))
+            val normTargetSuffix = if (':' in title) normalizeTitle(title.substringAfter(':')) else ""
+            val normItemSuffix = if (':' in item.title) normalizeTitle(item.title.substringAfter(':')) else ""
             var score = 0
             if (normItem == normTarget) {
                 score += 120
+            } else if (
+                (normTargetPrefix.length >= 5 && (normTargetPrefix == normItemPrefix || normTargetPrefix == normItemSuffix)) ||
+                (normTargetSuffix.length >= 5 && (normTargetSuffix == normItemPrefix || normTargetSuffix == normItemSuffix))
+            ) {
+                score += 90
             } else if (targetTokens.isNotEmpty() && itemTokens.isNotEmpty()) {
                 val intersection = targetTokens.intersect(itemTokens).size
                 val union = targetTokens.union(itemTokens).size
@@ -1817,10 +1854,11 @@ class CatalogRepositoryImpl @Inject constructor(
 
     companion object {
         private const val MAX_CONCURRENT_PROVIDERS = 10
+        private const val MAX_CONCURRENT_SEARCH_STREAM = 16
         private const val MAX_CONCURRENT_CATALOG_PROVIDERS = 6
         private const val MAX_CONCURRENT_SERVER_SEARCH = 24
         private const val MAX_CONCURRENT_JS_SERVER_SEARCH = 6
-        private const val MAX_CONCURRENT_PLUGIN_LOADS = 6
+        private const val MAX_CONCURRENT_PLUGIN_LOADS = 2
         private const val MULTI_PROVIDER_EMIT_INTERVAL_MS = 180L
         private const val EXTERNAL_ID_RESOLUTION_TIMEOUT_MS = 12_000L
         private const val PROVIDER_CATALOG_TIMEOUT_MS = 38_000L

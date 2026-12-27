@@ -241,7 +241,7 @@ class CloudStreamAdapter(
 
         val result = sandbox.execute(
             pluginId = pluginId,
-            timeoutMs = timeoutMs.coerceIn(4_000L, 45_000L),
+            timeoutMs = timeoutMs.coerceIn(18_000L, 45_000L),
             maxRetries = 0
         ) {
             BackgroundThreadPriority.runWithElevatedPriority {
@@ -249,20 +249,28 @@ class CloudStreamAdapter(
                     data = data,
                     isCasting = false,
                     subtitleCallback = { sub ->
-                        val mapped = CloudStreamMappers.mapSubtitleFile(sub)
-                        if (mapped.url.isNotBlank() && seenSubKeys.add("${mapped.url}|${mapped.language}")) {
-                            collectedSubtitles.add(mapped)
-                            onSubtitle(mapped)
+                        runCatching {
+                            val mapped = CloudStreamMappers.mapSubtitleFile(sub)
+                            val cleanUrl = mapped.url.trim().let { u ->
+                                if (u.startsWith("//")) "https:$u" else u
+                            }
+                            if (cleanUrl.isNotBlank() && seenSubKeys.add("$cleanUrl|${mapped.language}")) {
+                                val normalized = if (cleanUrl != mapped.url) mapped.copy(url = cleanUrl) else mapped
+                                collectedSubtitles.add(normalized)
+                                onSubtitle(normalized)
+                            }
                         }
                     },
                     callback = { link ->
-                        val mapped = CloudStreamMappers.mapExtractorLink(link, providerId, name)
-                        if (mapped.url.isNotBlank() && seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) {
-                            resolveVideoInterceptor(api, link)?.let { interceptor ->
-                                VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
+                        runCatching {
+                            val mapped = CloudStreamMappers.mapExtractorLink(link, providerId, name)
+                            if (mapped.url.isNotBlank() && seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) {
+                                resolveVideoInterceptor(api, link)?.let { interceptor ->
+                                    VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
+                                }
+                                collectedStreams.add(mapped)
+                                onStream(mapped)
                             }
-                            collectedStreams.add(mapped)
-                            onStream(mapped)
                         }
                     }
                 )
