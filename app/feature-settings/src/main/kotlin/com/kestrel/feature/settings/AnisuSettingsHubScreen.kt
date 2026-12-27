@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -113,6 +114,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -3909,21 +3911,177 @@ private fun SystemDiagnosticsContent(
     onBack: () -> Unit,
     onUpdate: ((AnisuUiRedesignSettings) -> AnisuUiRedesignSettings) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sys = settings.systemAndBackup
+    var logPreview by remember { mutableStateOf("Loading logs & crash report...") }
+    var hasCrash by remember { mutableStateOf(false) }
+    var isExporting by remember { mutableStateOf(false) }
+    var refreshNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(refreshNonce) {
+        KestrelCrashAndLogcatManager.markCrashSeen(context)
+        val (crashExists, preview) = withContext(Dispatchers.IO) {
+            KestrelCrashAndLogcatManager.readLatestCrash(context).isNotBlank() to
+                KestrelCrashAndLogcatManager.readPreviewText(context)
+        }
+        hasCrash = crashExists
+        logPreview = preview
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            SettingsSectionLabel("DIAGNOSTICS")
+            SettingsSectionLabel("DIAGNOSTICS & LOGCAT")
             AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                SettingsToggleRow(
-                    title = "Keep local logs",
-                    subtitle = "Save diagnostic logs on this device to help debug stream failures",
-                    checked = sys.keepLocalLogs,
-                    accent = accent,
-                    onCheckedChange = { v -> onUpdate { it.copy(systemAndBackup = it.systemAndBackup.copy(keepLocalLogs = v)) } }
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsToggleRow(
+                        title = "Keep local logs",
+                        subtitle = "Capture crash stack traces, plugin errors, and player errors on this device",
+                        checked = sys.keepLocalLogs,
+                        accent = accent,
+                        onCheckedChange = { v ->
+                            KestrelCrashAndLogcatManager.setKeepLocalLogs(context, v)
+                            onUpdate { it.copy(systemAndBackup = it.systemAndBackup.copy(keepLocalLogs = v)) }
+                        },
+                        innerPadding = false
+                    )
+                    if (hasCrash) {
+                        Text(
+                            text = "Crash report captured from a previous session — share or save it below.",
+                            color = Color(0xFFFFB74D),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(accent)
+                                .clickable(enabled = !isExporting) {
+                                    isExporting = true
+                                    scope.launch {
+                                        runCatching {
+                                            val file = withContext(Dispatchers.IO) {
+                                                KestrelCrashAndLogcatManager.exportFullLogcatBundle(context)
+                                            }
+                                            KestrelCrashAndLogcatManager.shareLogFile(context, file)
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, "Export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        isExporting = false
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isExporting) "Exporting..." else "Share Logcat File",
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(KestrelTheme.colors.surfaceLow)
+                                .border(1.dp, KestrelTheme.colors.borderSubtle, RoundedCornerShape(14.dp))
+                                .clickable(enabled = !isExporting) {
+                                    isExporting = true
+                                    scope.launch {
+                                        runCatching {
+                                            val savedPath = withContext(Dispatchers.IO) {
+                                                val file = KestrelCrashAndLogcatManager.exportFullLogcatBundle(context)
+                                                KestrelCrashAndLogcatManager.saveLogToDownloads(context, file)
+                                            }
+                                            Toast.makeText(context, "Saved to $savedPath", Toast.LENGTH_LONG).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        isExporting = false
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Save to Downloads",
+                                color = KestrelTheme.colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(KestrelTheme.colors.surfaceLow)
+                                .clickable {
+                                    val ok = KestrelCrashAndLogcatManager.copyLatestCrashToClipboard(context)
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "Crash/log text copied" else "No logs to copy",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Copy Log", color = KestrelTheme.colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(KestrelTheme.colors.surfaceLow)
+                                .clickable { refreshNonce++ },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Refresh", color = KestrelTheme.colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFF43F5E).copy(alpha = 0.14f))
+                                .clickable {
+                                    KestrelCrashAndLogcatManager.clearAllLogs(context)
+                                    refreshNonce++
+                                    Toast.makeText(context, "Cleared local logs", Toast.LENGTH_SHORT).show()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Clear", color = Color(0xFFF43F5E), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            SettingsSectionLabel("LIVE LOGCAT & CRASH PREVIEW")
+            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
+                val hScroll = rememberScrollState()
+                Text(
+                    text = logPreview,
+                    color = KestrelTheme.colors.textPrimary.copy(alpha = 0.88f),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(hScroll)
+                        .padding(14.dp)
                 )
             }
         }

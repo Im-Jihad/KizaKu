@@ -194,6 +194,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelGlobalInterceptors
 import com.kestrel.core.network.VideoInterceptorRegistry
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -817,6 +818,7 @@ fun PlayerScreen(
     val switchInternalEngine: () -> Unit = {
         pendingEngineResumePosRef[0] = exoPlayer.currentPosition.coerceAtLeast(0L)
         lastLoadedSourceKeyRef[0] = ""
+        decoderCompatMode = DecoderCompatMode.STANDARD
         playerError = null
         isBuffering = true
         val next = internalEngineStore.toggleEngine()
@@ -871,10 +873,9 @@ fun PlayerScreen(
             else -> session.resumePositionMs
         }
         if (!isSameSourceReload && lastLoadedSourceKeyRef[0].isNotEmpty()) {
-            // Stop and clear previous stream cleanly so stale DASH/HLS buffers or tracks never
-            // leak into the newly selected server (e.g. switching MovieBox DASH -> AniSnatch HLS).
+            // Stop previous stream cleanly before replacing its MediaSource (avoid clearMediaItems
+            // which can tear down an active AVC codec surface mid-transition).
             runCatching { exoPlayer.stop() }
-            runCatching { exoPlayer.clearMediaItems() }
             hasReachedReadyForSource = false
             durationMs = 0L
             positionMs = effectiveResumePos
@@ -1263,6 +1264,12 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("KestrelPlayer", "PlaybackException: ${error.errorCodeName} -> ${formatPlaybackError(error)}", error)
+                KestrelCrashAndLogcatManager.log(
+                    "Player",
+                    "E",
+                    "${latestSession.selectedSource.providerName}/${latestSession.selectedSource.extractorName} ${error.errorCodeName}: ${formatPlaybackError(error)}",
+                    error
+                )
                 val curSession = latestSession
                 val httpStatusCode = generateSequence<Throwable>(error) { it.cause }
                     .take(6)

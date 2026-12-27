@@ -166,6 +166,12 @@ object KestrelDecoderCompat {
                 if (!MimeTypes.isVideo(mimeType)) {
                     return@MediaCodecSelector direct
                 }
+                // Never force software decoding on plain H.264/AVC: many devices fail in
+                // c2.android.avc.decoder while hardware AVC works flawlessly. Only prefer
+                // software fallback for HEVC / Dolby Vision / AV1.
+                if (mimeType.equals(MimeTypes.VIDEO_H264, ignoreCase = true)) {
+                    return@MediaCodecSelector sortHardwareFirst(direct)
+                }
                 val expanded = if (mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
                     (direct + MediaCodecSelector.DEFAULT.getDecoderInfos(
                         MimeTypes.VIDEO_H265,
@@ -185,6 +191,9 @@ object KestrelDecoderCompat {
                 )
                 if (!MimeTypes.isVideo(mimeType)) {
                     return@MediaCodecSelector direct
+                }
+                if (mimeType.equals(MimeTypes.VIDEO_H264, ignoreCase = true)) {
+                    return@MediaCodecSelector sortHardwareFirst(direct)
                 }
                 val expanded = when {
                     mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) -> {

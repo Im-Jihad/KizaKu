@@ -167,6 +167,7 @@ fun AnisuHomeScreen(
     heroDetails: Map<String, MediaDetails> = emptyMap(),
     onRequestHeroDetails: (MediaSummary) -> Unit = {},
     activeProviderName: String? = null,
+    activeProviderIconUrl: String? = null,
     onOpenProviderPicker: () -> Unit = {},
     unreadNotificationCount: Int = 0,
     isLoading: Boolean = false,
@@ -434,6 +435,8 @@ fun AnisuHomeScreen(
                                     PhoneHeaderStyle.ZANGETSU -> ZangetsuHeroBanner(
                                         items = heroSlice,
                                         heroDetails = heroDetails,
+                                        activeProviderName = activeProviderName,
+                                        activeProviderIconUrl = activeProviderIconUrl,
                                         unreadNotificationCount = unreadNotificationCount,
                                         onActiveHeroChanged = { media, url ->
                                             activeHeroMedia = media
@@ -1573,6 +1576,8 @@ private fun AnisuHomeBackdrop(
 private fun ZangetsuHeroBanner(
     items: List<MediaSummary>,
     heroDetails: Map<String, MediaDetails>,
+    activeProviderName: String?,
+    activeProviderIconUrl: String?,
     unreadNotificationCount: Int,
     onActiveHeroChanged: (MediaSummary, String?) -> Unit,
     onRequestHeroDetails: (MediaSummary) -> Unit,
@@ -1585,6 +1590,14 @@ private fun ZangetsuHeroBanner(
     if (items.isEmpty()) return
     val pagerState = rememberPagerState(pageCount = { items.size })
     val zangetsuRed = Color(0xFFEF4444)
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val heroHeightDp = (screenHeightDp * 0.62f).coerceIn(480f, 640f).dp
+    val providerIconReq = rememberKestrelImageRequest(
+        url = activeProviderIconUrl,
+        headers = emptyMap(),
+        width = 128,
+        height = 128
+    )
 
     LaunchedEffect(pagerState.currentPage, items) {
         val current = items.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
@@ -1596,7 +1609,7 @@ private fun ZangetsuHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(430.dp)
+            .height(heroHeightDp)
             .background(Color(0xFF0A0B0F))
     ) {
         HorizontalPager(
@@ -1610,7 +1623,7 @@ private fun ZangetsuHeroBanner(
                 url = artUrl,
                 headers = media.posterHeaders,
                 width = 1080,
-                height = 720
+                height = 1080
             )
             val metaLine = buildList {
                 val genres = (details?.tags?.takeIf { it.isNotEmpty() } ?: media.genres).take(2)
@@ -1638,9 +1651,9 @@ private fun ZangetsuHeroBanner(
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.50f),
-                                    0.38f to Color.Black.copy(alpha = 0.18f),
-                                    0.72f to Color(0xCC0A0B0F),
+                                    0.0f to Color.Black.copy(alpha = 0.52f),
+                                    0.36f to Color.Black.copy(alpha = 0.14f),
+                                    0.68f to Color(0xCC0A0B0F),
                                     1.0f to Color(0xFF0A0B0F)
                                 )
                             )
@@ -1650,15 +1663,15 @@ private fun ZangetsuHeroBanner(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 42.dp),
+                        .padding(horizontal = 24.dp, vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
                         text = media.title,
                         color = Color.White,
-                        fontSize = 27.sp,
-                        lineHeight = 31.sp,
+                        fontSize = 32.sp,
+                        lineHeight = 36.sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -1667,27 +1680,27 @@ private fun ZangetsuHeroBanner(
                     if (metaLine.isNotBlank()) {
                         Text(
                             text = metaLine,
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.1.sp,
+                            letterSpacing = 1.2.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(Color.White)
                             .clickable { onOpenDetails(media) }
-                            .padding(horizontal = 28.dp, vertical = 12.dp),
+                            .padding(horizontal = 32.dp, vertical = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "View Details",
                             color = Color(0xFF0B0D12),
-                            fontSize = 14.5.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1695,44 +1708,56 @@ private fun ZangetsuHeroBanner(
             }
         }
 
-        // Top Floating Chrome (circular logo left + Downloads / Notifications / Search pill right)
+        // Top Floating Chrome (BIG provider logo circle left + BIG Downloads / Notifications / Search pill right)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(Color(0xA614161D))
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    .background(Color(0xB814161D))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.26f), CircleShape)
                     .clickable(onClick = onOpenProviderPicker),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "K",
-                    color = zangetsuRed,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black
-                )
+                if (providerIconReq != null) {
+                    AsyncImage(
+                        model = providerIconReq,
+                        contentDescription = activeProviderName ?: "Provider",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                } else {
+                    val initials = activeProviderName?.trim()?.take(2)?.uppercase()?.ifBlank { "K" } ?: "K"
+                    Text(
+                        text = initials,
+                        color = zangetsuRed,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
             }
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color(0xA614161D))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .background(Color(0xB814161D))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onOpenDownloads),
                     contentAlignment = Alignment.Center
@@ -1741,12 +1766,12 @@ private fun ZangetsuHeroBanner(
                         imageVector = Icons.Outlined.DownloadForOffline,
                         contentDescription = "Downloads",
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onOpenNotifications),
                     contentAlignment = Alignment.Center
@@ -1755,14 +1780,14 @@ private fun ZangetsuHeroBanner(
                         imageVector = Icons.Outlined.Notifications,
                         contentDescription = "Notifications",
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     if (unreadNotificationCount > 0) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 6.dp, end = 6.dp)
-                                .size(7.dp)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(zangetsuRed)
                         )
@@ -1770,7 +1795,7 @@ private fun ZangetsuHeroBanner(
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onOpenSearch),
                     contentAlignment = Alignment.Center
@@ -1779,7 +1804,7 @@ private fun ZangetsuHeroBanner(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Search",
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -1790,18 +1815,18 @@ private fun ZangetsuHeroBanner(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 repeat(items.size) { idx ->
                     val active = pagerState.currentPage == idx
                     Box(
                         modifier = Modifier
-                            .height(4.dp)
-                            .width(if (active) 22.dp else 5.dp)
+                            .height(5.dp)
+                            .width(if (active) 26.dp else 6.dp)
                             .clip(CircleShape)
-                            .background(if (active) Color.White else Color.White.copy(alpha = 0.35f))
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.38f))
                     )
                 }
             }

@@ -51,6 +51,7 @@ import com.kestrel.core.designsystem.kestrelColorTokensFor
 import com.kestrel.core.designsystem.kestrelTypographyFor
 import com.kestrel.core.designsystem.liquidGlassTokensFor
 import com.kestrel.core.designsystem.rememberIsTvLayout
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelNetShieldRuntime
 import com.kestrel.core.preferences.KestrelAtelierStore
 import com.kestrel.core.preferences.KestrelPlayerPipRuntime
@@ -99,9 +100,20 @@ class MainActivity : com.hikari.app.MainActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CommonActivity.setActivityInstance(this)
+        // Intentionally do NOT publish MainActivity into CommonActivity.activity globally:
+        // plugins (e.g. AllForU/AniVortex) grab it to spawn promo BottomSheetDialogs that lag
+        // and crash the app during startup/catalog scroll/server search. Internal Kizaku helpers
+        // use HikariApp.mainActivity, and Cs3PluginLoader binds CommonActivity only inside Settings.
+        CommonActivity.setActivityInstance(null)
         HikariApp.mainActivity = this
         PluginPromoDialogGuard.install(this)
+        if (KestrelCrashAndLogcatManager.hasUnreadCrash(this)) {
+            Toast.makeText(
+                this,
+                "Previous crash log saved — open Settings → System to share logcat",
+                Toast.LENGTH_LONG
+            ).show()
+        }
 
         // Hydrate System & Surface Studio config immediately, sync NetShield runtime off the main thread.
         KestrelSystemDeckStore.initialize(applicationContext)
@@ -484,7 +496,6 @@ class MainActivity : com.hikari.app.MainActivity() {
 
     override fun onResume() {
         super.onResume()
-        CommonActivity.setActivityInstance(this)
         HikariApp.mainActivity = this
         if (KestrelSystemDeckStore.current.telemetry.panelCadenceModeId == 0) {
             TvDisplayPerformanceController.applyHighRefreshRate(this)

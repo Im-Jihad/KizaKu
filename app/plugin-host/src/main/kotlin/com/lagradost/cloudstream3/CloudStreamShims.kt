@@ -271,7 +271,7 @@ open class CloudStreamApp : Application() {
 
         @Suppress("UNUSED_PARAMETER")
         fun openBrowser(url: String, fallbackWebView: Boolean = false, fragment: Fragment? = null) {
-            val ctx = CommonActivity.activity ?: context ?: return
+            val ctx = CommonActivity.activity ?: com.hikari.app.HikariApp.mainActivity ?: context ?: return
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -283,7 +283,7 @@ open class CloudStreamApp : Application() {
         }
 
         fun openBrowser(url: String, activity: Activity?) {
-            val ctx = activity ?: CommonActivity.activity ?: context ?: return
+            val ctx = activity ?: CommonActivity.activity ?: com.hikari.app.HikariApp.mainActivity ?: context ?: return
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -3,6 +3,7 @@ package com.kestrel.data.repository
 
 import com.kestrel.domain.repository.PluginLoadPriority
 import com.kestrel.core.di.IoDispatcher
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.data.local.PluginDao
 import com.kestrel.data.local.toDomain
 import com.kestrel.data.local.toEntity
@@ -146,6 +147,11 @@ class CatalogRepositoryImpl @Inject constructor(
                 suspend fun loadOne(plugin: com.kestrel.domain.model.PluginMetadata) {
                     val result = runtimeLoader.loadPlugin(plugin)
                     if (result.isFailure) {
+                        KestrelCrashAndLogcatManager.log(
+                            "PluginLoad",
+                            "W",
+                            "Disabled ${plugin.displayName}: ${result.exceptionOrNull()?.message}"
+                        )
                         pluginDao.upsert(
                             plugin.copy(
                                 isEnabled = false,
@@ -168,7 +174,11 @@ class CatalogRepositoryImpl @Inject constructor(
                 supervisorScope {
                     toLoad.map { plugin ->
                         async {
-                            loadSemaphore.withPermit { loadOne(plugin) }
+                            loadSemaphore.withPermit {
+                                loadOne(plugin)
+                                // Give UI & GC breathing room when booting 100-500+ plugins.
+                                kotlinx.coroutines.delay(20L)
+                            }
                         }
                     }.awaitAll()
                 }

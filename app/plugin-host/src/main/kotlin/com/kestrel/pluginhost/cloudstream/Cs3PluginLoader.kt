@@ -29,6 +29,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.hikari.app.HikariApp
 import com.kestrel.core.di.IoDispatcher
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
@@ -247,6 +248,7 @@ class Cs3PluginLoader @Inject constructor(
                     adapters
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to load ${plugin.displayName}", err)
+                    KestrelCrashAndLogcatManager.log(TAG, "E", "Failed to load plugin ${plugin.displayName}", err)
                     sandbox.markError(plugin.id, err.message ?: "Load failed")
                     unloadInternal(plugin.id)
                 }
@@ -377,6 +379,11 @@ class Cs3PluginLoader @Inject constructor(
             override fun onFragmentDestroyed(fm: FragmentManager, f: Fragment) {
                 if (f is DialogFragment) {
                     runCatching { fm.unregisterFragmentLifecycleCallbacks(this) }
+                    // Immediately revoke CommonActivity.activity once the settings dialog closes
+                    // so plugins cannot retain the Activity to spawn promo sheets later.
+                    if (CommonActivity.activity === activity) {
+                        CommonActivity.setActivityInstance(null)
+                    }
                 }
             }
         }
@@ -579,8 +586,8 @@ class Cs3PluginLoader @Inject constructor(
         if (record != null) {
             PluginManager.plugins.remove(record.filePath)
             runCatching { record.instance.beforeUnload() }
-            APIHolder.allProviders.removeAll { it.sourcePlugin == record.filePath }
-            extractorApis.removeAll { it.sourcePlugin == record.filePath }
+            runCatching { APIHolder.allProviders.removeAll { it.sourcePlugin == record.filePath } }
+            runCatching { extractorApis.removeAll { it.sourcePlugin == record.filePath } }
             syncOnlinePluginsList()
         }
     }

@@ -91,6 +91,9 @@ fun AnisuGlassHomeRoute(
     var drawerDiscovery by remember { mutableStateOf<HomeDrawerDiscovery?>(null) }
 
     val dynamicBgEnabled = customize.dynamicBackground || customize.anisuRedesign.dynamicPosterBackground
+    val activeProviderIconUrl = remember(homeState.providers, homeState.selectedProviderId) {
+        homeState.providers.firstOrNull { it.providerId == homeState.selectedProviderId }?.iconUrl
+    }
 
     KestrelAnisuShellHost(
         settings = customize.anisuRedesign,
@@ -106,6 +109,7 @@ fun AnisuGlassHomeRoute(
         activeProfile = activeProfile,
         connectedProviderLabel = null,
         activeProviderName = activeProviderName,
+        activeProviderIconUrl = activeProviderIconUrl,
         favorites = libraryState.favorites,
         watching = libraryState.continueWatching,
         planning = planning,

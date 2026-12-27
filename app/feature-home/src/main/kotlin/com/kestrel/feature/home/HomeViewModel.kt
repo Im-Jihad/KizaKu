@@ -259,7 +259,7 @@ class HomeViewModel @Inject constructor(
                 }.distinctBy { it.providerId } to syncDone
             }
                 .distinctUntilChanged()
-                .debounce(30L)
+                .debounce(350L)
                 .flowOn(Dispatchers.Default)
                 .catch { _ ->
                     _uiState.update { it.copy(isLoading = false) }

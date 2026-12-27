@@ -12,6 +12,7 @@ import com.kestrel.core.designsystem.PosterColorExtractor
 import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.isAndroidTvDevice
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelGlobalInterceptors
 import com.kestrel.core.perf.BackgroundThreadPriority
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
@@ -107,6 +108,7 @@ class KestrelApplication : HikariApp() {
 
     override fun onCreate() {
         super.onCreate()
+        KestrelCrashAndLogcatManager.install(this)
         HikariApp.instance = this
         CloudStreamApp.bindContextOnly(this)
 
@@ -129,8 +131,11 @@ class KestrelApplication : HikariApp() {
             }
             val client = okHttpClient.get()
             runCatching { Http.init(this@KestrelApplication, client) }
+                .onFailure { KestrelCrashAndLogcatManager.log("Startup", "W", "Http.init failed", it) }
             runCatching { CloudStreamApp.init(this@KestrelApplication) }
+                .onFailure { KestrelCrashAndLogcatManager.log("Startup", "W", "CloudStreamApp.init failed", it) }
             runCatching { InjektRegistry.ensureInitialized(this@KestrelApplication, client) }
+                .onFailure { KestrelCrashAndLogcatManager.log("Startup", "W", "Injekt init failed", it) }
 
             if (!isTv) {
                 MangaTranslatePrefs.configure(this@KestrelApplication)
