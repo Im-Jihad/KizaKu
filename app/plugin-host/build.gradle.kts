@@ -44,6 +44,7 @@ dependencies {
     implementation(libs.nanohttpd)
     implementation(libs.jsoup)
     implementation(libs.nicehttp)
+    implementation(libs.newpipeextractor)
     implementation(libs.rhino)
     implementation(libs.quickjs.kt)
     implementation(libs.kotatsu.parsers) {

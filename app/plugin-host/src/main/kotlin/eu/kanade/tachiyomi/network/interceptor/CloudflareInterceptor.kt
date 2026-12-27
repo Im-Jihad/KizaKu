@@ -124,9 +124,8 @@ class CloudflareInterceptor(
 
         val now = System.currentTimeMillis()
         val failedUntil = failedHosts[host]
-        if (failedUntil != null && now < failedUntil) {
-            response.close()
-            throw IOException("Cloudflare protection recently blocked $host (HTTP ${response.code})")
+        if (failedUntil != null && now < failedUntil && !challengeInfo.explicitCfMitigated) {
+            return response
         }
 
         val isGet = request.method.equals("GET", ignoreCase = true)
@@ -784,11 +783,11 @@ class CloudflareInterceptor(
             "api.aniskip.com",
             "api.introdb.app"
         )
-        private const val WEBVIEW_WAIT_SECONDS = 20L
+        private const val WEBVIEW_WAIT_SECONDS = 12L
         private const val MAX_WEBVIEW_WAITERS = 16
-        private const val CHALLENGE_TIMEOUT_SECONDS = 18L
+        private const val CHALLENGE_TIMEOUT_SECONDS = 14L
         private const val COOKIE_POLL_MS = 450L
-        private const val FAILED_HOST_COOLDOWN_MS = 12_000L
+        private const val FAILED_HOST_COOLDOWN_MS = 10_000L
         private val CHALLENGE_MARKERS = listOf(
             "cf-browser-verification",
             "cf_chl_opt",

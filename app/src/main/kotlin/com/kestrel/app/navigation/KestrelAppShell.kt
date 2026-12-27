@@ -506,7 +506,9 @@ fun KestrelAppShell(
                             homeViewModel = homeViewModel,
                             libraryViewModel = libraryViewModel,
                             onOpenDetails = { media ->
-                                navController.navigate(detailsRoute(media.providerId, media.url))
+                                if (media.providerId.isNotBlank() && media.url.isNotBlank()) {
+                                    runCatching { navController.navigate(detailsRoute(media.providerId, media.url)) }
+                                }
                             },
                             onPlayMedia = { media ->
                                 navController.navigate(detailsRoute(media.providerId, media.url, resume = true))
@@ -554,7 +556,11 @@ fun KestrelAppShell(
                         onOpenSettings = { openSettingsAt(SettingsDestination.HUB) },
                         onOpenProviders = { showProviderSheet = true },
                         onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
-                        onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) },
+                        onOpenMedia = { media ->
+                            if (media.providerId.isNotBlank() && media.url.isNotBlank()) {
+                                runCatching { navController.navigate(detailsRoute(media.providerId, media.url)) }
+                            }
+                        },
                         onResumeMedia = { media ->
                             navController.navigate(detailsRoute(media.providerId, media.url, resume = true))
                         },
@@ -990,8 +996,8 @@ fun KestrelAppShell(
                 providers = sheetSelection.first,
                 selectedProviderId = sheetSelection.second,
                 onSelectProvider = { providerId ->
-                    homeViewModel.chooseProvider(providerId)
                     showProviderSheet = false
+                    homeViewModel.chooseProvider(providerId)
                 },
                 onOpenProviderSettings = { provider ->
                     showProviderSheet = false

@@ -230,9 +230,10 @@ import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.SubtitleTrack
 import com.kestrel.domain.playback.PlaybackSession
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -606,6 +607,7 @@ fun PlayerScreen(
     var formatFallbackMode by remember(session.selectedSource.id, session.selectedSource.url) { mutableIntStateOf(0) }
     var firstFormatError by remember(session.selectedSource.id, session.selectedSource.url) { mutableStateOf<String?>(null) }
     var phoneStallRetried by remember(session.selectedSource.id, session.selectedSource.url) { mutableStateOf(false) }
+    var phoneInPlaceReconnectDone by remember(session.selectedSource.id, session.selectedSource.url) { mutableStateOf(false) }
     var firstFrameRenderedForSource by remember(session.selectedSource.id, session.selectedSource.url, decoderCompatMode, formatFallbackMode, retryCounter) { mutableStateOf(false) }
     val latestIsBuffering by rememberUpdatedState(isBuffering)
     val latestPlayerError by rememberUpdatedState(playerError)
@@ -666,8 +668,8 @@ fun PlayerScreen(
             .connectionPool(mediaPool)
             .retryOnConnectionFailure(true)
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
         http1Builder.interceptors().removeAll {
             it === KestrelGlobalInterceptors.cloudflareBypass || it === DisguisedHlsMediaInterceptor
         }
@@ -675,8 +677,11 @@ fun PlayerScreen(
         http1Builder.addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
         val http1Client = http1Builder.build()
 
+        // Match CloudStream & OkHttp defaults: keep HTTP/2 + HTTP/1.1 on the primary media client
+        // for fast multiplexed HLS/MP4 segment reads, while automatically falling back to http1Client
+        // whenever a broken CDN throws EOFException / ProtocolException / HTTP/2 RST_STREAM.
         val mainBuilder = viewModel.okHttpClient.newBuilder()
-            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
             .dispatcher(mediaDispatcher)
             .connectionPool(mediaPool)
         mainBuilder.interceptors().removeAll {
@@ -712,9 +717,9 @@ fun PlayerScreen(
                 }
             }
             .retryOnConnectionFailure(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
             .build()
     }
 
@@ -760,13 +765,13 @@ fun PlayerScreen(
             val is32Bit = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ if (is32Bit) 18_000 else 25_000,
+                    /* minBufferMs = */ if (is32Bit) 20_000 else 30_000,
                     /* maxBufferMs = */ if (is32Bit) 42_000 else 60_000,
-                    /* bufferForPlaybackMs = */ 1_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                    /* bufferForPlaybackMs = */ 1_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_000
                 )
                 .setBackBuffer(/* backBufferDurationMs = */ if (is32Bit) 6_000 else 12_000, /* retainBackBufferFromKeyframe = */ true)
-                .setTargetBufferBytes((if (is32Bit) 20 else 32) * 1024 * 1024)
+                .setTargetBufferBytes((if (is32Bit) 32 else 64) * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             val audioAttrs = AudioAttributes.Builder()
@@ -786,7 +791,7 @@ fun PlayerScreen(
                 }
             val defaultDataSourceFactory = DefaultDataSource.Factory(context, okHttpFactory)
             val resilientMediaSourceFactory = DefaultMediaSourceFactory(defaultDataSourceFactory, extractorsFactory)
-                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+                .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
 
             ExoPlayer.Builder(context, renderersFactory)
                 .setTrackSelector(phoneTrackSelector)
@@ -875,20 +880,9 @@ fun PlayerScreen(
             2 -> null
             else -> inferStreamMime(src)
         }
-        val subtitleConfigs = if (disableExternalSubtitles) {
-            emptyList()
-        } else {
-            (session.links.subtitles + src.subtitles)
-                .distinctBy { it.url }
-                .filter { it.url.startsWith("http", ignoreCase = true) }
-                .map { sub ->
-                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                        .setMimeType(inferSubtitleMime(sub))
-                        .setLanguage(sub.language)
-                        .setLabel(sub.label ?: sub.language)
-                        .build()
-                }
-        }
+        // Decouple external HTTP subtitle fetching from ExoPlayer MediaSource preparation so a slow,
+        // 403, or dead subtitle CDN can NEVER freeze video playback at 00:00 or 00:05.
+        val subtitleConfigs = emptyList<MediaItem.SubtitleConfiguration>()
 
         if (tvPlaybackManager != null) {
             // TV-only: hot-swap source on the existing hardware ExoPlayer + prewarm backup DNS.
@@ -910,23 +904,12 @@ fun PlayerScreen(
             val isLocalFile = src.url.startsWith("file:", ignoreCase = true) || src.url.startsWith("/")
             val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
             if (!isLocalFile) {
+                // Match CloudStream CS3IPlayer: send plugin headers + Referer without synthesizing a
+                // fake Origin header upfront (DisguisedHlsMediaInterceptor adds Origin only on 403 fallback).
                 val rawHeaders = buildMap {
                     putAll(src.headers)
                     src.referer?.takeIf { it.isNotBlank() }?.let { ref ->
                         if (keys.none { it.equals("referer", ignoreCase = true) }) put("Referer", ref)
-                    }
-                    val effRef = entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value
-                    if (!effRef.isNullOrBlank() && keys.none { it.equals("origin", ignoreCase = true) }) {
-                        runCatching {
-                            val u = java.net.URI(effRef)
-                            val scheme = u.scheme?.takeIf { it.isNotBlank() }
-                            val host = u.host?.takeIf { it.isNotBlank() }
-                            if (scheme != null && host != null) {
-                                val p = u.port
-                                val orig = if (p > 0 && p != 80 && p != 443) "$scheme://$host:$p" else "$scheme://$host"
-                                put("Origin", orig)
-                            }
-                        }
                     }
                     if (keys.none { it.equals("accept", ignoreCase = true) }) {
                         put("Accept", "*/*")
@@ -962,22 +945,20 @@ fun PlayerScreen(
                 val mediaSource = when {
                     mimeType == MimeTypes.APPLICATION_M3U8 -> HlsMediaSource.Factory(dsFactory)
                         .setExtractorFactory(hlsExtractorFactory)
-                        // Disable chunkless preparation so disguised/non-standard HLS manifests with
-                        // missing or inaccurate CODECS attributes never drop the video track.
-                        .setAllowChunklessPreparation(false)
-                        .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+                        .setAllowChunklessPreparation(effectiveFallbackMode != 3)
+                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
                         .createMediaSource(builtItem)
                     effectiveFallbackMode == 2 -> ProgressiveMediaSource.Factory(
                         DefaultDataSource.Factory(context, dsFactory),
                         extractorsFactory
                     )
-                        .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
                         .createMediaSource(builtItem)
                     else -> DefaultMediaSourceFactory(
                         DefaultDataSource.Factory(context, dsFactory),
                         extractorsFactory
                     )
-                        .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
                         .createMediaSource(builtItem)
                 }
                 if (effectiveResumePos > 0L) {
@@ -1323,7 +1304,13 @@ fun PlayerScreen(
                         }
                     }
                 }
-                val hasExternalSubs = !latestDisableExternalSubtitles &&
+                val isSubtitleCause = generateSequence<Throwable>(error) { it.cause }
+                    .take(6)
+                    .any { c ->
+                        val msg = c.message.orEmpty().lowercase(Locale.US)
+                        ".srt" in msg || ".vtt" in msg || ".ass" in msg || "subtitle" in msg
+                    }
+                val hasExternalSubs = isSubtitleCause && !latestDisableExternalSubtitles &&
                     (curSession.links.subtitles.isNotEmpty() || curSession.selectedSource.subtitles.isNotEmpty())
                 val isCapsOrDecoder = KestrelDecoderCompat.isCapabilitiesOrDecoderError(error)
                 val isLocalOrSingle = KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url) ||
@@ -1517,13 +1504,25 @@ fun PlayerScreen(
                         phoneBufferingStartMs = nowMs
                     } else if (phoneBufferingStartMs == 0L) {
                         phoneBufferingStartMs = nowMs
-                    } else if (nowMs - phoneBufferingStartMs >= 22_000L) {
+                    } else if (nowMs - phoneBufferingStartMs >= 12_000L) {
                         phoneBufferingStartMs = nowMs
                         val isLiveNow = exoPlayer.isCurrentMediaItemLive || latestSession.details.type == MediaType.LIVE
                         val resumeAt = if (latestHasReachedReady && !isLiveNow) livePos else 0L
                         val isHls = inferStreamMime(curSrc) == MimeTypes.APPLICATION_M3U8
                         val hasCustomInterceptor = VideoInterceptorRegistry.hasInterceptor(curSrc.id, curSrc.url)
-                        if (!latestHasReachedReady && !phoneStallRetried && isHls && !isLiveNow && !hasCustomInterceptor && latestFormatFallbackMode == 0) {
+                        if (!phoneInPlaceReconnectDone) {
+                            phoneInPlaceReconnectDone = true
+                            DisguisedHlsMediaInterceptor.clearHostCache()
+                            if (isLiveNow) {
+                                exoPlayer.seekToDefaultPosition()
+                            } else if (resumeAt > 0L) {
+                                exoPlayer.seekTo(resumeAt)
+                            }
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                            playerError = null
+                            isBuffering = true
+                        } else if (!latestHasReachedReady && !phoneStallRetried && isHls && !isLiveNow && !hasCustomInterceptor && latestFormatFallbackMode == 0) {
                             phoneStallRetried = true
                             DisguisedHlsMediaInterceptor.clearHostCache()
                             formatFallbackMode = 3
@@ -2175,6 +2174,47 @@ fun PlayerScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Non-blocking external subtitle loader: fetches preferred provider subtitle cleanly with its
+        // own headers and short timeout so broken subtitle CDNs can never stall video playback.
+        LaunchedEffect(
+            session.selectedSource.id,
+            session.selectedEpisode?.id,
+            session.links.subtitles.size,
+            disableExternalSubtitles
+        ) {
+            if (disableExternalSubtitles || customSubtitleCues.isNotEmpty()) return@LaunchedEffect
+            val candidates = (session.links.subtitles + session.selectedSource.subtitles)
+                .distinctBy { it.url }
+                .filter { it.url.startsWith("http", ignoreCase = true) }
+            if (candidates.isEmpty()) return@LaunchedEffect
+            val preferred = candidates.firstOrNull { sub ->
+                val l = "${sub.language} ${sub.label.orEmpty()}".lowercase(Locale.US)
+                "en" in l || "english" in l
+            } ?: candidates.first()
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val subClient = viewModel.okHttpClient.newBuilder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(8, TimeUnit.SECONDS)
+                        .callTimeout(10, TimeUnit.SECONDS)
+                        .build()
+                    val reqBuilder = okhttp3.Request.Builder().url(preferred.url)
+                    preferred.headers.forEach { (k, v) ->
+                        if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                    }
+                    subClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use emptyList<SubtitleCue>()
+                        val body = resp.body.string()
+                        if (body.isBlank()) emptyList() else parseSubtitleCues(body)
+                    }
+                }.getOrDefault(emptyList())
+            }
+            if (loaded.isNotEmpty() && customSubtitleCues.isEmpty()) {
+                customSubtitleCues = loaded
+                customSubtitleLabel = preferred.label?.takeIf { it.isNotBlank() } ?: preferred.language
             }
         }
 

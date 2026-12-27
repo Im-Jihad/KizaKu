@@ -170,7 +170,7 @@ class DetailsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val detailsResult = withTimeoutOrNull(26_000L) {
+            val detailsResult = withTimeoutOrNull(18_000L) {
                 catalogRepository.loadDetails(providerId, mediaUrl)
             } ?: Result.failure(IllegalStateException("Provider timed out loading details. Tap Retry to try again."))
             detailsResult

@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -21,6 +22,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
@@ -214,7 +216,7 @@ object KestrelFastPlaybackHelper {
                         true
                     )
                 )
-                .setAllowChunklessPreparation(false)
+                .setAllowChunklessPreparation(true)
                 .setLoadErrorHandlingPolicy(errorPolicy)
                 .createMediaSource(mediaItem)
             MimeTypes.APPLICATION_MPD -> DashMediaSource.Factory(httpDs)
@@ -253,3 +255,24 @@ object KestrelFastPlaybackHelper {
         player.playWhenReady = true
     }
 }
+
+/**
+ * Fast, fail-clean LoadErrorHandlingPolicy shared across phone & TV players:
+ * - Zero retries on dead/forbidden HTTP 403/404/410 responses (avoids 32s+ frozen spinners).
+ * - Up to 3 rapid retries (capped at 2s backoff) on transient 5xx/network hiccups.
+ */
+@OptIn(UnstableApi::class)
+internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
+    object : DefaultLoadErrorHandlingPolicy(3) {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val httpErr = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }
+                .take(6)
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()
+            if (httpErr != null && httpErr.responseCode in setOf(403, 404, 410)) {
+                return C.TIME_UNSET
+            }
+            val base = super.getRetryDelayMsFor(loadErrorInfo)
+            return if (base == C.TIME_UNSET) C.TIME_UNSET else base.coerceAtMost(2_000L)
+        }
+    }

@@ -373,7 +373,9 @@ fun AnisuHomeScreen(
             loadGraceOver = true
         }
         val showHomeSkeleton = orderedRows.isEmpty() &&
-            (isLoading || isRefreshing || (!loadGraceOver && providerErrors.isEmpty()))
+            !loadGraceOver &&
+            providerErrors.isEmpty() &&
+            (isLoading || isRefreshing)
 
         Box(modifier = Modifier.fillMaxSize()) {
             PullToRefreshBox(
@@ -773,9 +775,7 @@ fun AnisuHomeScreen(
             )
 
             if (showHomeSkeleton) {
-                KizakuHomeSkeleton(
-                    modifier = Modifier.pointerInput(Unit) { detectTapGestures { } }
-                )
+                KizakuHomeSkeleton()
             }
         }
     }

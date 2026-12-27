@@ -241,7 +241,7 @@ class CloudStreamAdapter(
 
         val result = sandbox.execute(
             pluginId = pluginId,
-            timeoutMs = timeoutMs.coerceIn(18_000L, 45_000L),
+            timeoutMs = timeoutMs.coerceIn(25_000L, 60_000L),
             maxRetries = 0
         ) {
             BackgroundThreadPriority.runWithElevatedPriority {
@@ -259,6 +259,8 @@ class CloudStreamAdapter(
                                 collectedSubtitles.add(normalized)
                                 onSubtitle(normalized)
                             }
+                        }.onFailure { err ->
+                            android.util.Log.w("CloudStreamAdapter", "Dropped malformed subtitle from $name: ${err.message}")
                         }
                     },
                     callback = { link ->
@@ -271,6 +273,8 @@ class CloudStreamAdapter(
                                 collectedStreams.add(mapped)
                                 onStream(mapped)
                             }
+                        }.onFailure { err ->
+                            android.util.Log.w("CloudStreamAdapter", "Dropped malformed stream from $name: ${err.message}")
                         }
                     }
                 )

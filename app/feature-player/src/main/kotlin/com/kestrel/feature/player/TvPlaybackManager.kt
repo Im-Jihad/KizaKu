@@ -186,7 +186,7 @@ class TvPlaybackManager(
             context = appContext,
             mode = compatMode,
             tvPriority = initialCustomize.tvDecoderPriority,
-            forceAsyncQueueing = true
+            forceAsyncQueueing = false
         )
 
         val loadControl = buildLoadControl(initialCustomize)
@@ -207,7 +207,7 @@ class TvPlaybackManager(
             .setConstantBitrateSeekingAlwaysEnabled(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+            .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
 
         exoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -446,13 +446,6 @@ class TvPlaybackManager(
                     put("Referer", ref)
                 }
             }
-            // Many video CDNs (HydraX, SRuby, VidSrc, NeoCDN) validate Origin alongside Referer
-            val effectiveReferer = entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value
-            if (!effectiveReferer.isNullOrBlank() && keys.none { it.equals("origin", ignoreCase = true) }) {
-                deriveOriginHeader(effectiveReferer)?.let { origin ->
-                    put("Origin", origin)
-                }
-            }
             if (keys.none { it.equals("accept", ignoreCase = true) }) {
                 put("Accept", "*/*")
             }
@@ -503,8 +496,8 @@ class TvPlaybackManager(
                         true
                     )
                 )
-                .setAllowChunklessPreparation(false)
-                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+                .setAllowChunklessPreparation(true)
+                .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
                 .createMediaSource(builtItem)
             if (startPosition > 0L) {
                 exoPlayer.setMediaSource(hlsSource, startPosition)

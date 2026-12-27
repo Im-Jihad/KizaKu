@@ -1836,20 +1836,27 @@ class CatalogRepositoryImpl @Inject constructor(
 
     private suspend fun findProviderWithFallback(providerId: String): com.kestrel.domain.provider.SourceProvider? {
         runtimeLoader.getProvider(providerId)?.let { return it }
-        syncEnabledPlugins(force = true)
-        runtimeLoader.getProvider(providerId)?.let { return it }
 
-        val active = runtimeLoader.activeProviders.first()
-        active.firstOrNull { it.providerId.equals(providerId, ignoreCase = true) }?.let { return it }
-
-        val pluginKey = providerId.substringBefore(':')
-        val suffixKey = providerId.substringAfter(':', "")
-        return active.firstOrNull { cand ->
-            cand.pluginId.equals(pluginKey, ignoreCase = true) ||
-                cand.providerId.equals(pluginKey, ignoreCase = true) ||
-                (suffixKey.isNotBlank() && cand.providerId.endsWith(":$suffixKey", ignoreCase = true)) ||
-                cand.name.equals(providerId, ignoreCase = true)
+        fun lookupIn(list: List<com.kestrel.domain.provider.SourceProvider>): com.kestrel.domain.provider.SourceProvider? {
+            list.firstOrNull { it.providerId.equals(providerId, ignoreCase = true) }?.let { return it }
+            val pluginKey = providerId.substringBefore(':')
+            val suffixKey = providerId.substringAfter(':', "")
+            return list.firstOrNull { cand ->
+                cand.pluginId.equals(pluginKey, ignoreCase = true) ||
+                    cand.providerId.equals(pluginKey, ignoreCase = true) ||
+                    (suffixKey.isNotBlank() && cand.providerId.endsWith(":$suffixKey", ignoreCase = true)) ||
+                    cand.name.equals(providerId, ignoreCase = true)
+            }
         }
+
+        lookupIn(runtimeLoader.activeProviders.first())?.let { return it }
+
+        // Never stall title navigation indefinitely behind syncMutex across 67+ plugins.
+        withTimeoutOrNull(6_000L) {
+            syncEnabledPlugins(force = false)
+        }
+        runtimeLoader.getProvider(providerId)?.let { return it }
+        return lookupIn(runtimeLoader.activeProviders.first())
     }
 
     companion object {
