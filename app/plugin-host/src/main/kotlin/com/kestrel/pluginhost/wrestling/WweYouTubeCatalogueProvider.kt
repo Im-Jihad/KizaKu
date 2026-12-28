@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.wrestling
 
-import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.domain.model.StreamFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,18 +12,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
 
-@Serializable
-enum class WweSection(val label: String, val defaultQuery: String) {
-    WWE("WWE", "WWE official latest"),
-    RAW("RAW", "WWE Monday Night RAW official"),
-    SMACKDOWN("SmackDown", "WWE SmackDown official"),
-    NXT("NXT", "WWE NXT official"),
-    HIGHLIGHTS("WWE Highlights", "WWE Top 10 highlights moments"),
-    SHOWS("WWE Shows", "WWE full match show episode")
+enum class WweSection(val title: String, val searchQuery: String) {
+    WWE("WWE", "WWE official full match highlights"),
+    RAW("RAW", "WWE Monday Night RAW highlights official"),
+    SMACKDOWN("SmackDown", "WWE Friday Night SmackDown highlights official"),
+    NXT("NXT", "WWE NXT highlights official"),
+    HIGHLIGHTS("WWE Highlights", "WWE Top 10 moments highlights official"),
+    SHOWS("WWE Shows", "WWE full episode show official")
 }
 
-@Serializable
 data class WweVideoItem(
     val videoId: String,
     val title: String,
@@ -34,11 +32,9 @@ data class WweVideoItem(
     val thumbnailUrl: String,
     val durationLabel: String = "",
     val viewsLabel: String = "",
-    val publishedLabel: String = "",
-    val watchUrl: String = "https://www.youtube.com/watch?v=$videoId"
+    val publishedLabel: String = ""
 )
 
-@Serializable
 data class WweResolvedStream(
     val videoId: String,
     val title: String,
@@ -48,157 +44,118 @@ data class WweResolvedStream(
     val headers: Map<String, String> = emptyMap()
 )
 
+private data class InnerTubeClientProfile(
+    val clientName: String,
+    val clientVersion: String,
+    val clientId: String,
+    val userAgent: String,
+    val sendClientHeaders: Boolean = true
+)
+
 /**
- * Built-in YouTube-powered WWE catalogue provider using YouTube InnerTube API.
- * Strictly filters results to WWE-only content and resolves playable HLS/MP4 streams
- * for in-app ExoPlayer playback without requiring external WWE scraper websites.
+ * Dedicated built-in WWE-only YouTube catalogue backed by live InnerTube data.
+ * Rejects unrelated YouTube recommendations, non-WWE promotions, and WWE 2K game clips.
  */
-class WweYouTubeCatalogueProvider(
+@Singleton
+class WweYouTubeCatalogueProvider @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
     companion object {
         private const val SEARCH_ENDPOINT = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
-        private const val PLAYER_ENDPOINT = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
+        private const val PLAYER_ENDPOINT = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-        private val WWE_POSITIVE_TERMS = listOf(
-            "wwe", "monday night raw", "wwe raw", "smackdown", "friday night smackdown",
-            "wwe nxt", "wrestlemania", "summerslam", "royal rumble", "survivor series",
-            "elimination chamber", "money in the bank", "backlash", "bad blood",
-            "clash at the castle", "crown jewel", "night of champions", "payback",
-            "fastlane", "hell in a cell", "world wrestling entertainment", "nxt heatwave",
-            "nxt halloween havoc", "saturday night's main event", "snme"
-        )
-
         private val WWE_OFFICIAL_CHANNELS = listOf(
-            "wwe", "wwe vault", "wwe nxt", "wwe on fox", "wwe on usa", "wwe deutsch", "wwe español", "wwe india"
+            "wwe", "wwe on fox", "wwe music", "wwe vault", "wwe evolve", "wwe hindi", "wwe network"
+        )
+        private val WWE_POSITIVE_TERMS = listOf(
+            "wwe", "monday night raw", "friday night smackdown", "wrestlemania",
+            "summerslam", "royal rumble", "survivor series", "nxt"
+        )
+        private val NON_WWE_REJECT_TERMS = listOf(
+            "aew", "tna", "impact wrestling", "ufc", "mma", "boxing",
+            "wwe 2k", "2k24", "2k25", "2k26", "gameplay", "reaction", "podcast", "nba", "nfl"
         )
 
-        private val NON_WWE_REJECT_TERMS = listOf(
-            "aew", "all elite wrestling", "tna", "impact wrestling", "roh", "ring of honor",
-            "njpw", "new japan", "ufc", "bellator", "pfl", "boxing", "nba", "nfl", "fifa",
-            "cricket", "ipl", "minecraft", "roblox", "fortnite", "gta 5", "gta5", "wwe 2k"
+        private val SEARCH_CLIENT = InnerTubeClientProfile(
+            clientName = "WEB",
+            clientVersion = "2.20250115.01.00",
+            clientId = "1",
+            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+            sendClientHeaders = false
+        )
+
+        private val PLAYER_CLIENTS = listOf(
+            InnerTubeClientProfile(
+                clientName = "IOS",
+                clientVersion = "19.29.1",
+                clientId = "5",
+                userAgent = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X; en_US)"
+            ),
+            InnerTubeClientProfile(
+                clientName = "ANDROID_VR",
+                clientVersion = "1.57.29",
+                clientId = "28",
+                userAgent = "com.google.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            ),
+            InnerTubeClientProfile(
+                clientName = "ANDROID",
+                clientVersion = "19.29.37",
+                clientId = "3",
+                userAgent = "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US; Pixel 8; Build/AP2A.240805.005) gzip"
+            )
         )
     }
 
-    private data class InnerPlayerClient(
-        val clientName: String,
-        val clientVersion: String,
-        val clientId: String,
-        val userAgent: String,
-        val osName: String,
-        val osVersion: String,
-        val deviceMake: String,
-        val deviceModel: String,
-        val androidSdkVersion: String? = null,
-        val sendClientHeaders: Boolean = true
-    )
-
-    private val playerClients = listOf(
-        InnerPlayerClient(
-            clientName = "IOS_PRODUCER",
-            clientVersion = "0.147.945",
-            clientId = "92",
-            userAgent = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            osName = "iPhone",
-            osVersion = "18.3.2.22D82",
-            deviceMake = "Apple",
-            deviceModel = "iPhone16,2",
-            sendClientHeaders = true
-        ),
-        InnerPlayerClient(
-            clientName = "ANDROID_VR",
-            clientVersion = "1.65.10",
-            clientId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            osName = "Android",
-            osVersion = "12L",
-            deviceMake = "Oculus",
-            deviceModel = "Quest 3",
-            androidSdkVersion = "32",
-            sendClientHeaders = true
-        ),
-        InnerPlayerClient(
-            clientName = "IOS",
-            clientVersion = "21.26.4",
-            clientId = "5",
-            userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            osName = "iPhone",
-            osVersion = "18.3.2.22D82",
-            deviceMake = "Apple",
-            deviceModel = "iPhone16,2",
-            sendClientHeaders = true
-        )
-    )
-
     suspend fun fetchSection(
         section: WweSection,
-        customQuery: String = ""
+        customQuery: String? = null
     ): Result<List<WweVideoItem>> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanCustom = customQuery.trim()
-            val finalQuery = when {
-                cleanCustom.isEmpty() -> section.defaultQuery
-                cleanCustom.lowercase(Locale.US).contains("wwe") -> cleanCustom
-                else -> "WWE ${section.label} $cleanCustom"
+            val effectiveQuery = if (!customQuery.isNullOrBlank()) {
+                if ("wwe" in customQuery.lowercase(Locale.US)) customQuery else "WWE $customQuery"
+            } else {
+                section.searchQuery
             }
-
-            val payload = JSONObject()
+            val bodyJson = JSONObject()
+                .put("query", effectiveQuery)
                 .put(
                     "context",
                     JSONObject().put(
                         "client",
                         JSONObject()
-                            .put("clientName", "WEB")
-                            .put("clientVersion", "2.20250312.01.00")
+                            .put("clientName", SEARCH_CLIENT.clientName)
+                            .put("clientVersion", SEARCH_CLIENT.clientVersion)
                             .put("hl", "en")
                             .put("gl", "US")
                     )
                 )
-                .put("query", finalQuery)
-
             val req = Request.Builder()
                 .url(SEARCH_ENDPOINT)
-                .post(payload.toString().toRequestBody(JSON_MEDIA))
-                .header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                .post(bodyJson.toString().toRequestBody(JSON_MEDIA))
+                .header("User-Agent", SEARCH_CLIENT.userAgent)
                 .header("Origin", "https://www.youtube.com")
                 .header("Referer", "https://www.youtube.com/")
                 .header("Accept", "application/json")
                 .build()
 
             val raw = okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IOException("YouTube search failed with HTTP ${resp.code}")
-                }
+                if (!resp.isSuccessful) throw IOException("YouTube search returned HTTP ${resp.code}")
                 resp.body?.string().orEmpty()
             }
-
-            val parsed = parseSearchResponse(raw, section)
-            parsed.distinctBy { it.videoId }
+            parseSearchResponse(raw, section).distinctBy { it.videoId }
         }
     }
 
-    /**
-     * Resolves a YouTube videoId into a direct playable HLS or muxed MP4 stream URL
-     * suitable for in-app ExoPlayer playback.
-     */
-    suspend fun resolvePlayableStream(video: WweVideoItem): Result<WweResolvedStream> = withContext(Dispatchers.IO) {
+    suspend fun resolveStream(video: WweVideoItem): Result<WweResolvedStream> = withContext(Dispatchers.IO) {
         val errors = mutableListOf<String>()
-        for (client in playerClients) {
+        for (client in PLAYER_CLIENTS) {
             try {
                 val clientObj = JSONObject()
                     .put("clientName", client.clientName)
                     .put("clientVersion", client.clientVersion)
                     .put("hl", "en")
                     .put("gl", "US")
-                    .put("osName", client.osName)
-                    .put("osVersion", client.osVersion)
-                    .put("deviceMake", client.deviceMake)
-                    .put("deviceModel", client.deviceModel)
-                if (client.androidSdkVersion != null) {
-                    clientObj.put("androidSdkVersion", client.androidSdkVersion.toInt())
-                }
-
                 val bodyJson = JSONObject()
                     .put("videoId", video.videoId)
                     .put("contentCheckOk", true)
@@ -223,7 +180,6 @@ class WweYouTubeCatalogueProvider(
                     }
                     resp.body?.string().orEmpty()
                 }
-
                 val root = JSONObject(raw)
                 val playability = root.optJSONObject("playabilityStatus")
                 val status = playability?.optString("status").orEmpty()
@@ -232,7 +188,6 @@ class WweYouTubeCatalogueProvider(
                     errors += "${client.clientName}: $reason"
                     continue
                 }
-
                 val streamingData = root.optJSONObject("streamingData") ?: continue
                 val hlsUrl = streamingData.optString("hlsManifestUrl").trim()
                 val headers = mapOf(
@@ -241,7 +196,6 @@ class WweYouTubeCatalogueProvider(
                     "Referer" to "https://www.youtube.com/"
                 )
 
-                // Prefer direct muxed MP4 with both audio & video (reliable audio sync + instant seek)
                 val formats = streamingData.optJSONArray("formats")
                 var bestMp4Url = ""
                 var bestHeight = 0
@@ -270,7 +224,6 @@ class WweYouTubeCatalogueProvider(
                         )
                     )
                 }
-
                 if (bestMp4Url.isNotBlank()) {
                     return@withContext Result.success(
                         WweResolvedStream(
@@ -283,7 +236,6 @@ class WweYouTubeCatalogueProvider(
                         )
                     )
                 }
-
                 errors += "${client.clientName}: no direct playable URL returned"
             } catch (err: Throwable) {
                 errors += "${client.clientName}: ${err.message?.take(80) ?: err.javaClass.simpleName}"
@@ -320,14 +272,12 @@ class WweYouTubeCatalogueProvider(
                     .ifBlank { readText(vr.optJSONObject("shortBylineText")) }
                     .trim()
                 if (!isStrictlyWwe(title, channel)) continue
-
                 val duration = readText(vr.optJSONObject("lengthText")).trim()
                 val views = readText(vr.optJSONObject("shortViewCountText"))
                     .ifBlank { readText(vr.optJSONObject("viewCountText")) }
                     .trim()
                 val published = readText(vr.optJSONObject("publishedTimeText")).trim()
                 val thumb = pickBestThumbnail(vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails"), videoId)
-
                 out += WweVideoItem(
                     videoId = videoId,
                     title = title,
@@ -346,7 +296,6 @@ class WweYouTubeCatalogueProvider(
     internal fun isStrictlyWwe(title: String, channel: String): Boolean {
         val tLower = title.lowercase(Locale.US)
         val cLower = channel.lowercase(Locale.US)
-        // Always reject non-WWE promotions/games/sports unless it's genuinely official WWE channel footage
         val isOfficialChannel = WWE_OFFICIAL_CHANNELS.any { cLower == it || cLower.startsWith("$it ") }
         if (NON_WWE_REJECT_TERMS.any { term -> term in tLower }) {
             if (!isOfficialChannel || "wwe 2k" in tLower) return false
@@ -383,4 +332,3 @@ class WweYouTubeCatalogueProvider(
         return bestUrl.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
     }
 }
-

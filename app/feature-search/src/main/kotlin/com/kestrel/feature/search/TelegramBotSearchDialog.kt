@@ -127,7 +127,7 @@ fun TelegramBotSearchDialog(
         scope.launch {
             isLoadingChannel = true
             statusMessage = null
-            tgClient.browsePublicChannel(channelInput, beforeId)
+            tgClient.fetchPublicChannelFeed(channelInput, beforeId)
                 .onSuccess { snap ->
                     channelSnapshot = snap
                     channelItems = if (appendOlder) {
@@ -136,7 +136,7 @@ fun TelegramBotSearchDialog(
                         snap.items
                     }
                     statusMessage = when {
-                        snap.isPrivateOrUnavailable -> snap.errorMessage
+                        snap.isPrivateOrUnavailable -> snap.message
                         snap.items.isEmpty() && !appendOlder -> "No public posts or playable media found in @${snap.handle}."
                         else -> null
                     }
@@ -187,7 +187,7 @@ fun TelegramBotSearchDialog(
             var playUrl = item.streamOrMagnetUrl.trim()
 
             if (playUrl.isBlank() && item.fileId.isNotBlank()) {
-                val fileRes = tgClient.resolveBotFileUrl(botToken, item.fileId)
+                val fileRes = tgClient.resolveBotFileDownloadUrl(botToken, item.fileId)
                 val resolvedUrl = fileRes.getOrNull()
                 if (resolvedUrl.isNullOrBlank()) {
                     statusMessage = fileRes.exceptionOrNull()?.message ?: "Could not resolve Telegram video file."

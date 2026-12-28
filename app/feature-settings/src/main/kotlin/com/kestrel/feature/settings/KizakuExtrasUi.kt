@@ -356,15 +356,16 @@ fun KizakuExtrasAccountCards(
                     onClick = {
                         scope.launch {
                             isVerifyingDebrid = true
-                            val res = debridManager.verifyAccount(selectedDebrid, debridKey)
-                            if (res.valid) {
-                                val label = "${res.username} · ${res.tier}".trim(' ', '·')
-                                KizakuExtrasStore.saveDebridKey(context, selectedDebrid, debridKey, label)
-                                debridStatus = "Verified ${selectedDebrid.displayName}: $label" +
-                                    if (res.expiresAt.isNotBlank()) " (expires ${res.expiresAt.take(10)})" else ""
-                            } else {
-                                debridStatus = "Not saved — ${res.error ?: "verification failed. Check API key."}"
-                            }
+                            debridManager.verifyAccount(selectedDebrid, debridKey)
+                                .onSuccess { res ->
+                                    val label = "${res.username} · ${res.statusMessage}".trim(' ', '·')
+                                    KizakuExtrasStore.saveDebridKey(context, selectedDebrid, debridKey, label)
+                                    debridStatus = "Verified ${selectedDebrid.displayName}: $label" +
+                                        if (res.expirationIso.isNotBlank()) " (expires ${res.expirationIso.take(10)})" else ""
+                                }
+                                .onFailure { err ->
+                                    debridStatus = "Not saved — ${err.message ?: "verification failed. Check API key."}"
+                                }
                             isVerifyingDebrid = false
                         }
                     },
@@ -1022,6 +1023,9 @@ fun ProviderHealthGuardDialog(
                             SourceHealthState.HEALTHY -> Color(0xFF4ADE80)
                             SourceHealthState.SLOW -> Color(0xFFFBBF24)
                             SourceHealthState.DEGRADED -> Color(0xFFFB923C)
+                            SourceHealthState.TIMEOUT -> Color(0xFFFB923C)
+                            SourceHealthState.AUTH_FAILED -> Color(0xFFF87171)
+                            SourceHealthState.INVALID_RESPONSE -> Color(0xFFE879F9)
                             SourceHealthState.OFFLINE, SourceHealthState.UNSUPPORTED -> Color(0xFFF87171)
                         }
                         val httpLabel = e.lastHttpCode?.let { " · HTTP $it" }.orEmpty()

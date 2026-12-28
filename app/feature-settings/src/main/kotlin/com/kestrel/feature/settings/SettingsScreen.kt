@@ -1274,9 +1274,9 @@ private fun SettingsHubPage(
             ModernSettingsSearchItem(
                 key = entry.destination.name,
                 title = entry.title,
-                breadcrumb = entry.breadcrumb,
+                section = entry.breadcrumb,
                 keywords = entry.keywords,
-                target = entry.destination
+                destination = entry.destination
             )
         }
     }
@@ -1302,7 +1302,7 @@ private fun SettingsHubPage(
                 ModernRecentSettingsStore.record(ctx, item.key)
                 recentKeys = ModernRecentSettingsStore.load(ctx)
                 searchOpen = false
-                onNavigate(item.target)
+                onNavigate(item.destination)
             }
         )
     } else LazyColumn(

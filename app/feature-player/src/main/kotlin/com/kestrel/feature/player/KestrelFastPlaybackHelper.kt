@@ -37,25 +37,27 @@ import com.kestrel.domain.model.StreamSource
 import com.kestrel.pluginhost.compat.SmartTubeAudioResolver
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
+import java.net.SocketTimeoutException
+import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Shared CloudStream-aligned Media3 playback helper used by both `PlayerScreen` and
- * `TvPlaybackManager`:
- * 1. Reuses ONE pooled resilient OkHttpClient whose HTTP/1.1 retry path **preserves the
- *    exact per-stream plugin `VideoInterceptor`** (e.g. Gotaku's decryption interceptor)
- *    so a transient HTTP/2 `RST_STREAM` / `EOFException` at 5-6 seconds NEVER bypasses
- *    manifest/segment decryption or stalls playback permanently.
- * 2. Enables HLS chunkless preparation by default (matching CloudStream's
- *    `DefaultMediaSourceFactory`), falling back to `false` only on format retry.
- * 3. Always builds a **separate sanitized DataSource** for companion audio URLs (both
- *    local `file://` and remote `http://`/`https://`) so `googlevideo.com` audio tracks
- *    never inherit video-track `Referer`/`Origin` headers or wrong YouTube client UAs.
+ * Shared Media3 playback helper used by both `PlayerScreen` and `TvPlaybackManager`:
+ * - Reuses ONE pooled HTTP/2 + HTTP/1.1 client AND caches per-plugin wrapped clients
+ *   (bounded LRU) so repeated source switches never spawn dangling connection pools.
+ * - On HTTP/2 `RST_STREAM`, `EOFException`, or `ProtocolException` around ~5–6s, retries
+ *   seamlessly over HTTP/1.1 with `Accept-Encoding: identity` while preserving plugin
+ *   decryption interceptors at index 0.
+ * - Configures buffer thresholds so ~4–6s HLS segments never starve after initial start.
+ * - Isolates companion audio DataSources so `googlevideo.com` audio tracks never inherit
+ *   video-track `Referer`/`Origin` headers or wrong YouTube client User-Agents.
  */
 @OptIn(UnstableApi::class)
 object KestrelFastPlaybackHelper {
@@ -63,11 +65,20 @@ object KestrelFastPlaybackHelper {
     const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
+    private const val MAX_PLUGIN_CLIENTS = 16
+
     @Volatile
     private var sharedPlayerClient: OkHttpClient? = null
 
     @Volatile
     private var sharedHttp1Client: OkHttpClient? = null
+
+    private val pluginClientCache: MutableMap<Int, OkHttpClient> = Collections.synchronizedMap(
+        object : LinkedHashMap<Int, OkHttpClient>(MAX_PLUGIN_CLIENTS, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, OkHttpClient>?): Boolean =
+                size > MAX_PLUGIN_CLIENTS
+        }
+    )
 
     private val sharedMediaDispatcher = Dispatcher().apply {
         maxRequests = 48
@@ -76,11 +87,6 @@ object KestrelFastPlaybackHelper {
 
     private val sharedMediaPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
 
-    /**
-     * Builds or reuses a dedicated streaming OkHttpClient with HTTP/2 + HTTP/1.1 multiplexing
-     * and an automatic HTTP/1.1 fallback on transient `EOFException` / `ProtocolException` /
-     * HTTP/2 `RST_STREAM` resets.
-     */
     fun getOrCreatePlayerHttpClient(baseClient: OkHttpClient): OkHttpClient {
         sharedPlayerClient?.let { return it }
         synchronized(this) {
@@ -91,70 +97,56 @@ object KestrelFastPlaybackHelper {
                 baseClient,
                 listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
             ).newBuilder()
-                .addInterceptor { chain ->
-                    val req = chain.request()
-                    try {
-                        chain.proceed(req)
-                    } catch (io: IOException) {
-                        if (chain.call().isCanceled()) throw io
-                        if (!isRetryableStreamReset(io)) throw io
-                        val retryReq = req.newBuilder()
-                            .removeHeader("Accept-Encoding")
-                            .build()
-                        val retryCall = http1Client.newCall(retryReq)
-                        if (chain.call().isCanceled()) {
-                            retryCall.cancel()
-                            throw io
-                        }
-                        retryCall.execute()
-                    }
-                }
+                .addInterceptor(buildHttp1ResetRetryInterceptor(http1Client))
                 .build()
             return mainClient.also { sharedPlayerClient = it }
         }
     }
 
-    /**
-     * Returns a client for a specific [sourceId]/[sourceUrl] whose HTTP/2 primary path **AND**
-     * HTTP/1.1 `RST_STREAM` retry path BOTH keep the plugin's [VideoInterceptorRegistry]
-     * interceptor at index 0.
-     */
     fun buildResilientPlayerHttpClient(
         baseClient: OkHttpClient,
         sourceId: String?,
         sourceUrl: String?
     ): OkHttpClient {
         val pluginInterceptor = VideoInterceptorRegistry.find(sourceId, sourceUrl)
-        if (pluginInterceptor == null) {
-            return getOrCreatePlayerHttpClient(baseClient)
+            ?: return getOrCreatePlayerHttpClient(baseClient)
+
+        val key = System.identityHashCode(pluginInterceptor)
+        pluginClientCache[key]?.let { return it }
+
+        synchronized(this) {
+            pluginClientCache[key]?.let { return it }
+            getOrCreatePlayerHttpClient(baseClient)
+            val rawHttp1 = sharedHttp1Client
+                ?: buildBaseStreamingClient(baseClient, listOf(Protocol.HTTP_1_1))
+                    .also { sharedHttp1Client = it }
+            val http1WithPlugin = VideoInterceptorRegistry.wrapWithInterceptor(rawHttp1, pluginInterceptor)
+            val mainBase = buildBaseStreamingClient(baseClient, listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+                .newBuilder()
+                .addInterceptor(buildHttp1ResetRetryInterceptor(http1WithPlugin))
+                .build()
+            val wrapped = VideoInterceptorRegistry.wrapWithInterceptor(mainBase, pluginInterceptor)
+            pluginClientCache[key] = wrapped
+            return wrapped
         }
-        // Ensure shared base HTTP/1.1 client exists
-        getOrCreatePlayerHttpClient(baseClient)
-        val rawHttp1 = sharedHttp1Client
-            ?: buildBaseStreamingClient(baseClient, listOf(Protocol.HTTP_1_1)).also { sharedHttp1Client = it }
-        val http1WithPlugin = VideoInterceptorRegistry.wrapWithInterceptor(rawHttp1, pluginInterceptor)
-        val mainBase = buildBaseStreamingClient(baseClient, listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .newBuilder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                try {
-                    chain.proceed(req)
-                } catch (io: IOException) {
-                    if (chain.call().isCanceled()) throw io
-                    if (!isRetryableStreamReset(io)) throw io
-                    val retryReq = req.newBuilder()
-                        .removeHeader("Accept-Encoding")
-                        .build()
-                    val retryCall = http1WithPlugin.newCall(retryReq)
-                    if (chain.call().isCanceled()) {
-                        retryCall.cancel()
-                        throw io
-                    }
-                    retryCall.execute()
-                }
+    }
+
+    private fun buildHttp1ResetRetryInterceptor(http1Client: OkHttpClient): Interceptor = Interceptor { chain ->
+        val req = chain.request()
+        try {
+            chain.proceed(req)
+        } catch (io: IOException) {
+            if (chain.call().isCanceled() || !isRetryableStreamReset(io)) throw io
+            val retryReq = req.newBuilder()
+                .header("Accept-Encoding", "identity")
+                .build()
+            val retryCall = http1Client.newCall(retryReq)
+            if (chain.call().isCanceled()) {
+                retryCall.cancel()
+                throw io
             }
-            .build()
-        return VideoInterceptorRegistry.wrapWithInterceptor(mainBase, pluginInterceptor)
+            retryCall.execute()
+        }
     }
 
     private fun buildBaseStreamingClient(
@@ -169,8 +161,10 @@ object KestrelFastPlaybackHelper {
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            // Keep callTimeout unbounded so long progressive/HLS media streams are never killed.
+            .callTimeout(0, TimeUnit.MILLISECONDS)
         builder.interceptors().removeAll {
             it === KestrelGlobalInterceptors.cloudflareBypass || it === DisguisedHlsMediaInterceptor
         }
@@ -180,11 +174,13 @@ object KestrelFastPlaybackHelper {
     }
 
     private fun isRetryableStreamReset(io: IOException): Boolean {
-        val msg = io.message.orEmpty().lowercase()
+        val msg = io.message.orEmpty().lowercase(Locale.US)
         return io is EOFException ||
             io is ProtocolException ||
+            io is SocketTimeoutException ||
             "unexpected end of stream" in msg ||
             "stream was reset" in msg ||
+            "refused_stream" in msg ||
             "connection reset" in msg ||
             "broken pipe" in msg
     }
@@ -194,7 +190,7 @@ object KestrelFastPlaybackHelper {
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ if (is32Bit) 30_000 else 50_000,
-                /* maxBufferMs = */ if (is32Bit) 50_000 else 60_000,
+                /* maxBufferMs = */ if (is32Bit) 50_000 else 65_000,
                 /* bufferForPlaybackMs = */ 2_500,
                 /* bufferForPlaybackAfterRebufferMs = */ 5_000
             )
@@ -258,7 +254,7 @@ object KestrelFastPlaybackHelper {
             ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url) else DEFAULT_USER_AGENT
 
         val requestHeaders = rawHeaders.filterKeys { k ->
-            val lk = k.lowercase()
+            val lk = k.lowercase(Locale.US)
             val v = rawHeaders[k].orEmpty().trim()
             val isInvalidRefOrOrigin = (lk == "referer" || lk == "origin") &&
                 !v.startsWith("http://", ignoreCase = true) &&
@@ -276,10 +272,6 @@ object KestrelFastPlaybackHelper {
             .setDefaultRequestProperties(requestHeaders)
     }
 
-    /**
-     * Dedicated DataSource factory for companion audio tracks (`googlevideo.com`, `.m4a`, `.opus`,
-     * or local offline audio files). Never inherits video-track `Referer`/`Origin` headers.
-     */
     fun createCompanionAudioDataSourceFactory(
         context: Context,
         baseClient: OkHttpClient,
@@ -302,7 +294,7 @@ object KestrelFastPlaybackHelper {
             ?.takeIf { it.isNotBlank() }
             ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(audioUrl) else DEFAULT_USER_AGENT
         val requestHeaders = prepared.filterKeys { k ->
-            val lk = k.lowercase()
+            val lk = k.lowercase(Locale.US)
             lk !in setOf(
                 "user-agent", "connection", "keep-alive", "host",
                 "content-length", "transfer-encoding", "range", "accept-encoding"
@@ -316,7 +308,7 @@ object KestrelFastPlaybackHelper {
     }
 
     fun inferMimeType(source: StreamSource): String? {
-        val lower = source.url.lowercase()
+        val lower = source.url.lowercase(Locale.US)
         return when {
             source.format == StreamFormat.HLS ||
                 ".m3u8" in lower || ".m3u" in lower || "/hls/" in lower || "m3u8" in lower ||
@@ -423,7 +415,6 @@ object KestrelFastPlaybackHelper {
             }
         }
 
-        // Merge BOTH local offline AND remote companion audio tracks with their own sanitized headers.
         val audioUrl = source.companionAudioUrl?.trim()?.takeIf { it.isNotBlank() }
         return if (audioUrl != null && (audioUrl.startsWith("http", true) || KestrelDecoderCompat.isLocalSource(audioUrl))) {
             val audioDsFactory = createCompanionAudioDataSourceFactory(context, baseClient, audioUrl, source)
@@ -436,10 +427,6 @@ object KestrelFastPlaybackHelper {
         }
     }
 
-    /**
-     * Hot-swaps to a new [StreamSource] on an EXISTING [ExoPlayer] instance without tearing down
-     * MediaCodec decoders, audio session, or OkHttp connection pool.
-     */
     fun hotSwapSource(
         player: ExoPlayer,
         context: Context,
@@ -467,13 +454,12 @@ object KestrelFastPlaybackHelper {
         player.prepare()
         player.playWhenReady = true
     }
+
+    fun clearPluginClientCache() {
+        pluginClientCache.clear()
+    }
 }
 
-/**
- * Fast, fail-clean LoadErrorHandlingPolicy shared across phone & TV players:
- * - Zero retries on dead/forbidden HTTP 403/404/410 responses (avoids 32s+ frozen spinners).
- * - Up to 4 rapid retries (capped at 2s backoff) on transient 5xx/network hiccups.
- */
 @OptIn(UnstableApi::class)
 internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
     object : DefaultLoadErrorHandlingPolicy(4) {
@@ -489,4 +475,3 @@ internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
             return if (base == C.TIME_UNSET) C.TIME_UNSET else base.coerceAtMost(2_000L)
         }
     }
-

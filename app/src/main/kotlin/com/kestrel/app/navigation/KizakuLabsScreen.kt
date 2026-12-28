@@ -262,10 +262,10 @@ private fun TelegramTab(client: OkHttpClient) {
                     busy = true
                     status = "Loading channel..."
                     scope.launch {
-                        tg.browsePublicChannel(channelUrl)
+                        tg.fetchPublicChannelFeed(channelUrl)
                             .onSuccess { snap ->
                                 results = snap.items
-                                status = if (snap.isPrivateOrUnavailable) snap.errorMessage ?: "Channel unavailable"
+                                status = if (snap.isPrivateOrUnavailable) snap.message ?: "Channel unavailable"
                                 else "${snap.title} · ${snap.subscribersLabel} · ${snap.items.size} posts"
                             }
                             .onFailure { status = it.message ?: "Failed to load channel" }
@@ -400,14 +400,16 @@ private fun DebridTab(client: OkHttpClient) {
                     busy = true
                     status = "Checking ${provider.displayName}..."
                     scope.launch {
-                        val account = manager.verifyAccount(provider, key)
-                        if (account.valid) {
-                            val label = "${account.username} · ${account.tier}".trim(' ', '·')
-                            KizakuExtrasStore.saveDebridKey(context, provider, key, label)
-                            status = "Verified ${provider.displayName}: $label"
-                        } else {
-                            status = "Not saved — ${account.error ?: "Invalid API key"}"
-                        }
+                        manager.verifyAccount(provider, key)
+                            .onSuccess { account ->
+                                val label = "${account.username} · ${account.statusMessage}".trim(' ', '·')
+                                KizakuExtrasStore.saveDebridKey(context, provider, key, label)
+                                status = "Verified ${provider.displayName}: $label" +
+                                    if (account.expirationIso.isNotBlank()) " (expires ${account.expirationIso.take(10)})" else ""
+                            }
+                            .onFailure { err ->
+                                status = "Not saved — ${err.message ?: "Invalid API key"}"
+                            }
                         busy = false
                     }
                 },

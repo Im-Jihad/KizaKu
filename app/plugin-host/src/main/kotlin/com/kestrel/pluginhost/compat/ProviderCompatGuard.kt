@@ -2,7 +2,6 @@
 package com.kestrel.pluginhost.compat
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -11,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -28,6 +28,9 @@ enum class SourceHealthState {
     HEALTHY,
     SLOW,
     DEGRADED,
+    TIMEOUT,
+    AUTH_FAILED,
+    INVALID_RESPONSE,
     OFFLINE,
     UNSUPPORTED
 }
@@ -63,6 +66,9 @@ data class ProviderHealthSummary(
     val healthy: Int = 0,
     val slow: Int = 0,
     val degraded: Int = 0,
+    val timeout: Int = 0,
+    val authFailed: Int = 0,
+    val invalidResponse: Int = 0,
     val offline: Int = 0,
     val unsupported: Int = 0
 )
@@ -76,7 +82,8 @@ object ProviderCompatGuard {
     private val _isProbing = MutableStateFlow(false)
     val isProbing: StateFlow<Boolean> = _isProbing.asStateFlow()
 
-    private val REAL_LOGO_MAP = mapOf(
+    // Exact provider ID / normalized key mapping prevents cross-provider logo mixing.
+    private val EXACT_LOGO_BY_ID = mapOf(
         "netflix" to "https://images.justwatch.com/icon/207360008/s100/netflix.webp",
         "hotstar" to "https://images.justwatch.com/icon/240029443/s100/disneyplus-hotstar.webp",
         "prime" to "https://images.justwatch.com/icon/52449861/s100/amazonprimevideo.webp",
@@ -87,73 +94,26 @@ object ProviderCompatGuard {
         "novelsourcery" to "https://raw.githubusercontent.com/NovelSourcery/extensions/main/icon.png",
         "aniyomi" to "https://raw.githubusercontent.com/aniyomiorg/aniyomi/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
         "mihon" to "https://raw.githubusercontent.com/mihonapp/mihon/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
-        "lnreader" to "https://raw.githubusercontent.com/LNReader/lnreader/plugins/icon.png"
+        "lnreader" to "https://raw.githubusercontent.com/LNReader/lnreader/plugins/icon.png",
+        "torrentio" to "https://torrentio.strem.fun/images/logo_v1.png",
+        "mediafusion" to "https://raw.githubusercontent.com/mhdzumair/MediaFusion/main/resources/images/mediafusion_logo.png",
+        "realdebrid" to "https://fcdn.real-debrid.com/0830/favicons/android-chrome-192x192.png",
+        "alldebrid" to "https://alldebrid.com/favicon.ico",
+        "premiumize" to "https://www.premiumize.me/favicon.ico",
+        "torbox" to "https://torbox.app/favicon.ico",
+        "lrclib" to "https://lrclib.net/favicon.ico"
     )
 
-    val DEFAULT_CORE_PROBE_TARGETS: List<ProviderProbeTarget> = listOf(
-        ProviderProbeTarget(
-            providerId = "core:cinemeta",
-            providerName = "Cinemeta Metadata",
-            ecosystem = "CORE",
-            language = "EN",
-            url = "https://v3-cinemeta.strem.io/manifest.json"
-        ),
-        ProviderProbeTarget(
-            providerId = "core:anilist",
-            providerName = "AniList GraphQL",
-            ecosystem = "CORE",
-            language = "EN",
-            url = "https://graphql.anilist.co"
-        ),
-        ProviderProbeTarget(
-            providerId = "core:youtube_wwe",
-            providerName = "WWE YouTube Catalogue",
-            ecosystem = "YOUTUBE",
-            language = "EN",
-            url = "https://www.youtube.com/@WWE"
-        ),
-        ProviderProbeTarget(
-            providerId = "core:realdebrid",
-            providerName = "Real-Debrid API",
-            ecosystem = "DEBRID",
-            language = "MULTI",
-            url = "https://api.real-debrid.com/rest/1.0/time"
-        ),
-        ProviderProbeTarget(
-            providerId = "core:premiumize",
-            providerName = "Premiumize API",
-            ecosystem = "DEBRID",
-            language = "MULTI",
-            url = "https://www.premiumize.me/api/account/info"
-        ),
-        ProviderProbeTarget(
-            providerId = "core:telegram",
-            providerName = "Telegram Public Gateway",
-            ecosystem = "TELEGRAM",
-            language = "MULTI",
-            url = "https://t.me/s/telegram"
-        ),
-        ProviderProbeTarget(
-            providerId = "core:cncverse",
-            providerName = "CNCVerse Index",
-            ecosystem = "CLOUDSTREAM",
-            language = "EN",
-            url = "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/plugins.json"
-        ),
-        ProviderProbeTarget(
-            providerId = "core:mangabaka",
-            providerName = "MangaBaka API",
-            ecosystem = "TRACKER",
-            language = "MULTI",
-            url = "https://api.mangabaka.org/v1"
-        )
+    private val DEFAULT_CORE_PROBE_TARGETS = listOf(
+        ProviderProbeTarget("realdebrid", "Real-Debrid API", "DEBRID", "EN", "https://api.real-debrid.com/rest/1.0/time"),
+        ProviderProbeTarget("alldebrid", "AllDebrid API", "DEBRID", "EN", "https://api.alldebrid.com/v4/user"),
+        ProviderProbeTarget("premiumize", "Premiumize API", "DEBRID", "EN", "https://www.premiumize.me/api/account/info"),
+        ProviderProbeTarget("torbox", "TorBox API", "DEBRID", "EN", "https://api.torbox.app/v1/api/user/me"),
+        ProviderProbeTarget("torrentio", "Torrentio", "STREMIO", "EN", "https://torrentio.strem.fun/manifest.json"),
+        ProviderProbeTarget("cinemeta", "Cinemeta", "CORE", "EN", "https://v3-cinemeta.strem.io/manifest.json"),
+        ProviderProbeTarget("lrclib", "LRCLIB Lyrics", "MUSIC", "EN", "https://lrclib.net/api/get?artist_name=test&track_name=test"),
+        ProviderProbeTarget("mornye_registry", "Mornye Music Registry", "MUSIC", "EN", "https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/main/registry.json")
     )
-
-    fun resolveProviderLogo(providerName: String, fallbackIcon: String?): String? {
-        if (!fallbackIcon.isNullOrBlank() && fallbackIcon.startsWith("http")) return fallbackIcon
-        val lower = providerName.lowercase(Locale.US)
-        return REAL_LOGO_MAP.entries.firstOrNull { lower.contains(it.key) }?.value
-    }
 
     /**
      * QuickJS polyfill injected into Nuvio / Vega / CNCVerse / Movies4U JS scrapers
@@ -205,10 +165,33 @@ object ProviderCompatGuard {
         })();
     """
 
-    fun summarize(entries: List<ProviderHealthEntry> = _healthFlow.value): ProviderHealthSummary {
+    fun resolveProviderLogo(providerId: String, name: String, suppliedIcon: String?): String? {
+        val cleanSupplied = suppliedIcon?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        if (cleanSupplied != null) return cleanSupplied
+
+        val normId = providerId.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+        EXACT_LOGO_BY_ID[normId]?.let { return it }
+
+        val normName = name.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+        EXACT_LOGO_BY_ID[normName]?.let { return it }
+        return null
+    }
+
+    /** Backwards-compatible overload for callers that only have provider name + icon. */
+    fun resolveProviderLogo(providerName: String, fallbackIcon: String?): String? =
+        resolveProviderLogo(providerId = providerName, name = providerName, suppliedIcon = fallbackIcon)
+
+    /** Unique cache key combining provider ID + logo URL so Coil never mixes logos across providers. */
+    fun logoCacheKey(providerId: String, logoUrl: String?): String =
+        "provider_logo:$providerId:${logoUrl.orEmpty()}"
+
+    fun summarize(entries: List<ProviderHealthEntry> = healthMap.values.toList()): ProviderHealthSummary {
         var healthy = 0
         var slow = 0
         var degraded = 0
+        var timeout = 0
+        var authFailed = 0
+        var invalidResponse = 0
         var offline = 0
         var unsupported = 0
         for (e in entries) {
@@ -216,6 +199,9 @@ object ProviderCompatGuard {
                 SourceHealthState.HEALTHY -> healthy++
                 SourceHealthState.SLOW -> slow++
                 SourceHealthState.DEGRADED -> degraded++
+                SourceHealthState.TIMEOUT -> timeout++
+                SourceHealthState.AUTH_FAILED -> authFailed++
+                SourceHealthState.INVALID_RESPONSE -> invalidResponse++
                 SourceHealthState.OFFLINE -> offline++
                 SourceHealthState.UNSUPPORTED -> unsupported++
             }
@@ -225,15 +211,14 @@ object ProviderCompatGuard {
             healthy = healthy,
             slow = slow,
             degraded = degraded,
+            timeout = timeout,
+            authFailed = authFailed,
+            invalidResponse = invalidResponse,
             offline = offline,
             unsupported = unsupported
         )
     }
 
-    /**
-     * Executes real concurrent HTTP reachability checks against core endpoints and any
-     * registered/installed provider URLs, publishing live latency and HTTP status updates.
-     */
     suspend fun probeEndpoints(
         okHttpClient: OkHttpClient,
         extraTargets: List<ProviderProbeTarget> = emptyList(),
@@ -322,20 +307,7 @@ object ProviderCompatGuard {
                         probeUrl = target.url
                     )
                 }
-                // Endpoints like /account/info or GraphQL return 400/401/403 without auth token — server IS reachable!
-                code in setOf(401, 403) && target.ecosystem in setOf("DEBRID", "TRACKER", "CORE") -> {
-                    recordSuccess(
-                        id = target.providerId,
-                        name = target.providerName,
-                        eco = target.ecosystem,
-                        lang = target.language,
-                        icon = target.iconUrl,
-                        latencyMs = elapsed,
-                        httpCode = code,
-                        probeUrl = target.url
-                    )
-                }
-                code in setOf(403, 429) || code in 500..599 -> {
+                code in setOf(401, 403) -> {
                     recordFailure(
                         id = target.providerId,
                         name = target.providerName,
@@ -343,7 +315,35 @@ object ProviderCompatGuard {
                         lang = target.language,
                         icon = target.iconUrl,
                         latencyMs = elapsed,
-                        error = "HTTP $code ${message.ifBlank { "" }}".trim(),
+                        error = "Authentication required or access denied (HTTP $code)",
+                        state = SourceHealthState.AUTH_FAILED,
+                        httpCode = code,
+                        probeUrl = target.url
+                    )
+                }
+                code == 404 || code == 410 -> {
+                    recordFailure(
+                        id = target.providerId,
+                        name = target.providerName,
+                        eco = target.ecosystem,
+                        lang = target.language,
+                        icon = target.iconUrl,
+                        latencyMs = elapsed,
+                        error = "Endpoint missing or unavailable (HTTP $code)",
+                        state = SourceHealthState.OFFLINE,
+                        httpCode = code,
+                        probeUrl = target.url
+                    )
+                }
+                code == 429 || code in 500..599 -> {
+                    recordFailure(
+                        id = target.providerId,
+                        name = target.providerName,
+                        eco = target.ecosystem,
+                        lang = target.language,
+                        icon = target.iconUrl,
+                        latencyMs = elapsed,
+                        error = "Server error / rate limit (HTTP $code $message)",
                         state = SourceHealthState.DEGRADED,
                         httpCode = code,
                         probeUrl = target.url
@@ -357,42 +357,60 @@ object ProviderCompatGuard {
                         lang = target.language,
                         icon = target.iconUrl,
                         latencyMs = elapsed,
-                        error = "HTTP $code ${message.ifBlank { "unreachable" }}".trim(),
-                        state = SourceHealthState.OFFLINE,
+                        error = "Unexpected response (HTTP $code $message)",
+                        state = SourceHealthState.INVALID_RESPONSE,
                         httpCode = code,
                         probeUrl = target.url
                     )
                 }
             }
-        } catch (e: UnknownHostException) {
-            val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+        } catch (timeout: SocketTimeoutException) {
             recordFailure(
-                target.providerId, target.providerName, target.ecosystem, target.language, target.iconUrl,
-                elapsed, "DNS lookup failed (offline or blocked)", SourceHealthState.OFFLINE, null, target.url
+                id = target.providerId,
+                name = target.providerName,
+                eco = target.ecosystem,
+                lang = target.language,
+                icon = target.iconUrl,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L),
+                error = "Connection timed out",
+                state = SourceHealthState.TIMEOUT,
+                probeUrl = target.url
+            )
+        } catch (e: UnknownHostException) {
+            recordFailure(
+                id = target.providerId,
+                name = target.providerName,
+                eco = target.ecosystem,
+                lang = target.language,
+                icon = target.iconUrl,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L),
+                error = "Host unreachable (DNS lookup failed)",
+                state = SourceHealthState.OFFLINE,
+                probeUrl = target.url
             )
         } catch (e: ConnectException) {
-            val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
             recordFailure(
-                target.providerId, target.providerName, target.ecosystem, target.language, target.iconUrl,
-                elapsed, "Connection refused", SourceHealthState.OFFLINE, null, target.url
+                id = target.providerId,
+                name = target.providerName,
+                eco = target.ecosystem,
+                lang = target.language,
+                icon = target.iconUrl,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L),
+                error = "Connection refused",
+                state = SourceHealthState.OFFLINE,
+                probeUrl = target.url
             )
-        } catch (e: SocketTimeoutException) {
-            val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+        } catch (io: IOException) {
             recordFailure(
-                target.providerId, target.providerName, target.ecosystem, target.language, target.iconUrl,
-                elapsed, "Request timed out", SourceHealthState.DEGRADED, null, target.url
-            )
-        } catch (e: IOException) {
-            val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-            recordFailure(
-                target.providerId, target.providerName, target.ecosystem, target.language, target.iconUrl,
-                elapsed, e.message?.take(120) ?: "Network error", SourceHealthState.OFFLINE, null, target.url
-            )
-        } catch (t: Throwable) {
-            val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-            recordFailure(
-                target.providerId, target.providerName, target.ecosystem, target.language, target.iconUrl,
-                elapsed, t.message?.take(120) ?: t.javaClass.simpleName, SourceHealthState.DEGRADED, null, target.url
+                id = target.providerId,
+                name = target.providerName,
+                eco = target.ecosystem,
+                lang = target.language,
+                icon = target.iconUrl,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L),
+                error = io.message?.take(120) ?: "Network I/O error",
+                state = SourceHealthState.DEGRADED,
+                probeUrl = target.url
             )
         }
     }
@@ -423,7 +441,7 @@ object ProviderCompatGuard {
             recordFailure(
                 providerId, providerName, ecosystem, language, iconUrl, elapsed,
                 error = "Timed out after ${timeoutMs / 1000}s (auto-skipped)",
-                state = SourceHealthState.DEGRADED,
+                state = SourceHealthState.TIMEOUT,
                 httpCode = null,
                 probeUrl = existing?.probeUrl
             )
@@ -468,20 +486,11 @@ object ProviderCompatGuard {
             .groupBy { it.language.ifBlank { "Multi" }.uppercase(Locale.US) }
             .toSortedMap()
 
-    fun resetCooldowns() {
-        healthMap.replaceAll { _, e -> e.copy(cooldownUntilMs = 0L, state = SourceHealthState.HEALTHY) }
-        publish()
-    }
-
     private fun defaultTimeoutFor(name: String, ecosystem: String): Long {
         val lower = name.lowercase(Locale.US)
         return when {
             "netflix" in lower || "hotstar" in lower || "cnc" in lower || "prime" in lower -> 40_000L
-            ecosystem.equals("CLOUDSTREAM", true) -> 35_000L
-            ecosystem.equals("SKYSTREAM", true) -> 35_000L
-            ecosystem.equals("HIKARI", true) -> 35_000L
-            ecosystem.equals("NUVIO", true) -> 28_000L
-            else -> 24_000L
+            else -> timeoutForEcosystem(ecosystem)
         }
     }
 
@@ -495,6 +504,19 @@ object ProviderCompatGuard {
             "not implemented" in lower -> "$provider does not support this lookup"
             else -> raw.take(120)
         }
+    }
+
+    fun resetCooldowns() {
+        healthMap.replaceAll { _, e -> e.copy(cooldownUntilMs = 0L) }
+        publish()
+    }
+
+    fun timeoutForEcosystem(ecosystem: String): Long = when {
+        ecosystem.equals("CLOUDSTREAM", true) -> 35_000L
+        ecosystem.equals("SKYSTREAM", true) -> 35_000L
+        ecosystem.equals("HIKARI", true) -> 35_000L
+        ecosystem.equals("NUVIO", true) -> 28_000L
+        else -> 24_000L
     }
 
     private fun recordSuccess(
@@ -514,7 +536,7 @@ object ProviderCompatGuard {
             providerName = name,
             ecosystem = eco,
             language = lang,
-            logoUrl = resolveProviderLogo(name, icon),
+            logoUrl = resolveProviderLogo(id, name, icon),
             state = state,
             lastLatencyMs = latencyMs,
             successCount = (prev?.successCount ?: 0) + 1,
@@ -550,7 +572,7 @@ object ProviderCompatGuard {
             providerName = name,
             ecosystem = eco,
             language = lang,
-            logoUrl = resolveProviderLogo(name, icon),
+            logoUrl = resolveProviderLogo(id, name, icon),
             state = state,
             lastLatencyMs = latencyMs,
             successCount = prev?.successCount ?: 0,
@@ -568,4 +590,3 @@ object ProviderCompatGuard {
         _healthFlow.update { healthMap.values.sortedBy { it.providerName.lowercase(Locale.US) } }
     }
 }
-

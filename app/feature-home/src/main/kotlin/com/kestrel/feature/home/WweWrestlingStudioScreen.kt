@@ -136,7 +136,7 @@ class WweWrestlingStudioViewModel @Inject constructor(
                         it.copy(
                             videos = list,
                             isLoading = false,
-                            errorMessage = if (list.isEmpty()) "No WWE videos matched ${section.label}." else null
+                            errorMessage = if (list.isEmpty()) "No WWE videos matched ${section.title}." else null
                         )
                     }
                 }
@@ -156,7 +156,7 @@ class WweWrestlingStudioViewModel @Inject constructor(
         if (_uiState.value.resolvingVideoId != null) return
         _uiState.update { it.copy(resolvingVideoId = video.videoId, errorMessage = null) }
         viewModelScope.launch {
-            provider.resolvePlayableStream(video)
+            provider.resolveStream(video)
                 .onSuccess { resolved ->
                     val source = StreamSource(
                         id = "wwe_yt_${video.videoId}",
@@ -169,15 +169,16 @@ class WweWrestlingStudioViewModel @Inject constructor(
                         headers = resolved.headers,
                         referer = "https://www.youtube.com/"
                     )
+                    val watchUrl = "https://www.youtube.com/watch?v=${video.videoId}"
                     val details = MediaDetails(
                         id = "wwe_yt_${video.videoId}",
                         providerId = "wwe_youtube",
                         providerName = "WWE YouTube",
                         title = video.title,
-                        url = video.watchUrl,
+                        url = watchUrl,
                         posterUrl = video.thumbnailUrl,
                         type = MediaType.MOVIE,
-                        playDataUrl = video.watchUrl
+                        playDataUrl = watchUrl
                     )
                     playbackSessionManager.startSession(
                         PlaybackSession(
@@ -351,7 +352,7 @@ fun WweWrestlingStudioScreen(
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = section.label,
+                        text = section.title,
                         color = if (selected) Color.Black else colors.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -377,7 +378,7 @@ fun WweWrestlingStudioScreen(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator(color = WweGoldAccent)
-                    Text("Loading ${selectedSection.label} from YouTube...", color = colors.textSecondary, fontSize = 12.sp)
+                    Text("Loading ${selectedSection.title} from YouTube...", color = colors.textSecondary, fontSize = 12.sp)
                 }
             }
         } else {

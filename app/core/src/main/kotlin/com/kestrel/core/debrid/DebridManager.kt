@@ -3,9 +3,7 @@ package com.kestrel.core.debrid
 
 import com.kestrel.core.network.KestrelHeaderSanitizer
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,50 +15,55 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import javax.inject.Inject
+import javax.inject.Singleton
 
-@Serializable
-enum class DebridProvider(val displayName: String, val baseUrl: String) {
-    REAL_DEBRID("Real-Debrid", "https://api.real-debrid.com/rest/1.0"),
-    ALL_DEBRID("AllDebrid", "https://api.alldebrid.com/v4"),
-    PREMIUMIZE("Premiumize", "https://www.premiumize.me/api"),
-    TORBOX("TorBox", "https://api.torbox.app/v1/api")
+enum class DebridProvider(
+    val displayName: String,
+    val baseUrl: String,
+    val tokenHelpUrl: String
+) {
+    REAL_DEBRID("Real-Debrid", "https://api.real-debrid.com/rest/1.0", "https://real-debrid.com/apitoken"),
+    ALL_DEBRID("AllDebrid", "https://api.alldebrid.com/v4", "https://alldebrid.com/apikeys/"),
+    PREMIUMIZE("Premiumize", "https://www.premiumize.me/api", "https://www.premiumize.me/account"),
+    TORBOX("TorBox", "https://api.torbox.app/v1/api", "https://torbox.app/settings")
 }
 
-@Serializable
 data class DebridAccountStatus(
     val provider: DebridProvider,
-    val valid: Boolean,
-    val username: String = "",
-    val tier: String = "",
-    val expiresAt: String = "",
-    val error: String? = null
+    val username: String,
+    val isPremium: Boolean,
+    val expirationIso: String = "",
+    val statusMessage: String = "Connected"
 )
 
-@Serializable
 data class DebridResolvedStream(
     val provider: DebridProvider,
     val filename: String,
     val directUrl: String,
-    val fileSizeBytes: Long = 0L,
-    val isCached: Boolean = true
+    val fileSizeBytes: Long = 0L
 )
 
-class DebridManager(
+/**
+ * Multi-provider Debrid client (Real-Debrid, AllDebrid, Premiumize, TorBox).
+ * Never fabricates premium/cached status and never logs API tokens.
+ */
+@Singleton
+class DebridManager @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
     companion object {
-        private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "wmv", "flv")
-        private const val RD_POLL_ATTEMPTS = 8
-        private const val RD_POLL_DELAY_MS = 750L
+        private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "mov", "avi", "ts", "m2ts")
+        private val BTIH_REGEX = Regex("""urn:btih:([A-Za-z0-9]{32,40})""", RegexOption.IGNORE_CASE)
     }
 
     suspend fun verifyAccount(
         provider: DebridProvider,
         apiKey: String
-    ): DebridAccountStatus = withContext(Dispatchers.IO) {
+    ): Result<DebridAccountStatus> = withContext(Dispatchers.IO) {
         val token = apiKey.trim()
         if (token.isEmpty()) {
-            return@withContext DebridAccountStatus(provider, false, error = "API key is empty")
+            return@withContext Result.failure(IllegalArgumentException("${provider.displayName} API key cannot be empty."))
         }
         runCatching {
             when (provider) {
@@ -69,8 +72,6 @@ class DebridManager(
                 DebridProvider.PREMIUMIZE -> verifyPremiumize(token)
                 DebridProvider.TORBOX -> verifyTorBox(token)
             }
-        }.getOrElse { err ->
-            DebridAccountStatus(provider, false, error = err.message ?: "Verification failed")
         }
     }
 
@@ -81,227 +82,153 @@ class DebridManager(
     ): Result<DebridResolvedStream> = withContext(Dispatchers.IO) {
         val token = apiKey.trim()
         if (token.isEmpty()) {
-            return@withContext Result.failure(IOException("${provider.displayName} API key is not configured"))
+            return@withContext Result.failure(IllegalArgumentException("Configure ${provider.displayName} API key first."))
         }
-        val cleanInput = magnetOrHash.trim()
-        if (cleanInput.isEmpty()) {
-            return@withContext Result.failure(IOException("Magnet link or infoHash is empty"))
-        }
-        val magnet = if (cleanInput.startsWith("magnet:", ignoreCase = true)) {
-            cleanInput
-        } else {
-            "magnet:?xt=urn:btih:$cleanInput"
-        }
+        val magnet = normalizeMagnet(magnetOrHash)
+            ?: return@withContext Result.failure(IllegalArgumentException("Invalid magnet link or infoHash."))
         runCatching {
             when (provider) {
-                DebridProvider.REAL_DEBRID -> resolveRealDebrid(token, magnet)
-                DebridProvider.ALL_DEBRID -> resolveAllDebrid(token, magnet)
-                DebridProvider.PREMIUMIZE -> resolvePremiumize(token, magnet)
-                DebridProvider.TORBOX -> resolveTorBox(token, magnet)
+                DebridProvider.REAL_DEBRID -> resolveRealDebridMagnet(token, magnet)
+                DebridProvider.ALL_DEBRID -> resolveAllDebridMagnet(token, magnet)
+                DebridProvider.PREMIUMIZE -> resolvePremiumizeMagnet(token, magnet)
+                DebridProvider.TORBOX -> resolveTorBoxMagnet(token, magnet)
             }
         }
     }
 
     private fun verifyRealDebrid(token: String): DebridAccountStatus {
         val json = getJson("${DebridProvider.REAL_DEBRID.baseUrl}/user", "Bearer $token", "Real-Debrid")
-        if (json.has("error")) {
-            val msg = json.optString("error").ifBlank { "Invalid Real-Debrid API key" }
-            return DebridAccountStatus(DebridProvider.REAL_DEBRID, false, error = msg)
-        }
-        val username = json.optString("username").trim()
-        if (username.isEmpty()) {
-            return DebridAccountStatus(DebridProvider.REAL_DEBRID, false, error = "Invalid Real-Debrid response (missing username)")
-        }
-        val type = json.optString("type").lowercase(Locale.US).ifBlank { "free" }
-        val premiumSeconds = json.optLong("premium", 0L)
-        val expiration = json.optString("expiration").trim()
-        val isPremium = type == "premium" || premiumSeconds > 0L
+        val username = json.optString("username").ifBlank { "RD User" }
+        val type = json.optString("type").lowercase(Locale.US)
+        val exp = json.optString("expiration").take(10)
         return DebridAccountStatus(
             provider = DebridProvider.REAL_DEBRID,
-            valid = true,
             username = username,
-            tier = if (isPremium) "premium" else "free (premium required for streaming)",
-            expiresAt = expiration
+            isPremium = type == "premium",
+            expirationIso = exp,
+            statusMessage = if (type == "premium") "Premium active" else "Free account (premium required for instant links)"
         )
     }
 
     private fun verifyAllDebrid(token: String): DebridAccountStatus {
-        val enc = URLEncoder.encode(token, "UTF-8")
-        val json = getJson("${DebridProvider.ALL_DEBRID.baseUrl}/user?agent=KizaKu&apikey=$enc", providerLabel = "AllDebrid")
-        val user = json.optJSONObject("data")?.optJSONObject("user")
-            ?: throw IOException(json.optJSONObject("error")?.optString("message") ?: "Invalid AllDebrid API key")
+        val url = "${DebridProvider.ALL_DEBRID.baseUrl}/user?agent=KizaKu&apikey=${URLEncoder.encode(token, "UTF-8")}"
+        val root = getJson(url, providerLabel = "AllDebrid")
+        if (root.optString("status") != "success") {
+            val msg = root.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "Invalid AllDebrid API key." }
+            throw IOException(msg)
+        }
+        val user = root.optJSONObject("data")?.optJSONObject("user") ?: JSONObject()
         val isPremium = user.optBoolean("isPremium", false)
-        val untilEpoch = user.optLong("premiumUntil", 0L)
+        val premiumUntil = user.optLong("premiumUntil", 0L)
         return DebridAccountStatus(
             provider = DebridProvider.ALL_DEBRID,
-            valid = true,
-            username = user.optString("username"),
-            tier = if (isPremium) "premium" else "free",
-            expiresAt = formatEpochSeconds(untilEpoch)
+            username = user.optString("username").ifBlank { "AllDebrid User" },
+            isPremium = isPremium,
+            expirationIso = formatEpochSeconds(premiumUntil),
+            statusMessage = if (isPremium) "Premium active" else "Free account"
         )
     }
 
     private fun verifyPremiumize(token: String): DebridAccountStatus {
-        val enc = URLEncoder.encode(token, "UTF-8")
-        val json = getJson("${DebridProvider.PREMIUMIZE.baseUrl}/account/info?apikey=$enc", providerLabel = "Premiumize")
-        if (json.optString("status") != "success") {
-            throw IOException(json.optString("message").ifBlank { "Invalid Premiumize API key" })
+        val url = "${DebridProvider.PREMIUMIZE.baseUrl}/account/info?apikey=${URLEncoder.encode(token, "UTF-8")}"
+        val root = getJson(url, providerLabel = "Premiumize")
+        if (root.optString("status") != "success") {
+            throw IOException(root.optString("message").ifBlank { "Invalid Premiumize API key." })
         }
-        val premiumUntil = json.optLong("premium_until", 0L)
-        val nowSec = System.currentTimeMillis() / 1000L
-        val isActivePremium = premiumUntil > nowSec
-        val tierLabel = if (isActivePremium) {
-            "premium"
-        } else if (premiumUntil > 0L) {
-            "expired"
-        } else {
-            "free"
-        }
+        val customer = root.optString("customer_id").ifBlank { "Premiumize User" }
+        val premiumUntil = root.optLong("premium_until", 0L)
+        val isPremium = premiumUntil > System.currentTimeMillis() / 1000L
         return DebridAccountStatus(
             provider = DebridProvider.PREMIUMIZE,
-            valid = true,
-            username = json.optString("customer_id").ifBlank { "Premiumize User" },
-            tier = tierLabel,
-            expiresAt = formatEpochSeconds(premiumUntil)
+            username = customer,
+            isPremium = isPremium,
+            expirationIso = formatEpochSeconds(premiumUntil),
+            statusMessage = if (isPremium) "Premium active" else "Account expired or free"
         )
     }
 
     private fun verifyTorBox(token: String): DebridAccountStatus {
-        val json = getJson("${DebridProvider.TORBOX.baseUrl}/user/me", "Bearer $token", "TorBox")
-        if (!json.optBoolean("success", true)) {
-            throw IOException(json.optString("detail").ifBlank { "Invalid TorBox API key" })
+        val root = getJson("${DebridProvider.TORBOX.baseUrl}/user/me", "Bearer $token", "TorBox")
+        if (!root.optBoolean("success", false)) {
+            throw IOException(root.optString("detail").ifBlank { "Invalid TorBox API token." })
         }
-        val data = json.optJSONObject("data")
-            ?: throw IOException(json.optString("detail").ifBlank { "Invalid TorBox API key" })
+        val data = root.optJSONObject("data") ?: JSONObject()
         val plan = data.optInt("plan", 0)
+        val isPremium = plan > 0 || data.optBoolean("is_subscribed", false)
         return DebridAccountStatus(
             provider = DebridProvider.TORBOX,
-            valid = true,
-            username = data.optString("email"),
-            tier = if (plan > 0) "plan-$plan" else "free",
-            expiresAt = data.optString("premium_expires_at")
+            username = data.optString("email").ifBlank { "TorBox User" },
+            isPremium = isPremium,
+            expirationIso = data.optString("premium_expires_at").take(10),
+            statusMessage = if (isPremium) "Plan active" else "Free tier"
         )
     }
 
-    private suspend fun resolveRealDebrid(token: String, magnet: String): DebridResolvedStream {
-        val auth = "Bearer $token"
+    private fun resolveRealDebridMagnet(token: String, magnet: String): DebridResolvedStream {
         val addBody = FormBody.Builder().add("magnet", magnet).build()
-        val addJson = postForm("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/addMagnet", addBody, auth, "Real-Debrid")
-        val id = addJson.optString("id").trim()
-        if (id.isEmpty()) {
-            throw IOException(addJson.optString("error").ifBlank { "Real-Debrid addMagnet failed" })
-        }
+        val added = postForm("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/addMagnet", addBody, "Bearer $token", "Real-Debrid")
+        val torrentId = added.optString("id").takeIf { it.isNotBlank() }
+            ?: throw IOException("Real-Debrid did not return a torrent ID.")
+        try {
+            val info = getJson("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/info/$torrentId", "Bearer $token", "Real-Debrid")
+            val bestFileId = pickBestVideoFileId(info.optJSONArray("files"))
+            val selectBody = FormBody.Builder()
+                .add("files", bestFileId?.toString() ?: "all")
+                .build()
+            postForm("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/selectFiles/$torrentId", selectBody, "Bearer $token", "Real-Debrid")
 
-        // 1. Fetch torrent file list first so we select only the largest playable video file (avoids .nfo/sample at index 0)
-        val initialInfo = getJson("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/info/$id", auth, "Real-Debrid")
-        val files = initialInfo.optJSONArray("files")
-        val bestFileId = pickBestVideoFileId(files)
-        val selectParam = bestFileId?.toString() ?: "all"
+            val updated = getJson("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/info/$torrentId", "Bearer $token", "Real-Debrid")
+            val status = updated.optString("status").lowercase(Locale.US)
+            val links = updated.optJSONArray("links")
+            if (links == null || links.length() == 0) {
+                throw IOException("Torrent is not cached on Real-Debrid yet (status: $status).")
+            }
+            val chosenLink = pickBestRdLink(links, updated.optJSONArray("files"))
+            if (chosenLink.isBlank()) throw IOException("Real-Debrid returned no selectable link.")
 
-        runCatching {
-            postForm(
-                "${DebridProvider.REAL_DEBRID.baseUrl}/torrents/selectFiles/$id",
-                FormBody.Builder().add("files", selectParam).build(),
-                auth,
-                "Real-Debrid"
+            val unrestrictBody = FormBody.Builder().add("link", chosenLink).build()
+            val unrestricted = postForm("${DebridProvider.REAL_DEBRID.baseUrl}/unrestrict/link", unrestrictBody, "Bearer $token", "Real-Debrid")
+            val directUrl = unrestricted.optString("download").trim()
+            if (!directUrl.startsWith("http", ignoreCase = true)) {
+                throw IOException("Real-Debrid failed to unrestrict stream URL.")
+            }
+            return DebridResolvedStream(
+                provider = DebridProvider.REAL_DEBRID,
+                filename = unrestricted.optString("filename", "stream.mp4"),
+                directUrl = directUrl,
+                fileSizeBytes = unrestricted.optLong("filesize", 0L)
             )
-        }.onFailure { err ->
-            if (selectParam != "all") {
-                postForm(
-                    "${DebridProvider.REAL_DEBRID.baseUrl}/torrents/selectFiles/$id",
-                    FormBody.Builder().add("files", "all").build(),
-                    auth,
-                    "Real-Debrid"
-                )
-            } else {
-                deleteQuietly("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/delete/$id", auth)
-                throw err
-            }
+        } catch (err: Throwable) {
+            deleteQuietly("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/delete/$torrentId", "Bearer $token")
+            throw err
         }
-
-        // 2. Poll /torrents/info/$id briefly — RD often takes 0.5-3s to populate cached links after selectFiles
-        var latestInfo = initialInfo
-        var selectedLink = ""
-        for (attempt in 0 until RD_POLL_ATTEMPTS) {
-            latestInfo = getJson("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/info/$id", auth, "Real-Debrid")
-            val status = latestInfo.optString("status").lowercase(Locale.US)
-            val links = latestInfo.optJSONArray("links")
-            if (links != null && links.length() > 0) {
-                selectedLink = pickBestRdLink(links, latestInfo.optJSONArray("files"))
-                if (selectedLink.isNotBlank()) break
-            }
-            if (status in setOf("magnet_error", "error", "virus", "dead")) {
-                deleteQuietly("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/delete/$id", auth)
-                throw IOException("Real-Debrid rejected torrent (status: $status)")
-            }
-            if (status == "waiting_files_selection" && attempt == 0) {
-                runCatching {
-                    postForm(
-                        "${DebridProvider.REAL_DEBRID.baseUrl}/torrents/selectFiles/$id",
-                        FormBody.Builder().add("files", "all").build(),
-                        auth,
-                        "Real-Debrid"
-                    )
-                }
-            }
-            if (attempt < RD_POLL_ATTEMPTS - 1) {
-                delay(RD_POLL_DELAY_MS)
-            }
-        }
-
-        if (selectedLink.isBlank()) {
-            val status = latestInfo.optString("status").ifBlank { "uncached" }
-            deleteQuietly("${DebridProvider.REAL_DEBRID.baseUrl}/torrents/delete/$id", auth)
-            throw IOException("Torrent is not cached on Real-Debrid yet (status: $status)")
-        }
-
-        // 3. Unrestrict selected video link into a direct HTTPS playback URL
-        val unrestrict = postForm(
-            "${DebridProvider.REAL_DEBRID.baseUrl}/unrestrict/link",
-            FormBody.Builder().add("link", selectedLink).build(),
-            auth,
-            "Real-Debrid"
-        )
-        val url = unrestrict.optString("download").trim()
-        if (!url.startsWith("http", ignoreCase = true)) {
-            throw IOException(unrestrict.optString("error").ifBlank { "Real-Debrid returned an empty or invalid stream URL" })
-        }
-        return DebridResolvedStream(
-            provider = DebridProvider.REAL_DEBRID,
-            filename = unrestrict.optString("filename", "stream.mp4"),
-            directUrl = url,
-            fileSizeBytes = unrestrict.optLong("filesize", 0L),
-            isCached = true
-        )
     }
 
-    private suspend fun resolveAllDebrid(token: String, magnet: String): DebridResolvedStream {
+    private fun resolveAllDebridMagnet(token: String, magnet: String): DebridResolvedStream {
+        val body = FormBody.Builder()
+            .add("magnets[]", magnet)
+            .build()
         val encKey = URLEncoder.encode(token, "UTF-8")
-        val encMag = URLEncoder.encode(magnet, "UTF-8")
-        val json = getJson("${DebridProvider.ALL_DEBRID.baseUrl}/magnet/upload?agent=KizaKu&apikey=$encKey&magnets[]=$encMag", providerLabel = "AllDebrid")
-        val magObj = json.optJSONObject("data")?.optJSONArray("magnets")?.optJSONObject(0)
-            ?: throw IOException(json.optJSONObject("error")?.optString("message") ?: "AllDebrid upload failed")
-        val magId = magObj.optString("id").ifBlank { throw IOException("AllDebrid returned empty magnet id") }
-
-        var chosenLink = ""
-        for (attempt in 0 until 5) {
-            val status = getJson("${DebridProvider.ALL_DEBRID.baseUrl}/magnet/status?agent=KizaKu&apikey=$encKey&id=$magId", providerLabel = "AllDebrid")
-            val links = status.optJSONObject("data")?.optJSONObject("magnets")?.optJSONArray("links")
-            chosenLink = pickBestAllDebridLink(links)
-            if (chosenLink.isNotBlank()) break
-            if (attempt < 4) delay(700L)
+        val upload = postForm("${DebridProvider.ALL_DEBRID.baseUrl}/magnet/upload?agent=KizaKu&apikey=$encKey", body, providerLabel = "AllDebrid")
+        val magnetObj = upload.optJSONObject("data")?.optJSONArray("magnets")?.optJSONObject(0)
+            ?: throw IOException("AllDebrid upload failed.")
+        val magnetId = magnetObj.optInt("id", -1)
+        val status = getJson("${DebridProvider.ALL_DEBRID.baseUrl}/magnet/status?agent=KizaKu&apikey=$encKey&id=$magnetId", providerLabel = "AllDebrid")
+        val magData = status.optJSONObject("data")?.optJSONObject("magnets") ?: JSONObject()
+        val ready = magData.optBoolean("ready", false) || magData.optString("status").equals("Ready", ignoreCase = true)
+        if (!ready) {
+            throw IOException("Torrent is not cached on AllDebrid yet (${magData.optString("status", "pending")}).")
         }
-        if (chosenLink.isBlank()) throw IOException("AllDebrid magnet is not cached yet")
-
-        val unlock = getJson(
-            "${DebridProvider.ALL_DEBRID.baseUrl}/link/unlock?agent=KizaKu&apikey=$encKey&link=${URLEncoder.encode(chosenLink, "UTF-8")}",
+        val bestLink = pickBestAllDebridLink(magData.optJSONArray("links"))
+        if (bestLink.isBlank()) throw IOException("AllDebrid returned no playable video links.")
+        val unlocked = getJson(
+            "${DebridProvider.ALL_DEBRID.baseUrl}/link/unlock?agent=KizaKu&apikey=$encKey&link=${URLEncoder.encode(bestLink, "UTF-8")}",
             providerLabel = "AllDebrid"
         )
-        val data = unlock.optJSONObject("data")
-            ?: throw IOException(unlock.optJSONObject("error")?.optString("message") ?: "AllDebrid unlock failed")
+        val data = unlocked.optJSONObject("data") ?: throw IOException("AllDebrid unlock failed.")
         val directUrl = data.optString("link").trim()
         if (!directUrl.startsWith("http", ignoreCase = true)) {
-            throw IOException("AllDebrid returned an empty or invalid stream URL")
+            throw IOException("AllDebrid did not return a direct stream URL.")
         }
         return DebridResolvedStream(
             provider = DebridProvider.ALL_DEBRID,
@@ -311,70 +238,51 @@ class DebridManager(
         )
     }
 
-    private fun resolvePremiumize(token: String, magnet: String): DebridResolvedStream {
+    private fun resolvePremiumizeMagnet(token: String, magnet: String): DebridResolvedStream {
         val body = FormBody.Builder()
             .add("apikey", token)
             .add("src", magnet)
             .build()
-        val json = postForm("${DebridProvider.PREMIUMIZE.baseUrl}/transfer/directdl", body, providerLabel = "Premiumize")
-        if (json.optString("status") != "success") {
-            val msg = json.optString("message").ifBlank { "Premiumize directdl failed (check API key or cache status)" }
-            throw IOException(msg)
+        val dl = postForm("${DebridProvider.PREMIUMIZE.baseUrl}/transfer/directdl", body, providerLabel = "Premiumize")
+        if (dl.optString("status") != "success") {
+            throw IOException(dl.optString("message").ifBlank { "Torrent is not cached on Premiumize." })
         }
-        val content = json.optJSONArray("content")
-        var bestVideoUrl = ""
-        var bestVideoName = "stream.mp4"
-        var bestVideoSize = -1L
-        var fallbackUrl = ""
-        var fallbackName = "stream.mp4"
-        var fallbackSize = -1L
-        if (content != null) {
-            for (i in 0 until content.length()) {
-                val item = content.optJSONObject(i) ?: continue
-                val path = item.optString("path", "")
-                val size = item.optLong("size", 0L)
-                val streamLink = item.optString("stream_link").trim()
-                val directLink = item.optString("link").trim()
-                val link = when {
-                    directLink.startsWith("http", ignoreCase = true) && isVideoFilename(path) -> directLink
-                    streamLink.startsWith("http", ignoreCase = true) -> streamLink
-                    directLink.startsWith("http", ignoreCase = true) -> directLink
-                    else -> ""
-                }
-                if (link.isBlank()) continue
-                if (isVideoFilename(path) && !isSampleFilename(path)) {
-                    if (size >= bestVideoSize) {
-                        bestVideoSize = size
-                        bestVideoUrl = link
-                        bestVideoName = path.ifBlank { bestVideoName }
-                    }
-                } else if (size >= fallbackSize) {
-                    fallbackSize = size
-                    fallbackUrl = link
-                    fallbackName = path.ifBlank { fallbackName }
-                }
+        val content = dl.optJSONArray("content") ?: throw IOException("Premiumize returned no files.")
+        var best: JSONObject? = null
+        var bestSize = -1L
+        for (i in 0 until content.length()) {
+            val f = content.optJSONObject(i) ?: continue
+            val path = f.optString("path", "")
+            val size = f.optLong("size", 0L)
+            if (isVideoFilename(path) && !isSampleFilename(path) && size > bestSize) {
+                bestSize = size
+                best = f
             }
         }
-        val finalUrl = bestVideoUrl.ifBlank { fallbackUrl }
-        val finalName = if (bestVideoUrl.isNotBlank()) bestVideoName else fallbackName
-        val finalSize = if (bestVideoUrl.isNotBlank()) bestVideoSize.coerceAtLeast(0L) else fallbackSize.coerceAtLeast(0L)
-        if (finalUrl.isBlank()) {
-            throw IOException("Torrent is not cached or has no streamable video on Premiumize")
+        val target = best ?: content.optJSONObject(0) ?: throw IOException("Premiumize empty file list.")
+        val url = target.optString("stream_link").ifBlank { target.optString("link") }.trim()
+        if (!url.startsWith("http", ignoreCase = true)) {
+            throw IOException("Premiumize did not return a playable URL.")
         }
-        return DebridResolvedStream(DebridProvider.PREMIUMIZE, finalName, finalUrl, finalSize)
+        return DebridResolvedStream(
+            provider = DebridProvider.PREMIUMIZE,
+            filename = target.optString("path", "stream.mp4").substringAfterLast('/'),
+            directUrl = url,
+            fileSizeBytes = target.optLong("size", 0L)
+        )
     }
 
-    private fun resolveTorBox(token: String, magnet: String): DebridResolvedStream {
+    private fun resolveTorBoxMagnet(token: String, magnet: String): DebridResolvedStream {
         val body = FormBody.Builder()
             .add("magnet", magnet)
             .add("seed", "1")
             .build()
         val create = postForm("${DebridProvider.TORBOX.baseUrl}/torrents/createtorrent", body, "Bearer $token", "TorBox")
         val torrentId = create.optJSONObject("data")?.optInt("torrent_id")
-            ?: throw IOException(create.optString("detail").ifBlank { "TorBox create failed" })
+            ?: throw IOException(create.optString("detail").ifBlank { "TorBox create failed." })
         val list = getJson("${DebridProvider.TORBOX.baseUrl}/torrents/mylist?id=$torrentId", "Bearer $token", "TorBox")
-        val torrent = list.optJSONObject("data") ?: throw IOException("TorBox torrent lookup failed")
-        val files = torrent.optJSONArray("files") ?: throw IOException("TorBox torrent has no files yet")
+        val torrent = list.optJSONObject("data") ?: throw IOException("TorBox torrent lookup failed.")
+        val files = torrent.optJSONArray("files") ?: throw IOException("TorBox torrent has no files yet.")
         var chosenFile: JSONObject? = null
         var bestSize = -1L
         for (i in 0 until files.length()) {
@@ -386,7 +294,7 @@ class DebridManager(
                 chosenFile = f
             }
         }
-        val finalFile = chosenFile ?: files.optJSONObject(0) ?: throw IOException("TorBox empty file list")
+        val finalFile = chosenFile ?: files.optJSONObject(0) ?: throw IOException("TorBox empty file list.")
         val fileId = finalFile.optInt("id")
         val dl = getJson(
             "${DebridProvider.TORBOX.baseUrl}/torrents/requestdl?token=${URLEncoder.encode(token, "UTF-8")}&torrent_id=$torrentId&file_id=$fileId&zip_link=false",
@@ -394,7 +302,7 @@ class DebridManager(
         )
         val url = dl.optString("data").trim()
         if (!url.startsWith("http", ignoreCase = true)) {
-            throw IOException(dl.optString("detail").ifBlank { "TorBox download link not ready yet" })
+            throw IOException(dl.optString("detail").ifBlank { "TorBox download link not ready yet." })
         }
         return DebridResolvedStream(
             provider = DebridProvider.TORBOX,
@@ -402,6 +310,15 @@ class DebridManager(
             directUrl = url,
             fileSizeBytes = finalFile.optLong("size", 0L)
         )
+    }
+
+    private fun normalizeMagnet(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.startsWith("magnet:", ignoreCase = true) && BTIH_REGEX.containsMatchIn(trimmed)) {
+            return trimmed
+        }
+        val clean = trimmed.lowercase(Locale.US).replace(Regex("[^a-f0-9]"), "")
+        return if (clean.length == 40 || clean.length == 32) "magnet:?xt=urn:btih:$clean" else null
     }
 
     private fun pickBestVideoFileId(files: JSONArray?): Int? {
@@ -416,11 +333,9 @@ class DebridManager(
             if (id <= 0) continue
             val path = obj.optString("path", "")
             val bytes = obj.optLong("bytes", 0L)
-            if (isVideoFilename(path) && !isSampleFilename(path)) {
-                if (bytes > bestVideoSize) {
-                    bestVideoSize = bytes
-                    bestVideoId = id
-                }
+            if (isVideoFilename(path) && !isSampleFilename(path) && bytes > bestVideoSize) {
+                bestVideoSize = bytes
+                bestVideoId = id
             }
             if (bytes > fallbackSize) {
                 fallbackSize = bytes
@@ -475,10 +390,8 @@ class DebridManager(
         return bestLink.ifBlank { links.optJSONObject(0)?.optString("link").orEmpty() }
     }
 
-    private fun isVideoFilename(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-        return ext in VIDEO_EXTENSIONS
-    }
+    private fun isVideoFilename(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase(Locale.US) in VIDEO_EXTENSIONS
 
     private fun isSampleFilename(name: String): Boolean {
         val lower = name.substringAfterLast('/').lowercase(Locale.US)
@@ -497,16 +410,12 @@ class DebridManager(
     private fun mapHttpError(providerLabel: String, code: Int, rawBody: String): String {
         val jsonMsg = runCatching {
             val j = JSONObject(rawBody)
-            j.optString("error").ifBlank {
-                j.optString("message").ifBlank {
-                    j.optString("detail")
-                }
-            }
+            j.optString("error").ifBlank { j.optString("message").ifBlank { j.optString("detail") } }
         }.getOrDefault("")
         return when (code) {
             401 -> "$providerLabel authentication failed (invalid or revoked API key)."
-            403 -> "$providerLabel access denied (account may require active premium). ${jsonMsg.take(100)}".trim()
-            429 -> "$providerLabel rate limit reached. Please retry in a moment."
+            403 -> "$providerLabel access denied (active premium required). ${jsonMsg.take(100)}".trim()
+            429 -> "$providerLabel rate limit reached. Please retry shortly."
             451 -> "$providerLabel unavailable for legal reasons (HTTP 451)."
             else -> "$providerLabel HTTP $code${if (jsonMsg.isNotBlank()) ": ${jsonMsg.take(140)}" else ""}"
         }
@@ -551,4 +460,3 @@ class DebridManager(
         }
     }
 }
-

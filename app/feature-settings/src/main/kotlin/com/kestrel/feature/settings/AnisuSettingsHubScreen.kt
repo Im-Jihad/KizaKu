@@ -350,7 +350,7 @@ fun AnisuSettingsHubScreen(
 
     val openSearch: () -> Unit = { searchOpen = true }
     val navigateWithHistory: (AuraSettingsRoute) -> Unit = { dest ->
-        val match = modernSearchCatalog.firstOrNull { it.target == dest }
+        val match = modernSearchCatalog.firstOrNull { it.destination == dest }
         if (match != null) {
             ModernRecentSettingsStore.record(ctx, match.key)
             recentSettingKeys = ModernRecentSettingsStore.load(ctx)
@@ -442,7 +442,7 @@ fun AnisuSettingsHubScreen(
                     ModernRecentSettingsStore.record(ctx, item.key)
                     recentSettingKeys = ModernRecentSettingsStore.load(ctx)
                     searchOpen = false
-                    page = item.target
+                    page = item.destination
                 }
             )
         } else {
