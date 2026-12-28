@@ -31,12 +31,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -56,7 +58,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.KizakuMintPalette
+
+/**
+ * Propagates the live light/dark polarity to every nested Settings card, row,
+ * divider, banner, and top bar button so light text can NEVER render on pale cards.
+ * Defaults directly to `KestrelTheme.colors.isLightTheme` whenever provided.
+ */
+internal val LocalKizakuSettingsIsLight = compositionLocalOf { false }
 
 internal data class ModernSettingsSearchItem<T>(
     val key: String,
@@ -67,16 +77,22 @@ internal data class ModernSettingsSearchItem<T>(
 )
 
 internal object ModernSettingsRecentStore {
-    private const val PREF = "kizaku_modern_settings_recents"
+    private const val PREF = "kizaku_modern_settings_recent"
     private const val KEY = "recent_keys"
+
     fun load(context: Context): List<String> =
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .getString(KEY, null)?.split(",")?.filter { it.isNotBlank() }.orEmpty()
+            .getString(KEY, "")
+            ?.split(",")
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
 
     fun record(context: Context, key: String) {
         val next = (listOf(key) + load(context).filterNot { it == key }).take(8)
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .edit().putString(KEY, next.joinToString(",")).apply()
+            .edit()
+            .putString(KEY, next.joinToString(","))
+            .apply()
     }
 }
 
@@ -85,23 +101,41 @@ internal fun ModernSettingsTopBar(
     title: String,
     onBack: () -> Unit,
     onSearch: (() -> Unit)? = null,
-    isLight: Boolean = true
+    isLight: Boolean = KestrelTheme.colors.isLightTheme
 ) {
     val bg = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(42.dp).clip(CircleShape).background(bg)) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(bg)
+        ) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = ink)
         }
-        Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = ink, modifier = Modifier.weight(1f))
+        Text(
+            text = title,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = ink,
+            modifier = Modifier.weight(1f)
+        )
         if (onSearch != null) {
-            IconButton(onClick = onSearch, modifier = Modifier.size(42.dp).clip(CircleShape).background(bg)) {
+            IconButton(
+                onClick = onSearch,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(bg)
+            ) {
                 Icon(Icons.Outlined.Search, "Search settings", tint = ink)
             }
         }
@@ -114,12 +148,16 @@ internal fun ModernThemeBannerCard(
     subtitle: String,
     onClick: () -> Unit,
     onToggleDarkMode: () -> Unit,
-    isLight: Boolean = true,
+    isLight: Boolean = KestrelTheme.colors.isLightTheme,
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.985f else 1f, spring(stiffness = 500f), label = "theme_hero_scale")
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = spring(stiffness = 500f),
+        label = "theme_hero_scale"
+    )
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
     val subInk = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
 
@@ -131,8 +169,11 @@ internal fun ModernThemeBannerCard(
             .clip(RoundedCornerShape(26.dp))
             .background(
                 Brush.horizontalGradient(
-                    if (isLight) listOf(Color(0xFFE7F0EA), Color(0xFFD5E4DA), Color(0xFF9EB5A7))
-                    else listOf(Color(0xFF1A2620), Color(0xFF22332A), Color(0xFF334B3E))
+                    if (isLight) {
+                        listOf(Color(0xFFE7F0EA), Color(0xFFD5E4DA), Color(0xFF9EB5A7))
+                    } else {
+                        listOf(Color(0xFF1A2620), Color(0xFF22332A), Color(0xFF334B3E))
+                    }
                 )
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -156,13 +197,18 @@ internal fun ModernThemeBannerCard(
                 close()
             }
             drawPath(hill2, color = Color(0xFF3E5146).copy(alpha = if (isLight) 0.42f else 0.65f))
-            // Subtle stars
-            listOf(Offset(w * 0.68f, h * 0.26f), Offset(w * 0.75f, h * 0.18f), Offset(w * 0.84f, h * 0.22f)).forEach {
+            listOf(
+                Offset(w * 0.68f, h * 0.26f),
+                Offset(w * 0.75f, h * 0.18f),
+                Offset(w * 0.84f, h * 0.22f)
+            ).forEach {
                 drawCircle(Color.White.copy(alpha = 0.85f), radius = 2.5.dp.toPx(), center = it)
             }
         }
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -180,7 +226,12 @@ internal fun ModernThemeBannerCard(
                     .clickable(onClick = onToggleDarkMode),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.DarkMode, "Toggle dark mode", tint = Color.White, modifier = Modifier.size(26.dp))
+                Icon(
+                    imageVector = if (isLight) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                    contentDescription = "Toggle dark mode",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
             }
         }
     }
@@ -191,13 +242,12 @@ internal fun ModernWaveformBannerCard(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    isLight: Boolean = true
+    isLight: Boolean = KestrelTheme.colors.isLightTheme
 ) {
     val bg = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
     val subInk = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
     val barColor = if (isLight) KizakuMintPalette.ForestAccent else KizakuMintPalette.DarkAccent
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -236,7 +286,7 @@ internal fun ModernPastelTileCard(
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    isLight: Boolean = true,
+    isLight: Boolean = KestrelTheme.colors.isLightTheme,
     modifier: Modifier = Modifier
 ) {
     val bg = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
@@ -244,11 +294,13 @@ internal fun ModernPastelTileCard(
     val accent = if (isLight) KizakuMintPalette.ForestAccent else KizakuMintPalette.DarkAccent
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
     val subInk = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
-
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(stiffness = 500f), label = "tile_scale")
-
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(stiffness = 500f),
+        label = "tile_scale"
+    )
     Column(
         modifier = modifier
             .height(114.dp)
@@ -261,22 +313,38 @@ internal fun ModernPastelTileCard(
     ) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
             Box(
-                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(badgeBg),
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(badgeBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, null, tint = accent, modifier = Modifier.size(20.dp))
             }
         }
         Column {
-            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 11.sp, color = subInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = subInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 @Composable
 internal fun ModernSettingsGroupCard(
-    isLight: Boolean = true,
+    isLight: Boolean = KestrelTheme.colors.isLightTheme,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -286,8 +354,7 @@ internal fun ModernSettingsGroupCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(bg)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(vertical = 4.dp),
         content = content
     )
 }
@@ -298,20 +365,21 @@ internal fun ModernSettingsRow(
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    isLight: Boolean = true
+    isLight: Boolean = KestrelTheme.colors.isLightTheme
 ) {
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
     val subInk = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
+    val accent = if (isLight) KizakuMintPalette.ForestAccent else KizakuMintPalette.DarkAccent
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+            .padding(vertical = 12.dp, horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, null, tint = KizakuMintPalette.ForestAccent, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = accent, modifier = Modifier.size(22.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
             Text(subtitle, fontSize = 11.5.sp, color = subInk)
@@ -327,27 +395,42 @@ internal fun <T> ModernSettingsSearchScreen(
     onQueryChange: (String) -> Unit,
     onSelect: (ModernSettingsSearchItem<T>) -> Unit,
     onBack: () -> Unit,
-    isLight: Boolean = true
+    isLight: Boolean = KestrelTheme.colors.isLightTheme
 ) {
     val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
     val card = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
     val sub = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
-
     val filtered = remember(query, items) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) items else items.filter {
-            it.title.lowercase().contains(q) || it.section.lowercase().contains(q) || it.keywords.lowercase().contains(q)
+            it.title.lowercase().contains(q) ||
+                it.section.lowercase().contains(q) ||
+                it.keywords.lowercase().contains(q)
         }
     }
-
-    Column(modifier = Modifier.fillMaxSize().background(canvas).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            IconButton(onClick = onBack, modifier = Modifier.clip(CircleShape).background(card)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(canvas)
+            .padding(16.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.clip(CircleShape).background(card)
+            ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = ink)
             }
             Row(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(card).padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(card)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Outlined.Search, null, tint = sub, modifier = Modifier.size(18.dp))
@@ -364,7 +447,10 @@ internal fun <T> ModernSettingsSearchScreen(
                     )
                 }
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(22.dp)) {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.size(22.dp)
+                    ) {
                         Icon(Icons.Rounded.Close, "Clear", tint = sub, modifier = Modifier.size(16.dp))
                     }
                 }
@@ -374,7 +460,12 @@ internal fun <T> ModernSettingsSearchScreen(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(filtered, key = { it.key }) { item ->
                 Column(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).clickable { onSelect(item) }.padding(14.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(card)
+                        .clickable { onSelect(item) }
+                        .padding(14.dp)
                 ) {
                     Text(item.title, fontWeight = FontWeight.SemiBold, color = ink)
                     Text(item.section, fontSize = 11.5.sp, color = sub)

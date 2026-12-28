@@ -450,8 +450,10 @@ fun AnisuSettingsHubScreen(
                 AtelierBackdropLayer(settings = settings)
             }
 
+        KizakuSettingsStatusBarPolarity(isLight = isLight)
         CompositionLocalProvider(
             LocalAuraDesignSettings provides settings,
+            LocalKizakuSettingsIsLight provides isLight,
             com.kestrel.core.designsystem.LocalKestrelAuraSettings provides settings
         ) {
             AnimatedContent(
@@ -463,18 +465,16 @@ fun AnisuSettingsHubScreen(
                 label = "aura_settings_page"
             ) { activePage ->
             when (activePage) {
-                // Zero-VM instant routes: ROOT opens in <30ms without touching 2,000+ providers!
-                AuraSettingsRoute.ROOT -> SettingsRootContent(
-                    settings = settings,
-                    connectedAccountSummary = connectedAccountSummary,
-                    repoCount = -1,
-                    mangaRepoCount = -1,
-                    accent = accent,
-                    onAccent = onAccent,
-                    onBack = onBack,
-                    onSearch = openSearch,
-                    onNavigate = navigateWithHistory
-                )
+                AuraSettingsRoute.ROOT -> WithSettingsVm(settingsViewModel) { vm ->
+                    val settingsState by vm.uiState.collectAsStateWithLifecycle()
+                    KizakuSettingsDashboardEntry(
+                        appearance = settingsState.appAppearance,
+                        onToggleThemeMode = vm::setAppThemeMode,
+                        onOpenSearch = openSearch,
+                        onBack = onBack,
+                        onNavigate = navigateWithHistory
+                    )
+                }
 
                 AuraSettingsRoute.CHROMA_SKY -> ChromaBackdropAtelierPage(
                     settings = settings,
@@ -552,26 +552,16 @@ fun AnisuSettingsHubScreen(
                     onBack = ::navigateUp
                 )
 
-                AuraSettingsRoute.APPEARANCE -> AppearanceMenuContent(
-                    settings = settings,
-                    accent = accent,
-                    onBack = ::navigateUp,
-                    onSearch = openSearch,
-                    onNavigate = navigateWithHistory,
-                    onResetAll = {
-                        onUpdateSettings {
-                            it.copy(
-                                colorSwatch = AnisuColorSwatch.CORAL,
-                                amoledBlack = false,
-                                backgroundAnimation = BackgroundAnimationStyle.CIRCLES,
-                                customEffectEmoji = "❄️",
-                                navBar = AnisuNavBarSettings(),
-                                frostedBlur = FrostedBlurSettings.PixelOsDefault,
-                                subtitles = AnisuSubtitleAppearance()
-                            )
-                        }
-                    }
-                )
+                AuraSettingsRoute.APPEARANCE -> WithSettingsVm(settingsViewModel) { vm ->
+                    val settingsState by vm.uiState.collectAsStateWithLifecycle()
+                    KizakuAppearanceGridEntry(
+                        appearance = settingsState.appAppearance,
+                        onToggleThemeMode = vm::setAppThemeMode,
+                        onOpenSearch = openSearch,
+                        onBack = ::navigateUp,
+                        onNavigate = navigateWithHistory
+                    )
+                }
 
                 AuraSettingsRoute.THEME -> WithSettingsVm(settingsViewModel) { vm ->
                     val settingsState by vm.uiState.collectAsStateWithLifecycle()

@@ -51,9 +51,14 @@ class KestrelCloudflareAutoBypass(
         challengeFailedFlag.set(false)
         val original = chain.request()
 
-        // Never intercept explicit bypass-skip calls (e.g. direct media segment fetches).
-        if (original.header(HEADER_SKIP_CF) == "1") {
-            return chain.proceed(original.newBuilder().removeHeader(HEADER_SKIP_CF).build())
+        // Never intercept explicit bypass-skip calls or player media stream segment fetches.
+        if (original.header(HEADER_SKIP_CF) == "1" || original.header(HEADER_MEDIA_STREAM) == "1") {
+            return chain.proceed(
+                original.newBuilder()
+                    .removeHeader(HEADER_SKIP_CF)
+                    .removeHeader(HEADER_MEDIA_STREAM)
+                    .build()
+            )
         }
 
         val url = original.url.toString()
@@ -339,6 +344,7 @@ class KestrelCloudflareAutoBypass(
 
     companion object {
         const val HEADER_SKIP_CF = "X-Kestrel-Skip-Cf"
+        const val HEADER_MEDIA_STREAM = "X-Kestrel-Media-Stream"
         private const val HOST_FAIL_COOLDOWN_MS = 45_000L
 
         private val challengeFailedFlag: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }

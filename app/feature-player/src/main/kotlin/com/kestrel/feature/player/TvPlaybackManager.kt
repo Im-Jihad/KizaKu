@@ -496,7 +496,7 @@ class TvPlaybackManager(
             source = source,
             subtitleConfigs = subtitleConfigs,
             mimeTypeOverride = mimeType,
-            allowChunklessPreparation = true
+            allowChunklessPreparation = false
         )
         if (startPosition > 0L) {
             exoPlayer.setMediaSource(finalSource, startPosition)

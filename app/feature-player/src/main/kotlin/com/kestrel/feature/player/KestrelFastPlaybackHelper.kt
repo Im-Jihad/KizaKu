@@ -48,22 +48,12 @@ import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/**
- * Shared Media3 playback helper used by both `PlayerScreen` and `TvPlaybackManager`:
- * - Reuses ONE pooled HTTP/2 + HTTP/1.1 client AND caches per-plugin wrapped clients
- *   (bounded LRU) so repeated source switches never spawn dangling connection pools.
- * - On HTTP/2 `RST_STREAM`, `EOFException`, or `ProtocolException` around ~5–6s, retries
- *   seamlessly over HTTP/1.1 with `Accept-Encoding: identity` while preserving plugin
- *   decryption interceptors at index 0.
- * - Configures buffer thresholds so ~4–6s HLS segments never starve after initial start.
- * - Isolates companion audio DataSources so `googlevideo.com` audio tracks never inherit
- *   video-track `Referer`/`Origin` headers or wrong YouTube client User-Agents.
- */
 @OptIn(UnstableApi::class)
 object KestrelFastPlaybackHelper {
-
     const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+
+    const val HEADER_MEDIA_STREAM = "X-Kestrel-Media-Stream"
 
     private const val MAX_PLUGIN_CLIENTS = 16
 
@@ -86,6 +76,19 @@ object KestrelFastPlaybackHelper {
     }
 
     private val sharedMediaPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+
+    /**
+     * Forces `Accept-Encoding: identity` on EVERY initial media request so OkHttp never
+     * auto-injects `gzip`, keeping `Content-Length` / `206` ranges intact and eliminating
+     * GzipSource decompression stalls on video segments.
+     */
+    private val mediaIdentityEncodingInterceptor = Interceptor { chain ->
+        val req = chain.request().newBuilder()
+            .header("Accept-Encoding", "identity")
+            .header(HEADER_MEDIA_STREAM, "1")
+            .build()
+        chain.proceed(req)
+    }
 
     fun getOrCreatePlayerHttpClient(baseClient: OkHttpClient): OkHttpClient {
         sharedPlayerClient?.let { return it }
@@ -110,10 +113,8 @@ object KestrelFastPlaybackHelper {
     ): OkHttpClient {
         val pluginInterceptor = VideoInterceptorRegistry.find(sourceId, sourceUrl)
             ?: return getOrCreatePlayerHttpClient(baseClient)
-
         val key = System.identityHashCode(pluginInterceptor)
         pluginClientCache[key]?.let { return it }
-
         synchronized(this) {
             pluginClientCache[key]?.let { return it }
             getOrCreatePlayerHttpClient(baseClient)
@@ -139,6 +140,7 @@ object KestrelFastPlaybackHelper {
             if (chain.call().isCanceled() || !isRetryableStreamReset(io)) throw io
             val retryReq = req.newBuilder()
                 .header("Accept-Encoding", "identity")
+                .header(HEADER_MEDIA_STREAM, "1")
                 .build()
             val retryCall = http1Client.newCall(retryReq)
             if (chain.call().isCanceled()) {
@@ -161,13 +163,17 @@ object KestrelFastPlaybackHelper {
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            // Keep callTimeout unbounded so long progressive/HLS media streams are never killed.
             .callTimeout(0, TimeUnit.MILLISECONDS)
+
         builder.interceptors().removeAll {
-            it === KestrelGlobalInterceptors.cloudflareBypass || it === DisguisedHlsMediaInterceptor
+            it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                it === KestrelGlobalInterceptors.cloudflareBypass ||
+                it === DisguisedHlsMediaInterceptor ||
+                it === mediaIdentityEncodingInterceptor
         }
+        builder.addInterceptor(mediaIdentityEncodingInterceptor)
         builder.addInterceptor(DisguisedHlsMediaInterceptor)
         builder.addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
         return builder.build()
@@ -185,14 +191,18 @@ object KestrelFastPlaybackHelper {
             "broken pipe" in msg
     }
 
+    /**
+     * Eliminates the hardcoded 5,000ms rebuffer stall while retaining generous
+     * forward (50–65s) and backward (30s) buffering for smooth HLS/MP4 playback.
+     */
     fun buildFastLoadControl(): DefaultLoadControl {
         val is32Bit = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ if (is32Bit) 30_000 else 50_000,
                 /* maxBufferMs = */ if (is32Bit) 50_000 else 65_000,
-                /* bufferForPlaybackMs = */ 2_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 5_000
+                /* bufferForPlaybackMs = */ 1_200,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000
             )
             .setBackBuffer(
                 /* backBufferDurationMs = */ if (is32Bit) 12_000 else 30_000,
@@ -252,7 +262,6 @@ object KestrelFastPlaybackHelper {
             ?.value
             ?.takeIf { it.isNotBlank() }
             ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url) else DEFAULT_USER_AGENT
-
         val requestHeaders = rawHeaders.filterKeys { k ->
             val lk = k.lowercase(Locale.US)
             val v = rawHeaders[k].orEmpty().trim()
@@ -265,7 +274,7 @@ object KestrelFastPlaybackHelper {
             ) &&
                 !isInvalidRefOrOrigin &&
                 !((isSignedCloud || stripRefererAndOrigin) && (lk == "referer" || lk == "origin"))
-        }
+        } + mapOf("Accept-Encoding" to "identity")
 
         return OkHttpDataSource.Factory(playerClient)
             .setUserAgent(userAgent)
@@ -299,7 +308,8 @@ object KestrelFastPlaybackHelper {
                 "user-agent", "connection", "keep-alive", "host",
                 "content-length", "transfer-encoding", "range", "accept-encoding"
             ) && !((isGoogleVideo || isSignedCloud) && (lk == "referer" || lk == "origin"))
-        }
+        } + mapOf("Accept-Encoding" to "identity")
+
         val audioClient = getOrCreatePlayerHttpClient(baseClient)
         val httpDs = OkHttpDataSource.Factory(audioClient)
             .setUserAgent(userAgent)
@@ -330,7 +340,7 @@ object KestrelFastPlaybackHelper {
         subtitleConfigs: List<MediaItem.SubtitleConfiguration>,
         mimeTypeOverride: String? = null,
         forceFallbackMode: Int = 0,
-        allowChunklessPreparation: Boolean = true
+        allowChunklessPreparation: Boolean = false
     ): MediaSource {
         require(KestrelDecoderCompat.isPlayableMediaUrl(source.url)) {
             if (source.url.trim().startsWith("magnet:", ignoreCase = true)) {
@@ -353,24 +363,15 @@ object KestrelFastPlaybackHelper {
                 if (mimeType != null) setMimeType(mimeType)
             }
             .build()
-
         val errorPolicy = kestrelFastLoadErrorPolicy()
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
-        val hlsExtractorFactory = if (forceFallbackMode == 3) {
-            DefaultHlsExtractorFactory(
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
-                true
-            )
-        } else {
-            DefaultHlsExtractorFactory(
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-                true
-            )
-        }
-
+        // Avoid FLAG_DETECT_ACCESS_UNITS by default: it stalls non-AUD H.264/HEVC TS segments at ~4-6s.
+        val hlsExtractorFactory = DefaultHlsExtractorFactory(
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+            true
+        )
         val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
         val videoSource: MediaSource = if (isLocal) {
             val localDs = DefaultDataSource.Factory(context)
@@ -414,7 +415,6 @@ object KestrelFastPlaybackHelper {
                     .createMediaSource(mediaItem)
             }
         }
-
         val audioUrl = source.companionAudioUrl?.trim()?.takeIf { it.isNotBlank() }
         return if (audioUrl != null && (audioUrl.startsWith("http", true) || KestrelDecoderCompat.isLocalSource(audioUrl))) {
             val audioDsFactory = createCompanionAudioDataSourceFactory(context, baseClient, audioUrl, source)
@@ -442,7 +442,7 @@ object KestrelFastPlaybackHelper {
             source = source,
             subtitleConfigs = subtitleConfigs,
             forceFallbackMode = forceFallbackMode,
-            allowChunklessPreparation = (forceFallbackMode == 0)
+            allowChunklessPreparation = false
         )
         player.stop()
         player.volume = 1f
@@ -472,6 +472,6 @@ internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
                 return C.TIME_UNSET
             }
             val base = super.getRetryDelayMsFor(loadErrorInfo)
-            return if (base == C.TIME_UNSET) C.TIME_UNSET else base.coerceAtMost(2_000L)
+            return if (base == C.TIME_UNSET) C.TIME_UNSET else base.coerceAtMost(1_500L)
         }
     }

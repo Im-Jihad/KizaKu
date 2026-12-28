@@ -247,8 +247,11 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         return try {
             val source = body.source()
-            // Request a small window without stalling short/chunked responses.
-            val reqAmount = minOf(peekBytes, 512L)
+            val reqAmount = if (isMpegUrlDeclared || rawContentType.startsWith("text/") || isHtmlDeclared) {
+                minOf(peekBytes, 512L)
+            } else {
+                minOf(peekBytes, 256L)
+            }
             source.request(reqAmount)
             val buffered = source.buffer
             val available = minOf(buffered.size, peekBytes).toInt()

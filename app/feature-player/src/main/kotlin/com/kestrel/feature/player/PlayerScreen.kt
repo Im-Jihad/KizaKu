@@ -726,22 +726,7 @@ fun PlayerScreen(
                     .setAllowAudioMixedChannelCountAdaptiveness(true)
                     .build()
             }
-            // Smooth, memory-safe buffer tuning: prevents 2-4s rebuffer stutter on variable-bitrate
-            // HLS CDNs while keeping RAM headroom when 200-1000+ providers are installed.
-            val is32Bit = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
-            // Match CloudStream CS3IPlayer buffer thresholds (50s min/max, 2.5s start, 5s rebuffer, 30s back-buffer)
-            // so HLS segments (~4-6s) never starve right after playback starts at ~00:05.
-            val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ if (is32Bit) 30_000 else 50_000,
-                    /* maxBufferMs = */ if (is32Bit) 50_000 else 60_000,
-                    /* bufferForPlaybackMs = */ 2_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 5_000
-                )
-                .setBackBuffer(/* backBufferDurationMs = */ if (is32Bit) 12_000 else 30_000, /* retainBackBufferFromKeyframe = */ true)
-                .setTargetBufferBytes((if (is32Bit) 32 else 64) * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build()
+            val loadControl = KestrelFastPlaybackHelper.buildFastLoadControl()
             val audioAttrs = AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .setUsage(C.USAGE_MEDIA)
@@ -898,7 +883,7 @@ fun PlayerScreen(
                     subtitleConfigs = subtitleConfigs,
                     mimeTypeOverride = mimeType,
                     forceFallbackMode = effectiveFallbackMode,
-                    allowChunklessPreparation = (effectiveFallbackMode == 0)
+                    allowChunklessPreparation = false
                 )
             } catch (err: Throwable) {
                 isBuffering = false

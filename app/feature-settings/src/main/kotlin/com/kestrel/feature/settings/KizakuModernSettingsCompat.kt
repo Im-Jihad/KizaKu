@@ -28,19 +28,56 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.KizakuMintPalette
 
 /**
- * Backward-compatible aliases for the legacy Settings / Anisu settings hub screens.
- * The redesigned Mint UI lives in KizakuModernSettingsUi.kt.
+ * Theme-aware backward-compatible aliases for SettingsScreen.kt and legacy subpages.
+ * Fixes the white-text-on-pale-card bug globally in both light mint and dark/AMOLED themes.
  */
 internal object ModernSettingsPalette {
-    val Background = Color(0xFF0E0F0E)
-    val CardSurface = Color(0xFF1A1B1A)
-    val SearchSurface = Color(0xFF232523)
-    val Divider = Color(0xFF272927)
-    val InkPrimary = Color(0xFFF2F2F0)
-    val InkSecondary = Color(0xFF9EA29E)
-    val Chevron = Color(0xFF727672)
+    val Background: Color
+        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+            KizakuMintPalette.LightCanvas
+        } else {
+            KizakuMintPalette.DarkCanvas
+        }
+    val CardSurface: Color
+        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+            KizakuMintPalette.LightCard
+        } else {
+            KizakuMintPalette.DarkCard
+        }
+    val SearchSurface: Color
+        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+            KizakuMintPalette.LightCardStrong
+        } else {
+            KizakuMintPalette.DarkCardStrong
+        }
+    val Divider: Color
+        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+            KizakuMintPalette.BorderLight
+        } else {
+            Color(0xFF26332C)
+        }
+    val InkPrimary: Color
+        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+            KizakuMintPalette.InkPrimary
+        } else {
+            KizakuMintPalette.DarkInkPrimary
+        }
+    val InkSecondary: Color
+        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+            KizakuMintPalette.InkSecondary
+        } else {
+            KizakuMintPalette.DarkInkSecondary
+        }
+    val Chevron: Color
+        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+            KizakuMintPalette.InkMuted
+        } else {
+            Color(0xFF7D9085)
+        }
 
     val Orange = Color(0xFFF59E0B)
     val Coral = Color(0xFFF97316)
@@ -55,7 +92,6 @@ internal object ModernSettingsPalette {
 
 internal object ModernRecentSettingsStore {
     fun load(context: Context): List<String> = ModernSettingsRecentStore.load(context)
-
     fun record(context: Context, key: String) = ModernSettingsRecentStore.record(context, key)
 }
 
@@ -64,12 +100,17 @@ internal fun ModernSettingsLargeTitle(
     title: String,
     modifier: Modifier = Modifier
 ) {
+    val ink = if (KestrelTheme.colors.isLightTheme) {
+        KizakuMintPalette.InkPrimary
+    } else {
+        KizakuMintPalette.DarkInkPrimary
+    }
     Text(
         text = title,
-        color = ModernSettingsPalette.InkPrimary,
+        color = ink,
         fontSize = 33.sp,
         lineHeight = 38.sp,
-        fontWeight = FontWeight.Normal,
+        fontWeight = FontWeight.SemiBold,
         letterSpacing = (-0.6).sp,
         modifier = modifier.padding(horizontal = 4.dp)
     )
@@ -81,11 +122,13 @@ internal fun ModernSettingsTopBar(
     onSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val isLight = KestrelTheme.colors.isLightTheme
     Box(modifier = modifier) {
         ModernSettingsTopBar(
             title = "",
             onBack = onBack,
-            onSearch = onSearch
+            onSearch = onSearch,
+            isLight = isLight
         )
     }
 }
@@ -95,12 +138,13 @@ internal fun ModernThemeBannerCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isLight = KestrelTheme.colors.isLightTheme
     ModernThemeBannerCard(
         title = "Theme",
         subtitle = "Colors, dark mode & appearance",
         onClick = onClick,
         onToggleDarkMode = onClick,
-        isLight = false,
+        isLight = isLight,
         modifier = modifier
     )
 }
@@ -114,6 +158,12 @@ internal fun ModernSettingsRow(
     showDivider: Boolean = false,
     onClick: () -> Unit
 ) {
+    val isLight = KestrelTheme.colors.isLightTheme
+    val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
+    val subInk = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
+    val dividerColor = if (isLight) KizakuMintPalette.BorderLight else Color(0xFF26332C)
+    val chevronColor = if (isLight) KizakuMintPalette.InkMuted else Color(0xFF7D9085)
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -135,14 +185,14 @@ internal fun ModernSettingsRow(
             ) {
                 Text(
                     text = title,
-                    color = ModernSettingsPalette.InkPrimary,
+                    color = ink,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        color = ModernSettingsPalette.InkSecondary,
+                        color = subInk,
                         fontSize = 12.5.sp
                     )
                 }
@@ -150,13 +200,13 @@ internal fun ModernSettingsRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = ModernSettingsPalette.Chevron,
+                tint = chevronColor,
                 modifier = Modifier.size(20.dp)
             )
         }
         if (showDivider) {
             HorizontalDivider(
-                color = ModernSettingsPalette.Divider,
+                color = dividerColor,
                 thickness = 1.dp,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
@@ -172,6 +222,8 @@ internal fun <T> ModernSettingsSearchScreen(
     onSelect: (ModernSettingsSearchItem<T>) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isLight = KestrelTheme.colors.isLightTheme
+    val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
     var query by remember { mutableStateOf("") }
     val orderedItems = remember(query, items, recentKeys) {
         if (query.isBlank()) {
@@ -182,14 +234,14 @@ internal fun <T> ModernSettingsSearchScreen(
             items
         }
     }
-    Box(modifier = modifier.background(ModernSettingsPalette.Background)) {
+    Box(modifier = modifier.background(canvas)) {
         ModernSettingsSearchScreen(
             query = query,
             items = orderedItems,
             onQueryChange = { query = it },
             onSelect = onSelect,
             onBack = onBack,
-            isLight = false
+            isLight = isLight
         )
     }
 }
