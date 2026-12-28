@@ -43,6 +43,7 @@ import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.network.VideoInterceptorRegistry
 import com.kestrel.domain.model.AppCustomizeSettings
+import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.TvAutoFrameRateMode
 import com.kestrel.domain.model.TvDecoderPriority
@@ -784,5 +785,24 @@ class TvPlaybackManager(
         private const val USER_TRANSITION_GRACE_MS = 14_000L
         private const val USER_TRANSITION_TIMEOUT_MS = 24_000L
         private const val FAILOVER_COOLDOWN_MS = 6_000L
+
+        /** Never show literal "TBA" in the top bar when series/episode info exists. */
+        fun resolveDisplayEpisodeTitle(seriesTitle: String, episode: Episode?): String {
+            val epName = episode?.name?.trim().orEmpty()
+            val usableName = epName.takeIf { it.isNotBlank() && !it.equals("TBA", ignoreCase = true) }
+            val epTag = if (episode?.season != null && episode.episodeNumber != null) {
+                "S${episode.season} · E${episode.episodeNumber}"
+            } else if (episode?.episodeNumber != null) {
+                "Episode ${episode.episodeNumber}"
+            } else {
+                ""
+            }
+            return when {
+                epTag.isNotEmpty() && usableName != null -> "$epTag — $usableName"
+                epTag.isNotEmpty() -> "$seriesTitle · $epTag"
+                usableName != null -> usableName
+                else -> seriesTitle
+            }
+        }
     }
 }

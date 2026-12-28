@@ -10,6 +10,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +61,18 @@ import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.ViewList
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Hd
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -3063,4 +3078,378 @@ internal fun TvInlineEpisodeStripVisibility(
     ) {
         content()
     }
+}
+
+/**
+ * Bangla "Chayy Colour" (ছাই কালার / Ash Gray) palette for Android TV player.
+ * Eliminates pitch-black glass overlays while maintaining sharp contrast and low GPU overdraw.
+ */
+object ChayyPalette {
+    val VignetteTop = Color(0x99525861)
+    val VignetteBottom = Color(0xB8464C54)
+    val Surface = Color(0xCC5A616B)          // Primary ash-gray pill fill
+    val SurfaceStrong = Color(0xE04E555E)    // Elevated ash-gray capsule fill
+    val SurfaceFocused = Color(0xF08B94A0)   // Bright brushed-ash focus state
+    val Border = Color(0x66C7CDD4)
+    val BorderBright = Color(0xDDEEF1F4)
+    val TextPrimary = Color(0xFFF5F7F9)
+    val TextSecondary = Color(0xFFD6DCE2)
+    val TextOnFocus = Color(0xFF1E2328)
+    val TrackInactive = Color(0x66D0D6DC)
+    val TrackActive = Color(0xFFF2F5F8)
+}
+
+enum class TvSelectionBarItem(val label: String, val icon: ImageVector) {
+    EPISODES("Episodes", Icons.Rounded.PlaylistPlay),
+    AUDIO("Audio", Icons.Rounded.Audiotrack),
+    SUBTITLES("Subtitles", Icons.Rounded.Subtitles),
+    SOURCES("Sources", Icons.Rounded.Storage),
+    QUALITY("Quality", Icons.Rounded.Hd),
+    SPEED("Speed", Icons.Rounded.Speed),
+    ASPECT("Aspect", Icons.Rounded.AspectRatio),
+    DECODER("Decoder", Icons.Rounded.Memory)
+}
+
+@Composable
+fun TvCinemaPlayerHud(
+    visible: Boolean,
+    seriesTitle: String,
+    episodeDisplayTitle: String,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    activeAudioLabel: String,
+    activeSubtitleLabel: String,
+    currentSource: StreamSource,
+    playbackSpeed: Float,
+    decoderLabel: String,
+    onTogglePlayPause: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSelectionAction: (TvSelectionBarItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clockText = remember(positionMs / 15_000L) {
+        SimpleDateFormat("h:mm a", Locale.US).format(Date())
+    }
+    var seekFocused by remember { mutableStateOf(false) }
+
+    val selectionChips = remember(
+        activeAudioLabel,
+        activeSubtitleLabel,
+        currentSource.qualityLabel,
+        playbackSpeed,
+        decoderLabel
+    ) {
+        listOf(
+            TvSelectionBarItem.EPISODES to "Episodes",
+            TvSelectionBarItem.AUDIO to activeAudioLabel.ifBlank { "Audio" },
+            TvSelectionBarItem.SUBTITLES to activeSubtitleLabel.ifBlank { "Subtitles" },
+            TvSelectionBarItem.SOURCES to "Sources",
+            TvSelectionBarItem.QUALITY to currentSource.qualityLabel.ifBlank { "Auto" },
+            TvSelectionBarItem.SPEED to "${playbackSpeed}x",
+            TvSelectionBarItem.ASPECT to "Aspect",
+            TvSelectionBarItem.DECODER to decoderLabel.ifBlank { "HW+" }
+        )
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(130)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Soft Chayy (ash-gray) top fade — no black glass
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(132.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(ChayyPalette.VignetteTop, Color.Transparent)
+                            )
+                        )
+                )
+                // Soft Chayy (ash-gray) bottom fade — no black glass
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(250.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, ChayyPalette.VignetteBottom)
+                            )
+                        )
+                )
+
+                // Top header bar (Chayy capsule + clock)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp, vertical = 22.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = seriesTitle,
+                            color = ChayyPalette.TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = episodeDisplayTitle,
+                            color = ChayyPalette.TextSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ChayyPalette.Surface)
+                                .border(1.dp, ChayyPalette.Border, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = currentSource.qualityLabel.ifBlank { "HD" },
+                                color = ChayyPalette.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = clockText,
+                            color = ChayyPalette.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                // Center transport controls (ash-gray orbs)
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ChayyIconButton(
+                        icon = Icons.Rounded.FastRewind,
+                        contentDescription = "Back 10 seconds",
+                        sizeDp = 50,
+                        onClick = { onSeekBy(-10_000L) }
+                    )
+                    if (isBuffering) {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(ChayyPalette.SurfaceStrong)
+                                .border(1.5.dp, ChayyPalette.BorderBright, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = ChayyPalette.TextPrimary,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    } else {
+                        ChayyIconButton(
+                            icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            sizeDp = 68,
+                            onClick = onTogglePlayPause
+                        )
+                    }
+                    ChayyIconButton(
+                        icon = Icons.Rounded.FastForward,
+                        contentDescription = "Forward 10 seconds",
+                        sizeDp = 50,
+                        onClick = { onSeekBy(10_000L) }
+                    )
+                }
+
+                // Bottom Seekbar + Dedicated TV Player Selection Bar (Chayy Colour)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Seekbar
+                    val progress = if (durationMs > 0L) {
+                        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = formatClock(positionMs),
+                            color = ChayyPalette.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(22.dp)
+                                .onFocusChanged { seekFocused = it.isFocused }
+                                .focusable()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown) {
+                                        when (ev.key) {
+                                            Key.DirectionLeft -> { onSeekBy(-10_000L); true }
+                                            Key.DirectionRight -> { onSeekBy(10_000L); true }
+                                            else -> false
+                                        }
+                                    } else {
+                                        ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight
+                                    }
+                                },
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            val trackH = if (seekFocused) 7.dp else 5.dp
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(trackH)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(ChayyPalette.TrackInactive)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progress)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(ChayyPalette.TrackActive)
+                                )
+                            }
+                        }
+                        Text(
+                            text = formatClock(durationMs),
+                            color = ChayyPalette.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    // TV Player Selection Bar in Chayy Colour
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(ChayyPalette.Surface)
+                            .border(1.dp, ChayyPalette.Border, RoundedCornerShape(16.dp)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(selectionChips, key = { it.first.name }) { (action, label) ->
+                            ChayySelectionPill(
+                                icon = action.icon,
+                                label = label,
+                                onClick = { onSelectionAction(action) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChayyIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    sizeDp: Int,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(if (focused) ChayyPalette.SurfaceFocused else ChayyPalette.SurfaceStrong)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) ChayyPalette.BorderBright else ChayyPalette.Border,
+                shape = CircleShape
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (focused) ChayyPalette.TextOnFocus else ChayyPalette.TextPrimary,
+            modifier = Modifier.size((sizeDp * 0.48f).dp)
+        )
+    }
+}
+
+@Composable
+private fun ChayySelectionPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) ChayyPalette.SurfaceFocused else ChayyPalette.SurfaceStrong)
+            .border(
+                width = if (focused) 1.8.dp else 1.dp,
+                color = if (focused) ChayyPalette.BorderBright else ChayyPalette.Border,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (focused) ChayyPalette.TextOnFocus else ChayyPalette.TextPrimary,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            color = if (focused) ChayyPalette.TextOnFocus else ChayyPalette.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun formatClock(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0L) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%02d:%02d", m, s)
 }
