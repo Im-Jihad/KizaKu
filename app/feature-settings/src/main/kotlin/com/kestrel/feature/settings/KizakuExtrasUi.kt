@@ -160,7 +160,7 @@ fun KizakuExtrasStudioPage(
             item(key = "extras_header") {
                 KestrelSubPageHeader(
                     title = "KizaKu Studio & Cloud",
-                    subtitle = "Debrid, Telegram Bot, Jellyfin 12, MangaBaka, Discord RPC, QR Transfer, MiruTime & Wrestling",
+                    subtitle = "Debrid, Telegram Hub, Jellyfin 12, Discord RPC, QR Transfer & MiruTime",
                     headerTextColor = headerTextColor,
                     headerSubtextColor = headerSubtextColor,
                     onBack = onBack
@@ -196,7 +196,10 @@ fun KizakuExtrasStudioPage(
         )
     }
     if (showHealthGuard) {
-        ProviderHealthGuardDialog(onDismiss = { showHealthGuard = false })
+        ProviderHealthGuardDialog(
+            okHttpClient = viewModel.okHttpClient,
+            onDismiss = { showHealthGuard = false }
+        )
     }
 }
 
@@ -224,10 +227,10 @@ fun KizakuToolLauncherRow(
             color = colors.textPrimary
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item("tool_wwe") {
+            item("tool_cloud") {
                 KestrelGlassPillButton(
-                    label = "WWE & Wrestling Studio",
-                    icon = Icons.Outlined.SportsKabaddi,
+                    label = "KizaKu Cloud · WWE",
+                    icon = Icons.Outlined.Extension,
                     filled = true,
                     onClick = onOpenWrestling
                 )
@@ -288,10 +291,7 @@ fun KizakuExtrasAccountCards(
     var jfStatus by remember { mutableStateOf<String?>(null) }
     var isBusyJf by remember { mutableStateOf(false) }
 
-    var mbUrl by remember(saved.mangaBakaBaseUrl) { mutableStateOf(saved.mangaBakaBaseUrl) }
-    var mbToken by remember(saved.mangaBakaToken) { mutableStateOf(saved.mangaBakaToken) }
-    var mbEnabled by remember(saved.mangaBakaEnabled) { mutableStateOf(saved.mangaBakaEnabled) }
-    var mbStatus by remember { mutableStateOf<String?>(null) }
+
 
     var dcRelay by remember(saved.discordRelayUrl) { mutableStateOf(saved.discordRelayUrl) }
     var dcToken by remember(saved.discordBearerToken) { mutableStateOf(saved.discordBearerToken) }
@@ -360,10 +360,10 @@ fun KizakuExtrasAccountCards(
                             if (res.valid) {
                                 val label = "${res.username} · ${res.tier}".trim(' ', '·')
                                 KizakuExtrasStore.saveDebridKey(context, selectedDebrid, debridKey, label)
-                                debridStatus = "Verified ${selectedDebrid.displayName}: $label"
+                                debridStatus = "Verified ${selectedDebrid.displayName}: $label" +
+                                    if (res.expiresAt.isNotBlank()) " (expires ${res.expiresAt.take(10)})" else ""
                             } else {
-                                KizakuExtrasStore.saveDebridKey(context, selectedDebrid, debridKey)
-                                debridStatus = res.error ?: "Saved key (verification failed)"
+                                debridStatus = "Not saved — ${res.error ?: "verification failed. Check API key."}"
                             }
                             isVerifyingDebrid = false
                         }
@@ -529,7 +529,7 @@ fun KizakuExtrasAccountCards(
             }
         }
 
-        // 4. MangaBaka & Discord Now Playing
+        // 4. Discord Now Playing (MangaBaka moved to Settings > Integrations)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -538,54 +538,6 @@ fun KizakuExtrasAccountCards(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("MangaBaka Tracking", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                    Text("Sync manga chapter reads to MangaBaka", fontSize = 11.5.sp, color = colors.textSecondary)
-                }
-                Switch(checked = mbEnabled, onCheckedChange = { mbEnabled = it })
-            }
-            OutlinedTextField(
-                value = mbUrl,
-                onValueChange = { mbUrl = it },
-                label = { Text("MangaBaka API Base URL") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.accent,
-                    unfocusedBorderColor = colors.borderSubtle,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary
-                )
-            )
-            OutlinedTextField(
-                value = mbToken,
-                onValueChange = { mbToken = it },
-                label = { Text("Access Token") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.accent,
-                    unfocusedBorderColor = colors.borderSubtle,
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary
-                )
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = {
-                        KizakuExtrasStore.saveMangaBaka(context, mbUrl, mbToken, mbEnabled)
-                        mbStatus = "Saved MangaBaka config"
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
-                ) {
-                    Text("Save MangaBaka", fontWeight = FontWeight.Bold)
-                }
-                mbStatus?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
-            }
-
-            Spacer(Modifier.size(4.dp))
-
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Discord \"Now Playing\" Relay", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
@@ -944,10 +896,30 @@ fun MiruTimeRepoBrowserDialog(
 
 @Composable
 fun ProviderHealthGuardDialog(
+    okHttpClient: OkHttpClient? = null,
     onDismiss: () -> Unit
 ) {
     val colors = KestrelTheme.colors
+    val scope = rememberCoroutineScope()
     val entries by ProviderCompatGuard.healthFlow.collectAsState()
+    val isProbing by ProviderCompatGuard.isProbing.collectAsState()
+    var filterState by remember { mutableStateOf("ALL") }
+    val summary = remember(entries) { ProviderCompatGuard.summarize(entries) }
+    val filteredEntries = remember(entries, filterState) {
+        when (filterState) {
+            "HEALTHY" -> entries.filter { it.state == SourceHealthState.HEALTHY }
+            "SLOW" -> entries.filter { it.state == SourceHealthState.SLOW }
+            "DEGRADED" -> entries.filter { it.state == SourceHealthState.DEGRADED }
+            "OFFLINE" -> entries.filter { it.state == SourceHealthState.OFFLINE || it.state == SourceHealthState.UNSUPPORTED }
+            else -> entries
+        }
+    }
+
+    LaunchedEffect(okHttpClient) {
+        if (okHttpClient != null && entries.isEmpty()) {
+            ProviderCompatGuard.probeEndpoints(okHttpClient)
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -956,8 +928,8 @@ fun ProviderHealthGuardDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .widthIn(max = 620.dp)
-                .heightIn(max = 600.dp)
+                .widthIn(max = 660.dp)
+                .heightIn(max = 640.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(colors.surfaceLow)
                 .border(1.dp, colors.borderStrong, RoundedCornerShape(22.dp))
@@ -973,14 +945,26 @@ fun ProviderHealthGuardDialog(
                     Icon(Icons.Outlined.HealthAndSafety, contentDescription = null, tint = colors.accent)
                     Column {
                         Text("Provider Health Guard", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                        Text("Live timeout, polyfill & cooldown status", fontSize = 11.5.sp, color = colors.textSecondary)
+                        Text("Live reachability, latency, HTTP status & cooldowns", fontSize = 11.5.sp, color = colors.textSecondary)
                     }
                 }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (okHttpClient != null) {
+                        TextButton(
+                            enabled = !isProbing,
+                            onClick = { scope.launch { ProviderCompatGuard.probeEndpoints(okHttpClient) } }
+                        ) {
+                            if (isProbing) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.accent)
+                            } else {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.accent)
+                            }
+                            Spacer(Modifier.size(4.dp))
+                            Text(if (isProbing) "Checking..." else "Probe All", color = colors.accent)
+                        }
+                    }
                     TextButton(onClick = { ProviderCompatGuard.resetCooldowns() }) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.accent)
-                        Spacer(Modifier.size(4.dp))
-                        Text("Reset", color = colors.accent)
+                        Text("Reset", color = colors.textSecondary)
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Outlined.Close, contentDescription = "Close", tint = colors.textSecondary)
@@ -988,7 +972,32 @@ fun ProviderHealthGuardDialog(
                 }
             }
 
-            if (entries.isEmpty()) {
+            // Live summary counters
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    Triple("Online", summary.healthy, Color(0xFF4ADE80)) to "HEALTHY",
+                    Triple("Slow", summary.slow, Color(0xFFFBBF24)) to "SLOW",
+                    Triple("Degraded", summary.degraded, Color(0xFFFB923C)) to "DEGRADED",
+                    Triple("Offline", summary.offline + summary.unsupported, Color(0xFFF87171)) to "OFFLINE"
+                ).forEach { (meta, key) ->
+                    val selected = filterState == key
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) meta.third.copy(alpha = 0.18f) else colors.surface)
+                            .border(1.dp, if (selected) meta.third else colors.borderSubtle, RoundedCornerShape(12.dp))
+                            .clickable { filterState = if (selected) "ALL" else key }
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(meta.second.toString(), color = meta.third, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                        Text(meta.first, color = colors.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            if (filteredEntries.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -998,7 +1007,7 @@ fun ProviderHealthGuardDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No guarded provider calls recorded in this session yet.",
+                        text = if (isProbing) "Running live reachability probes..." else "No providers match this health filter yet. Tap Probe All to run live checks.",
                         color = colors.textSecondary,
                         fontSize = 13.sp
                     )
@@ -1008,25 +1017,27 @@ fun ProviderHealthGuardDialog(
                     modifier = Modifier.weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(entries, key = { it.providerId }) { e ->
+                    items(filteredEntries, key = { it.providerId }) { e ->
                         val stateColor = when (e.state) {
                             SourceHealthState.HEALTHY -> Color(0xFF4ADE80)
                             SourceHealthState.SLOW -> Color(0xFFFBBF24)
                             SourceHealthState.DEGRADED -> Color(0xFFFB923C)
                             SourceHealthState.OFFLINE, SourceHealthState.UNSUPPORTED -> Color(0xFFF87171)
                         }
+                        val httpLabel = e.lastHttpCode?.let { " · HTTP $it" }.orEmpty()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(colors.surface)
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(e.providerName, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${e.ecosystem} · ${e.language} · ${e.lastLatencyMs}ms · ok:${e.successCount} err:${e.failureCount}",
+                                    "${e.ecosystem} · ${e.language} · ${e.lastLatencyMs}ms$httpLabel · ok:${e.successCount} err:${e.failureCount}",
                                     color = colors.textSecondary,
                                     fontSize = 11.sp
                                 )
@@ -1047,3 +1058,4 @@ fun ProviderHealthGuardDialog(
         }
     }
 }
+

@@ -1390,13 +1390,6 @@ private fun SettingsHubPage(
             val studio = LocalKizakuStudioLauncher.current
             ModernSettingsGroupCard {
                 ModernSettingsRow(
-                    icon = Icons.Outlined.Group,
-                    iconTint = ModernSettingsPalette.Coral,
-                    title = "WWE & Wrestling",
-                    showDivider = true,
-                    onClick = studio.openWrestling
-                )
-                ModernSettingsRow(
                     icon = Icons.Outlined.Download,
                     iconTint = ModernSettingsPalette.Cyan,
                     title = "Debrid & KizaKu Cloud",
@@ -5338,3 +5331,4 @@ private fun MangaActionButton(
         )
     }
 }
+

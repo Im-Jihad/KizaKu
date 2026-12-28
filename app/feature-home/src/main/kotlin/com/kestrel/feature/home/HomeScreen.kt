@@ -1298,7 +1298,8 @@ fun ProviderSelectorSheet(
                                             iconUrl = provider.iconUrl,
                                             accentColor = pillAccent,
                                             size = 42.dp,
-                                            cornerRadius = 21.dp
+                                            cornerRadius = 21.dp,
+                                            providerId = provider.providerId
                                         )
                                     } else {
                                         Text(
@@ -1504,3 +1505,4 @@ private fun HeroPagerDots(
         }
     }
 }
+

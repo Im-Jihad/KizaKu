@@ -206,6 +206,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         if (isStandardMediaExt && !originalReq.header("Range").isNullOrBlank()) {
             return response
         }
+        if (pathOnly.endsWith(".ts") && isVideoMp2tDeclared && !originalReq.header("Range").isNullOrBlank()) {
+            return response
+        }
 
         val isHtmlDeclared = rawContentType.contains("text/html") || rawContentType.contains("application/xhtml")
         val mightBeDisguisedMedia =
@@ -256,7 +259,8 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 if (extM3uOffset > 0) {
                     source.skip(extM3uOffset.toLong())
                 }
-                val origLen = body.contentLength()
+                val hadContentEncoding = !response.header("Content-Encoding").isNullOrBlank()
+                val origLen = if (hadContentEncoding) -1L else body.contentLength()
                 if (hasDup) {
                     val exceedsMax = source.request(MAX_PLAYLIST_DEDUPE_BYTES + 1L)
                     if (!exceedsMax && source.buffer.size <= MAX_PLAYLIST_DEDUPE_BYTES) {
@@ -314,7 +318,8 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 if (tsOffset > 0) {
                     source.skip(tsOffset.toLong())
                 }
-                val origLen = body.contentLength()
+                val hadContentEncoding = !response.header("Content-Encoding").isNullOrBlank()
+                val origLen = if (hadContentEncoding) -1L else body.contentLength()
                 val adjustedLen = if (origLen > tsOffset) origLen - tsOffset else -1L
                 val builder = response.newBuilder()
                     .removeHeader("Content-Encoding")
@@ -520,3 +525,4 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount)
     }
 }
+

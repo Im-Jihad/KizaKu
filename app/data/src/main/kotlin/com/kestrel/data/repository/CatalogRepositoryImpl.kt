@@ -2,8 +2,14 @@
 package com.kestrel.data.repository
 
 import com.kestrel.domain.repository.PluginLoadPriority
+import android.content.Context
+import com.kestrel.core.debrid.DebridManager
+import com.kestrel.core.debrid.DebridProvider
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
+import com.kestrel.core.preferences.KizakuExtrasStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import okhttp3.OkHttpClient
 import com.kestrel.data.local.PluginDao
 import com.kestrel.data.local.toDomain
 import com.kestrel.data.local.toEntity
@@ -25,6 +31,7 @@ import com.kestrel.domain.model.SearchContentCategory
 import com.kestrel.domain.model.ServerSearchSettings
 import com.kestrel.domain.model.ServerSearchTarget
 import com.kestrel.domain.model.ServicePage
+import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.model.SubtitleTrack
@@ -88,6 +95,8 @@ class CatalogRepositoryImpl @Inject constructor(
     private val providerSettingsStore: ProviderSettingsStore,
     private val echoMusicBridge: EchoMusicRuntimeBridge,
     private val json: Json,
+    @ApplicationContext private val appContext: Context,
+    private val okHttpClient: OkHttpClient,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : CatalogRepository {
 
@@ -638,16 +647,102 @@ class CatalogRepositoryImpl @Inject constructor(
 
     override suspend fun resolvePlayableStream(source: StreamSource): Result<StreamSource> =
         withContext(ioDispatcher) {
-            runCatching {
-                val provider = runtimeLoader.getProvider(source.providerId)
-                    ?: runtimeLoader.activeProviders.first().firstOrNull { it.providerId == source.providerId }
+            val isMagnetOrTorrent = source.isTorrent ||
+                source.url.trim().startsWith("magnet:", ignoreCase = true) ||
+                (!source.infoHash.isNullOrBlank() && !source.url.trim().startsWith("http", ignoreCase = true))
+
+            val provider = runtimeLoader.getProvider(source.providerId)
+                ?: runtimeLoader.activeProviders.first().firstOrNull { it.providerId == source.providerId }
+
+            if (!isMagnetOrTorrent) {
                 val resolver = provider as? SeanimeDirectResolver
-                if (resolver != null) {
-                    resolver.resolveTorrentPlaybackUrl(source, timeoutMs = 18_000L).getOrElse { source }
+                return@withContext if (resolver != null) {
+                    resolver.resolveTorrentPlaybackUrl(source, timeoutMs = 18_000L)
                 } else {
-                    source
+                    Result.success(source)
                 }
             }
+
+            val magnetOrHash = when {
+                source.url.trim().startsWith("magnet:", ignoreCase = true) -> source.url.trim()
+                source.torrentDownloadUrl?.trim()?.startsWith("magnet:", ignoreCase = true) == true -> source.torrentDownloadUrl!!.trim()
+                !source.infoHash.isNullOrBlank() -> "magnet:?xt=urn:btih:${source.infoHash!!.trim()}"
+                else -> source.url.trim()
+            }
+
+            var lastErrorMessage: String? = null
+
+            // Priority 1: Resolve through configured Debrid service (Real-Debrid, Premiumize, AllDebrid, TorBox)
+            if (magnetOrHash.isNotBlank()) {
+                val extras = runCatching { KizakuExtrasStore.get(appContext) }.getOrNull()
+                if (extras != null) {
+                    val orderedProviders = buildList {
+                        val activeKey = extras.debridKeys[extras.activeDebridProvider]?.trim().orEmpty()
+                        if (activeKey.isNotEmpty()) add(extras.activeDebridProvider to activeKey)
+                        DebridProvider.entries.forEach { p ->
+                            if (p != extras.activeDebridProvider) {
+                                val k = extras.debridKeys[p]?.trim().orEmpty()
+                                if (k.isNotEmpty()) add(p to k)
+                            }
+                        }
+                    }
+                    if (orderedProviders.isNotEmpty()) {
+                        val debridManager = DebridManager(okHttpClient)
+                        for ((debridProvider, apiKey) in orderedProviders) {
+                            val resolved = debridManager.resolveMagnet(debridProvider, apiKey, magnetOrHash)
+                            val stream = resolved.getOrNull()
+                            if (stream != null && stream.directUrl.startsWith("http", ignoreCase = true)) {
+                                val ext = stream.filename.substringAfterLast('.', "").lowercase(Locale.US)
+                                val fmt = when (ext) {
+                                    "mp4", "m4v" -> StreamFormat.MP4
+                                    "m3u8" -> StreamFormat.HLS
+                                    else -> StreamFormat.OTHER
+                                }
+                                return@withContext Result.success(
+                                    source.copy(
+                                        url = stream.directUrl,
+                                        format = fmt,
+                                        isTorrent = false,
+                                        extractorName = "${source.extractorName} [${debridProvider.displayName}]"
+                                    )
+                                )
+                            } else {
+                                lastErrorMessage = resolved.exceptionOrNull()?.message
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Priority 2: Seanime direct torrent resolver
+            val seanimeResolver = provider as? SeanimeDirectResolver
+            if (seanimeResolver != null) {
+                val seanimeRes = seanimeResolver.resolveTorrentPlaybackUrl(source, timeoutMs = 18_000L)
+                val resolved = seanimeRes.getOrNull()
+                if (resolved != null && resolved.url.startsWith("http", ignoreCase = true)) {
+                    return@withContext Result.success(resolved)
+                }
+                lastErrorMessage = seanimeRes.exceptionOrNull()?.message ?: lastErrorMessage
+            }
+
+            // Priority 3: Built-in libtorrent4j sequential localhost HTTP 206 bridge (Stremio / Torrentio)
+            val stremioAdapter = provider as? StremioAdapter
+                ?: runtimeLoader.activeProviders.first().filterIsInstance<StremioAdapter>().firstOrNull()
+            if (stremioAdapter != null && magnetOrHash.isNotBlank()) {
+                val p2pRes = stremioAdapter.resolveMagnetStream(source.copy(url = magnetOrHash), timeoutMs = 25_000L)
+                val resolved = p2pRes.getOrNull()
+                if (resolved != null && resolved.url.startsWith("http", ignoreCase = true)) {
+                    return@withContext Result.success(resolved)
+                }
+                lastErrorMessage = p2pRes.exceptionOrNull()?.message ?: lastErrorMessage
+            }
+
+            // Never return a raw magnet: URI to ExoPlayer (avoids "Malformed URL" player crash)
+            Result.failure(
+                java.io.IOException(
+                    lastErrorMessage ?: "Unable to resolve torrent stream. Configure Real-Debrid/Premiumize or ensure peers are available."
+                )
+            )
         }
 
     override fun resolveLinksMultiServer(
@@ -1928,3 +2023,4 @@ class CatalogRepositoryImpl @Inject constructor(
         private const val LINKS_CACHE_TTL_MS = 0L // Real-time fresh servers only (no stale cache)
     }
 }
+

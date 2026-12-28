@@ -795,7 +795,7 @@ fun KestrelAppShell(
                     KizakuExtrasStudioPage(
                         isTv = isTvLayout,
                         onBack = { navController.popBackStack() },
-                        onOpenWrestling = { navController.navigate("wwe_studio") }
+                        onOpenWrestling = { navController.navigate("kizaku_labs") }
                     )
                 }
 
@@ -807,7 +807,10 @@ fun KestrelAppShell(
                 }
 
                 composable("kizaku_labs") {
-                    KizakuLabsScreen(onBack = { navController.popBackStack() })
+                    KizakuLabsScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlayReady = { navController.navigate("player") }
+                    )
                 }
 
                 composable("iptv_manage") {

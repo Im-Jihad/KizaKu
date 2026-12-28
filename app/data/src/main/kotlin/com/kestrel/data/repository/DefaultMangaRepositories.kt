@@ -19,9 +19,6 @@ object DefaultMangaRepositories {
     const val CNCVERSE_CLOUDSTREAM_URL =
         "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json"
 
-    // Built-in Wrestling source endpoint
-    const val WATCHWRESTLING_BASE_URL = "https://watchwrestling.ae"
-
     // Suwatte
     const val SUWATTE_BERGELMIR_URL = "https://bergelmir.mantton.com/sources.json"
     const val SUWATTE_LDEZ_URL = "https://ld3z.github.io/suwatte-sources/sources.json"
@@ -111,3 +108,4 @@ object DefaultMangaRepositories {
         SECOZZI_ANIME_URL
     )
 }
+

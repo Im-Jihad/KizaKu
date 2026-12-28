@@ -729,15 +729,17 @@ fun PlayerScreen(
             // Smooth, memory-safe buffer tuning: prevents 2-4s rebuffer stutter on variable-bitrate
             // HLS CDNs while keeping RAM headroom when 200-1000+ providers are installed.
             val is32Bit = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+            // Match CloudStream CS3IPlayer buffer thresholds (50s min/max, 2.5s start, 5s rebuffer, 30s back-buffer)
+            // so HLS segments (~4-6s) never starve right after playback starts at ~00:05.
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ if (is32Bit) 18_000 else 25_000,
-                    /* maxBufferMs = */ if (is32Bit) 42_000 else 60_000,
-                    /* bufferForPlaybackMs = */ 1_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 2_500
+                    /* minBufferMs = */ if (is32Bit) 30_000 else 50_000,
+                    /* maxBufferMs = */ if (is32Bit) 50_000 else 60_000,
+                    /* bufferForPlaybackMs = */ 2_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 5_000
                 )
-                .setBackBuffer(/* backBufferDurationMs = */ if (is32Bit) 6_000 else 12_000, /* retainBackBufferFromKeyframe = */ true)
-                .setTargetBufferBytes((if (is32Bit) 24 else 48) * 1024 * 1024)
+                .setBackBuffer(/* backBufferDurationMs = */ if (is32Bit) 12_000 else 30_000, /* retainBackBufferFromKeyframe = */ true)
+                .setTargetBufferBytes((if (is32Bit) 32 else 64) * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             val audioAttrs = AudioAttributes.Builder()
@@ -878,16 +880,31 @@ fun PlayerScreen(
             )
             viewModel.prewarmTvBackupServers()
         } else {
+            if (!KestrelDecoderCompat.isPlayableMediaUrl(src.url)) {
+                isBuffering = false
+                playerError = if (src.url.trim().startsWith("magnet:", ignoreCase = true)) {
+                    "Torrent source could not be resolved to a playable stream. Configure Real-Debrid/Premiumize or try another server."
+                } else {
+                    "Stream URL is empty or invalid. Try another server."
+                }
+                return@LaunchedEffect
+            }
             exoPlayer.volume = 1f
-            val mediaSource = KestrelFastPlaybackHelper.buildMediaSource(
-                context = context,
-                baseClient = viewModel.okHttpClient,
-                source = src,
-                subtitleConfigs = subtitleConfigs,
-                mimeTypeOverride = mimeType,
-                forceFallbackMode = effectiveFallbackMode,
-                allowChunklessPreparation = (effectiveFallbackMode == 0)
-            )
+            val mediaSource = try {
+                KestrelFastPlaybackHelper.buildMediaSource(
+                    context = context,
+                    baseClient = viewModel.okHttpClient,
+                    source = src,
+                    subtitleConfigs = subtitleConfigs,
+                    mimeTypeOverride = mimeType,
+                    forceFallbackMode = effectiveFallbackMode,
+                    allowChunklessPreparation = (effectiveFallbackMode == 0)
+                )
+            } catch (err: Throwable) {
+                isBuffering = false
+                playerError = err.message ?: "Malformed stream URL."
+                return@LaunchedEffect
+            }
             if (effectiveResumePos > 0L) {
                 exoPlayer.setMediaSource(mediaSource, effectiveResumePos)
             } else {
@@ -913,9 +930,10 @@ fun PlayerScreen(
     }
 
     var activeLoudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
-    DisposableEffect(exoPlayer, hasReachedReadyForSource) {
+    val boostActive = effectiveBoostGainMb > 0
+    DisposableEffect(exoPlayer, hasReachedReadyForSource, boostActive) {
         val sessionId = exoPlayer.audioSessionId
-        val enhancer = if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId != 0) {
+        val enhancer = if (boostActive && hasReachedReadyForSource && sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId != 0) {
             runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
         } else {
             null
@@ -1195,18 +1213,31 @@ fun PlayerScreen(
                 val maxReconnects = if (isLiveStream) 3 else 2
                 if (latestHasReachedReady && isTransientNetworkDrop && midStreamReconnects < maxReconnects) {
                     midStreamReconnects++
-                    Log.w("KestrelPlayer", "Transient mid-stream drop (#$midStreamReconnects, live=$isLiveStream, http=$httpStatusCode); reconnecting")
+                    Log.w("KestrelPlayer", "Transient mid-stream drop (#$midStreamReconnects, live=$isLiveStream, http=$httpStatusCode); rebuilding media source")
                     playerError = null
                     isBuffering = true
-                    if (isLiveStream || error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                        exoPlayer.seekToDefaultPosition()
-                    } else if (error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE) {
-                        exoPlayer.seekTo(exoPlayer.currentPosition.coerceAtLeast(0L))
+                    DisguisedHlsMediaInterceptor.clearHostCache()
+                    val curSrc = curSession.selectedSource
+                    val resumeAt = if (isLiveStream || error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        0L
+                    } else {
+                        maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
                     }
-                    // For VOD transient segment drops, do NOT seek backward (seeking snaps to the
-                    // previous HLS keyframe and causes the 00:00/00:05 restart loop).
-                    exoPlayer.prepare()
-                    exoPlayer.playWhenReady = true
+                    val rebound = runCatching {
+                        KestrelFastPlaybackHelper.hotSwapSource(
+                            player = exoPlayer,
+                            context = context,
+                            baseClient = viewModel.okHttpClient,
+                            source = curSrc,
+                            subtitleConfigs = emptyList(),
+                            resumePositionMs = resumeAt,
+                            forceFallbackMode = if (midStreamReconnects >= 2) 3 else 0
+                        )
+                    }.isSuccess
+                    if (!rebound) {
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                    }
                     return
                 }
                 midStreamReconnects = 0
@@ -1492,12 +1523,24 @@ fun PlayerScreen(
                         if (!phoneInPlaceReconnectDone) {
                             phoneInPlaceReconnectDone = true
                             DisguisedHlsMediaInterceptor.clearHostCache()
-                            if (isLiveNow) {
-                                exoPlayer.seekToDefaultPosition()
+                            val reconnectAt = if (isLiveNow) 0L else maxOf(resumeAt, lastGoodPositionRef[0])
+                            Log.w("KestrelPlayer", "Phone stall watchdog triggered at ${reconnectAt}ms -> hot-swapping fresh MediaSource")
+                            val swapped = runCatching {
+                                KestrelFastPlaybackHelper.hotSwapSource(
+                                    player = exoPlayer,
+                                    context = context,
+                                    baseClient = viewModel.okHttpClient,
+                                    source = curSrc,
+                                    subtitleConfigs = emptyList(),
+                                    resumePositionMs = reconnectAt,
+                                    forceFallbackMode = if (isHls && !hasCustomInterceptor) 3 else 0
+                                )
+                            }.isSuccess
+                            if (!swapped) {
+                                exoPlayer.stop()
+                                exoPlayer.prepare()
+                                exoPlayer.playWhenReady = true
                             }
-                            // Do NOT seek backward on VOD during stall recovery (prevents 5s restart loop).
-                            exoPlayer.prepare()
-                            exoPlayer.playWhenReady = true
                             playerError = null
                             isBuffering = true
                         } else if (!latestHasReachedReady && !phoneStallRetried && isHls && !isLiveNow && !hasCustomInterceptor && latestFormatFallbackMode == 0) {
@@ -5715,3 +5758,4 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+

@@ -721,16 +721,6 @@ fun TvSettingsScreen(
                             }
 
                             TvSettingsCategory.CONTENT -> {
-                                item(key = "tv_wwe_studio") {
-                                    val studio = LocalKizakuStudioLauncher.current
-                                    TvSettingActionRow(
-                                        title = "WWE & Wrestling",
-                                        subtitle = "Raw, SmackDown, NXT, AEW and PPV shows",
-                                        trailingText = "Open >",
-                                        rowBg = rowBg,
-                                        onClick = studio.openWrestling
-                                    )
-                                }
                                 item(key = "tv_kizaku_studio") {
                                     val studio = LocalKizakuStudioLauncher.current
                                     TvSettingActionRow(
@@ -1825,3 +1815,4 @@ private fun TvScaleSettingCard(
         }
     }
 }
+

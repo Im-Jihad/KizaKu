@@ -823,17 +823,25 @@ class DetailsViewModel @Inject constructor(
     }
 
     fun startStreamWithLazyResolution(source: StreamSource, onPlayReady: () -> Unit) {
-        if (!source.isTorrent || source.url.startsWith("magnet:", ignoreCase = true) || source.rawTorrentJson.isNullOrBlank()) {
+        val needsResolution = source.isTorrent ||
+            source.url.trim().startsWith("magnet:", ignoreCase = true) ||
+            (!source.infoHash.isNullOrBlank() && !source.url.trim().startsWith("http", ignoreCase = true)) ||
+            !source.rawTorrentJson.isNullOrBlank()
+        if (!needsResolution) {
             startPlayback(source)
             onPlayReady()
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isResolvingSelectedPlay = true, serverToastMessage = null) }
-            val resolved = catalogRepository.resolvePlayableStream(source).getOrElse { source }
+            val result = catalogRepository.resolvePlayableStream(source)
             _uiState.update { it.copy(isResolvingSelectedPlay = false) }
-            if (resolved.url.isBlank()) {
-                _uiState.update { it.copy(serverToastMessage = "Could not resolve magnet link for this release") }
+            val resolved = result.getOrNull()
+            val playableUrl = resolved?.url?.trim().orEmpty()
+            if (resolved == null || playableUrl.isBlank() || playableUrl.startsWith("magnet:", ignoreCase = true)) {
+                val errMsg = result.exceptionOrNull()?.message
+                    ?: "Could not resolve torrent stream. Check Real-Debrid/Premiumize settings or try another source."
+                _uiState.update { it.copy(serverToastMessage = errMsg) }
                 return@launch
             }
             startPlayback(resolved)
@@ -850,7 +858,11 @@ class DetailsViewModel @Inject constructor(
 
     fun resolveAndCopyStreamUrl(source: StreamSource, onResolvedUrl: (String) -> Unit) {
         viewModelScope.launch {
-            val resolved = if (source.isTorrent && !source.url.startsWith("magnet:", true) && !source.rawTorrentJson.isNullOrBlank()) {
+            val needsResolution = source.isTorrent ||
+                source.url.trim().startsWith("magnet:", ignoreCase = true) ||
+                (!source.infoHash.isNullOrBlank() && !source.url.trim().startsWith("http", ignoreCase = true)) ||
+                !source.rawTorrentJson.isNullOrBlank()
+            val resolved = if (needsResolution) {
                 catalogRepository.resolvePlayableStream(source).getOrElse { source }
             } else {
                 source
@@ -1172,3 +1184,4 @@ class DetailsViewModel @Inject constructor(
     private fun decodeArg(raw: String?): String =
         if (raw.isNullOrBlank()) "" else runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
 }
+

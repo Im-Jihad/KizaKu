@@ -1427,7 +1427,26 @@ class MangaRepositoryImpl @Inject constructor(
             }
             if (target != null) {
                 return when (target) {
-                    is NovelTarget.Ln -> target.source.getPopular(page).onSuccess { p -> cacheSummaries(p.items) }
+                    is NovelTarget.Ln -> {
+                        val pop = target.source.getPopular(page)
+                        if (pop.isFailure) return pop
+                        val popItems = pop.getOrNull()?.items.orEmpty()
+                        if (popItems.isNotEmpty()) {
+                            pop.onSuccess { p -> cacheSummaries(p.items) }
+                        } else {
+                            val latest = target.source.getLatest(page)
+                            val latestItems = latest.getOrNull()?.items.orEmpty()
+                            if (latestItems.isNotEmpty()) {
+                                latest.onSuccess { p -> cacheSummaries(p.items) }
+                            } else {
+                                Result.failure(
+                                    IllegalStateException(
+                                        "${target.source.name} returned no titles for Popular. The site may be blocking automated requests or changed its layout."
+                                    )
+                                )
+                            }
+                        }
+                    }
                     is NovelTarget.Script -> {
                         val pop = target.provider.getPopular(page)
                         if (pop.isFailure) return pop
@@ -1623,9 +1642,19 @@ class MangaRepositoryImpl @Inject constructor(
                         }
                     }
                     MangaPluginKind.TSUNDOKU -> {
-                        val loaded = extensionLoader.loadExtension(matchingExt).getOrNull()
-                        if (loaded == null) {
-                            installAniyomiApk(matchingExt)
+                        val isMiruTimeLua = matchingExt.packageName.startsWith("mirutime.", ignoreCase = true) ||
+                            matchingExt.apkUrl.substringBefore('?').substringBefore('#').endsWith(".lua", ignoreCase = true) ||
+                            matchingExt.localApkPath?.endsWith(".lua", ignoreCase = true) == true
+                        if (isMiruTimeLua) {
+                            val localLua = matchingExt.localApkPath?.let(::File)?.takeIf { it.exists() && it.length() > 8L }
+                            if (localLua == null) {
+                                installMiruTimeLua(matchingExt)
+                            }
+                        } else {
+                            val loaded = extensionLoader.loadExtension(matchingExt).getOrNull()
+                            if (loaded == null) {
+                                installAniyomiApk(matchingExt)
+                            }
                         }
                     }
                     MangaPluginKind.ANYMEX_NOVEL,
@@ -2021,3 +2050,4 @@ class MangaRepositoryImpl @Inject constructor(
         const val MAX_ITEMS_PER_MANGA_ROW = 36
     }
 }
+

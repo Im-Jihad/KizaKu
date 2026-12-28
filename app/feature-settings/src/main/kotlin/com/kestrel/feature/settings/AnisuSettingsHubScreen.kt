@@ -1191,13 +1191,6 @@ private fun SettingsRootContent(
                 val studio = LocalKizakuStudioLauncher.current
                 ModernSettingsGroupCard {
                     ModernSettingsRow(
-                        icon = Icons.Outlined.PlayCircleOutline,
-                        iconTint = ModernSettingsPalette.Coral,
-                        title = "WWE & Wrestling",
-                        showDivider = true,
-                        onClick = studio.openWrestling
-                    )
-                    ModernSettingsRow(
                         icon = Icons.Outlined.Download,
                         iconTint = ModernSettingsPalette.Blue,
                         title = "Debrid & KizaKu Cloud",
@@ -4889,3 +4882,4 @@ private fun AddonMetaChip(label: String) {
         )
     }
 }
+

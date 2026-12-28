@@ -279,7 +279,21 @@ object KestrelDecoderCompat {
     }
 
     fun isLocalSource(rawUrl: String): Boolean {
-        return rawUrl.startsWith("/") || rawUrl.startsWith("file:", ignoreCase = true)
+        val trimmed = rawUrl.trim()
+        return trimmed.startsWith("/") ||
+            trimmed.startsWith("file:", ignoreCase = true) ||
+            trimmed.startsWith("content:", ignoreCase = true)
+    }
+
+    fun isPlayableMediaUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return false
+        if (trimmed.startsWith("magnet:", ignoreCase = true)) return false
+        if (isLocalSource(trimmed)) return true
+        val lower = trimmed.lowercase(java.util.Locale.US)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        val host = runCatching { Uri.parse(trimmed.replace(" ", "%20")).host }.getOrNull()
+        return !host.isNullOrBlank()
     }
 
     fun normalizePlaybackUri(rawUrl: String): Uri {
@@ -294,7 +308,19 @@ object KestrelDecoderCompat {
                     Uri.parse(trimmed)
                 }
             }
-            else -> Uri.parse(trimmed)
+            trimmed.startsWith("content://", ignoreCase = true) -> Uri.parse(trimmed)
+            else -> {
+                val sanitized = trimmed
+                    .replace(" ", "%20")
+                    .replace("|", "%7C")
+                    .replace("\\", "/")
+                val parsed = Uri.parse(sanitized)
+                if (parsed.scheme.isNullOrBlank() && sanitized.startsWith("//")) {
+                    Uri.parse("https:$sanitized")
+                } else {
+                    parsed
+                }
+            }
         }
     }
 
@@ -386,3 +412,4 @@ object KestrelDecoderCompat {
         }
     }
 }
+

@@ -100,7 +100,6 @@ object KestrelFastPlaybackHelper {
                         if (!isRetryableStreamReset(io)) throw io
                         val retryReq = req.newBuilder()
                             .removeHeader("Accept-Encoding")
-                            .header("Connection", "close")
                             .build()
                         val retryCall = http1Client.newCall(retryReq)
                         if (chain.call().isCanceled()) {
@@ -145,7 +144,6 @@ object KestrelFastPlaybackHelper {
                     if (!isRetryableStreamReset(io)) throw io
                     val retryReq = req.newBuilder()
                         .removeHeader("Accept-Encoding")
-                        .header("Connection", "close")
                         .build()
                     val retryCall = http1WithPlugin.newCall(retryReq)
                     if (chain.call().isCanceled()) {
@@ -195,16 +193,16 @@ object KestrelFastPlaybackHelper {
         val is32Bit = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ if (is32Bit) 18_000 else 25_000,
-                /* maxBufferMs = */ if (is32Bit) 42_000 else 60_000,
-                /* bufferForPlaybackMs = */ 1_200,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+                /* minBufferMs = */ if (is32Bit) 30_000 else 50_000,
+                /* maxBufferMs = */ if (is32Bit) 50_000 else 60_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 5_000
             )
             .setBackBuffer(
-                /* backBufferDurationMs = */ if (is32Bit) 6_000 else 12_000,
+                /* backBufferDurationMs = */ if (is32Bit) 12_000 else 30_000,
                 /* retainBackBufferFromKeyframe = */ true
             )
-            .setTargetBufferBytes((if (is32Bit) 24 else 48) * 1024 * 1024)
+            .setTargetBufferBytes((if (is32Bit) 32 else 64) * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }
@@ -342,6 +340,13 @@ object KestrelFastPlaybackHelper {
         forceFallbackMode: Int = 0,
         allowChunklessPreparation: Boolean = true
     ): MediaSource {
+        require(KestrelDecoderCompat.isPlayableMediaUrl(source.url)) {
+            if (source.url.trim().startsWith("magnet:", ignoreCase = true)) {
+                "Malformed URL: unresolved magnet link cannot be played directly."
+            } else {
+                "Malformed URL: unsupported stream scheme."
+            }
+        }
         val uri: Uri = KestrelDecoderCompat.normalizePlaybackUri(source.url)
         val mimeType = when {
             mimeTypeOverride != null -> mimeTypeOverride
@@ -361,11 +366,18 @@ object KestrelFastPlaybackHelper {
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
-        val hlsExtractorFactory = DefaultHlsExtractorFactory(
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-            true
-        )
+        val hlsExtractorFactory = if (forceFallbackMode == 3) {
+            DefaultHlsExtractorFactory(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+                true
+            )
+        } else {
+            DefaultHlsExtractorFactory(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+                true
+            )
+        }
 
         val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
         val videoSource: MediaSource = if (isLocal) {
@@ -434,13 +446,23 @@ object KestrelFastPlaybackHelper {
         baseClient: OkHttpClient,
         source: StreamSource,
         subtitleConfigs: List<MediaItem.SubtitleConfiguration>,
-        resumePositionMs: Long
+        resumePositionMs: Long,
+        forceFallbackMode: Int = 0
     ) {
-        val mediaSource = buildMediaSource(context, baseClient, source, subtitleConfigs)
+        val mediaSource = buildMediaSource(
+            context = context,
+            baseClient = baseClient,
+            source = source,
+            subtitleConfigs = subtitleConfigs,
+            forceFallbackMode = forceFallbackMode,
+            allowChunklessPreparation = (forceFallbackMode == 0)
+        )
+        player.stop()
         player.volume = 1f
-        player.setMediaSource(mediaSource, /* resetPosition = */ resumePositionMs <= 0L)
         if (resumePositionMs > 0L) {
-            player.seekTo(resumePositionMs)
+            player.setMediaSource(mediaSource, resumePositionMs)
+        } else {
+            player.setMediaSource(mediaSource, /* resetPosition = */ true)
         }
         player.prepare()
         player.playWhenReady = true
@@ -467,3 +489,4 @@ internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
             return if (base == C.TIME_UNSET) C.TIME_UNSET else base.coerceAtMost(2_000L)
         }
     }
+

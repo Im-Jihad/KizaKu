@@ -336,6 +336,7 @@ class PlayerViewModel @Inject constructor(
             candidate.id !in failedSourceIds &&
                 candidate.url !in failedSourceUrls &&
                 candidate.url.isNotBlank() &&
+                !candidate.url.trim().startsWith("magnet:", ignoreCase = true) &&
                 !(candidate.isTorrent && !candidate.url.startsWith("http", ignoreCase = true))
         } ?: return null
         playbackSessionManager.updateSession { current ->
@@ -565,3 +566,4 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
     }
 }
+
