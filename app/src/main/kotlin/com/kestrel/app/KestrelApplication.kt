@@ -13,6 +13,8 @@ import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.isAndroidTvDevice
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
+import com.kestrel.core.network.KestrelCloudflareAutoBypass
+import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.core.network.KestrelGlobalInterceptors
 import com.kestrel.core.perf.BackgroundThreadPriority
 import com.kestrel.core.preferences.AppUiStylePrefsStore
@@ -130,14 +132,23 @@ class KestrelApplication : HikariApp() {
         appScope.launch {
             runCatching {
                 val cfInterceptor = CloudflareInterceptor(this@KestrelApplication)
-                val autoBypass = com.kestrel.core.network.KestrelCloudflareAutoBypass(
+                val autoBypass = KestrelCloudflareAutoBypass(
                     this@KestrelApplication,
-                    com.kestrel.core.network.KestrelCookieJar
+                    KestrelCookieJar
                 )
-                // New bypass first; the previous interceptor stays as the fallback.
+                // CloudStream-style single-pass Cloudflare delegate:
+                // NEVER double-execute a second network request or a second WebView solver
+                // on non-Cloudflare HTTP 403/503 responses (CDN hotlink blocks, API errors,
+                // media probes, or rate limits). Only fall back to CloudflareInterceptor
+                // when autoBypass actually detected a real Cloudflare/WAF challenge and
+                // could not solve it (e.g. JA3/TLS fingerprint sites needing WebView fetch).
                 KestrelGlobalInterceptors.cloudflareDelegate = okhttp3.Interceptor { chain ->
                     val response = autoBypass.intercept(chain)
-                    if (response.code == 403 || response.code == 503) {
+                    val shouldFallbackToLegacyCf =
+                        (response.code == 403 || response.code == 503) &&
+                            KestrelCloudflareAutoBypass.lastAttemptedChallengeFailed() &&
+                            KestrelGlobalInterceptors.isMediaHeaderProbe.get() != true
+                    if (shouldFallbackToLegacyCf) {
                         response.close()
                         cfInterceptor.intercept(chain)
                     } else {

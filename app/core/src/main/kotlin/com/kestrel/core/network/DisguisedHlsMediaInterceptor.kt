@@ -15,22 +15,17 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Zero-copy streaming interceptor fixing disguised/mislabeled media responses AND 403/401/400/416
- * CDN header rejections across all CDNs (Gotaku, NeoCDN, Workers.dev, SRuby, HydraX, MegaCloud,
- * VidHide, FileMoon, Kwik, Mirror, MovieBlast):
+ * CDN header rejections across CDNs (NeoCDN, Workers.dev, SRuby, HydraX, MegaCloud, VidHide,
+ * FileMoon, Kwik, Mirror, MovieBlast):
  *
- * 1. Adaptive 403/401/400 header self-healing (`ORIGINAL` -> `NO_ORIGIN` -> `REFERER_ONLY` ->
- *    `UA_ONLY` -> `STREAM_ORIGIN`) with per-host winning-strategy cache for instant server starts.
- *    Skips non-GET requests, JSON/HTML APIs, and Cloudflare challenges so API calls are untouched.
- * 2. Retries `416 Range Not Satisfiable` once without the `Range` header.
- * 3. Disguised `#EXTM3U` HLS playlists served as `.txt`/`.jpg`/`.png`/`text/plain`/`octet-stream`
- *    -> strips BOM/leading whitespace and forces `application/vnd.apple.mpegurl`.
- * 4. Disguised MPEG-TS chunks with fake leading PNG/GIF/JPEG/BMP bytes before the verified
- *    3-packet `0x47` sync triad -> skips ONLY the preamble bytes without buffering the segment.
- * 5. Extensionless or `application/octet-stream` MP4 (`ftyp`) and MKV/WebM (EBML) streams
- *    -> sets exact `video/mp4` or `video/x-matroska` MIME so ExoPlayer picks hardware extractors
- *    immediately without failing or buffering into RAM.
- *
- * Strictly zero-copy (`Okio` `request(PEEK_BYTES)`) — never calls `body.bytes()`!
+ * 1. Respects plugin-owned streams (e.g. Gotaku's `GotakuInterceptor` marked by
+ *    [VideoInterceptorRegistry.HEADER_PLUGIN_OWNED]) — strips the internal header before wire
+ *    and NEVER probes/overrides headers or poisons `hostStrategyCache` for those streams!
+ * 2. Fast-paths GoogleVideo/YouTube signed streams and standard binary MP4/MKV/M4S segments
+ *    without blocking on 8KB peeks (fixes mid-stream stalls on slow/chunked HLS segments!).
+ * 3. Adaptive 403/401/400 header self-healing capped to 3 fast probes so dead CDNs fail fast.
+ * 4. Disguised `#EXTM3U` HLS playlists, fake-image-header MPEG-TS segments, and extensionless
+ *    MP4 (`ftyp`) / MKV (EBML) streams are relabeled zero-copy via Okio.
  */
 object DisguisedHlsMediaInterceptor : Interceptor {
 
@@ -45,8 +40,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
     private const val TS_SYNC_BYTE: Byte = 0x47
     private const val TS_PACKET_SIZE = 188
-    private const val MAX_PREFIX_SCAN = 4096
-    private const val PEEK_BYTES = 8192L
+    private const val MAX_PREFIX_SCAN = 1024
+    private const val BINARY_PEEK_BYTES = 1024L
+    private const val PLAYLIST_PEEK_BYTES = 2048L
     private const val MAX_PLAYLIST_DEDUPE_BYTES = 512L * 1024L
 
     private val HLS_MIME = "application/vnd.apple.mpegurl; charset=utf-8".toMediaType()
@@ -55,7 +51,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     private val MKV_MIME = "video/x-matroska".toMediaType()
 
     private val DISGUISED_EXT_HINT = Regex(
-        """\.(jpg|jpeg|png|gif|webp|bmp|ico|html|htm|css|js|txt|woff|woff2|svg|bin|dat|ts|m4s|mp4|mkv)(\?|$)""",
+        """\.(jpg|jpeg|png|gif|webp|bmp|ico|html|htm|css|js|txt|woff|woff2|svg|bin|dat)(\?|$)""",
         RegexOption.IGNORE_CASE
     )
     private val MEDIA_PATH_HINT = Regex(
@@ -70,7 +66,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        val originalReq = chain.request()
+        val rawIncoming = chain.request()
+        val isPluginOwned = VideoInterceptorRegistry.isPluginOwnedRequest(rawIncoming)
+        val originalReq = VideoInterceptorRegistry.stripInternalHeader(rawIncoming)
+
         val hostLower = originalReq.url.host.lowercase()
         val queryLower = originalReq.url.encodedQuery.orEmpty().lowercase()
         val urlStr = originalReq.url.toString()
@@ -80,10 +79,13 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             hostLower.contains("r2.cloudflarestorage.com") ||
             hostLower.contains("pixeldrain.") ||
             queryLower.contains("x-amz-signature=")
-        // Fast-path GoogleVideo/YouTube signed streams: never spoof Referer/Origin or probe headers.
-        if (isGoogleVideo) {
+
+        // Fast-path GoogleVideo/YouTube signed streams AND plugin-owned decryption streams:
+        // never spoof Referer/Origin, never poison hostStrategyCache, never peek/delay chunks.
+        if (isGoogleVideo || isPluginOwned) {
             return chain.proceed(originalReq)
         }
+
         val isApiLike = !isGet ||
             originalReq.header("Accept").orEmpty().let { a ->
                 a.contains("application/json", ignoreCase = true) ||
@@ -122,40 +124,37 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         var response = proceedWithProbeFlag(chain, initialReq, markProbe = canProbeHeaders)
 
-        // Retry 416 Range Not Satisfiable without Range header
+        // Retry 416 Range Not Satisfiable once without the Range header.
         if (response.code == 416 && isGet && !initialReq.header("Range").isNullOrBlank() && !chain.call().isCanceled()) {
             response.close()
             val noRangeReq = applyStrategy(originalReq, startStrategy, stripRange = true)
             response = proceedWithProbeFlag(chain, noRangeReq, markProbe = canProbeHeaders)
         }
 
-        // Skip redundant header probing only for JSON APIs or explicit Cloudflare JS challenges.
-        // Do NOT skip `text/html` on 403/401/400 because Nginx/Cloudflare CDN hotlink rejections
-        // ("403 Forbidden" / "Access Denied") almost always use `Content-Type: text/html`.
         val initialCt = response.header("Content-Type").orEmpty().lowercase()
         val isExplicitCfChallenge = response.header("cf-mitigated").equals("challenge", ignoreCase = true)
         val isJsonApi = initialCt.contains("application/json")
         val isHtmlTurnstileChallenge = (initialCt.contains("text/html") || initialCt.contains("application/xhtml")) &&
             runCatching {
-                val peek = response.peekBody(8192L).string()
+                val peek = response.peekBody(6_144L).string()
+                val pl = peek.lowercase()
                 KestrelCookieJar.isCloudflareOrWafHtml(peek) &&
-                    ("cf-turnstile" in peek.lowercase() || "challenge-platform" in peek.lowercase() ||
-                        "__cf_chl_opt" in peek.lowercase() || "just a moment" in peek.lowercase())
+                    ("cf-turnstile" in pl || "challenge-platform" in pl ||
+                        "__cf_chl_opt" in pl || "just a moment" in pl)
             }.getOrDefault(false)
 
-        // Adaptive CDN header self-healing on 403 / 401 / 400 (Gotaku, MegaCloud, HydraX, etc.)
+        // Adaptive CDN header self-healing capped to 3 fast probes so dead CDNs fail cleanly.
         if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
             !chain.call().isCanceled()
         ) {
             val fallbacks = listOf(
-                HeaderStrategy.REFERER_ORIGIN,
                 HeaderStrategy.NO_ORIGIN,
                 HeaderStrategy.REFERER_ONLY,
                 HeaderStrategy.UA_ONLY,
-                HeaderStrategy.STREAM_ORIGIN,
-                HeaderStrategy.ORIGINAL
-            ).filter { it != startStrategy }
+                HeaderStrategy.REFERER_ORIGIN,
+                HeaderStrategy.STREAM_ORIGIN
+            ).filter { it != startStrategy }.take(3)
 
             for (strategy in fallbacks) {
                 if (chain.call().isCanceled()) break
@@ -199,6 +198,15 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             return response
         }
 
+        // Fast-path standard binary range requests on .mp4/.mkv/.m4s/.ts segments so slow/chunked
+        // responses stream immediately without blocking on a peek buffer.
+        val pathOnly = urlStr.substringBefore('?').substringBefore('#').lowercase()
+        val isStandardMediaExt = pathOnly.endsWith(".mp4") || pathOnly.endsWith(".mkv") ||
+            pathOnly.endsWith(".webm") || pathOnly.endsWith(".m4s") || pathOnly.endsWith(".m4v")
+        if (isStandardMediaExt && !originalReq.header("Range").isNullOrBlank()) {
+            return response
+        }
+
         val isHtmlDeclared = rawContentType.contains("text/html") || rawContentType.contains("application/xhtml")
         val mightBeDisguisedMedia =
             isMpegUrlDeclared ||
@@ -213,30 +221,35 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         if (!mightBeDisguisedMedia) return response
 
+        val peekBytes = if (isMpegUrlDeclared || rawContentType.startsWith("text/") || isHtmlDeclared) {
+            PLAYLIST_PEEK_BYTES
+        } else {
+            BINARY_PEEK_BYTES
+        }
+
         return try {
             val source = body.source()
-            source.request(PEEK_BYTES)
+            // Request only what we need without stalling small/chunked streams.
+            source.request(minOf(peekBytes, 512L))
             val buffered = source.buffer
-            val available = minOf(buffered.size, PEEK_BYTES).toInt()
+            val available = minOf(buffered.size, peekBytes).toInt()
             if (available < 8) return response
 
-            // Ultra-fast skip for genuine MPEG-TS segments (first byte already 0x47 sync byte)
+            // Ultra-fast skip for genuine MPEG-TS segments (first byte already 0x47 sync byte).
             if (isVideoMp2tDeclared && buffered.size > 0L && buffered[0L] == TS_SYNC_BYTE) {
                 return response
             }
 
             val sample = buffered.clone().readByteArray(available.toLong())
 
-            // Never misclassify genuine HTML documents unless they actually carry an HLS playlist
             if (isHtmlDeclared && looksLikeHtmlDocument(sample)) {
                 return response
             }
 
-            // Case 1: Disguised, BOM-prefixed, or double-#EXTM3U HLS playlist
+            // Case 1: Disguised, BOM-prefixed, or double-#EXTM3U HLS playlist.
             val extM3uOffset = findExtM3uOffset(sample)
             if (extM3uOffset >= 0) {
                 val hasDup = hasDuplicateExtM3uHeader(sample, extM3uOffset)
-                // Fast zero-overhead passthrough for clean, properly labeled HLS playlists.
                 if (extM3uOffset == 0 && isMpegUrlDeclared && !hasDup) {
                     return response
                 }
@@ -244,7 +257,6 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     source.skip(extM3uOffset.toLong())
                 }
                 val origLen = body.contentLength()
-                // Clean adjacent duplicate `#EXTM3U` headers (seen on Ravok/proxy anime mirrors) on small playlists only
                 if (hasDup) {
                     val exceedsMax = source.request(MAX_PLAYLIST_DEDUPE_BYTES + 1L)
                     if (!exceedsMax && source.buffer.size <= MAX_PLAYLIST_DEDUPE_BYTES) {
@@ -280,7 +292,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 return response
             }
 
-            // Case 2: Disguised or octet-stream MP4 container (ISO BMFF 'ftyp' box at bytes 4..7)
+            // Case 2: Disguised or octet-stream MP4 container (ISO BMFF 'ftyp' box at bytes 4..7).
             if (looksLikeMp4(sample)) {
                 return response.newBuilder()
                     .header("Content-Type", "video/mp4")
@@ -288,7 +300,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     .build()
             }
 
-            // Case 3: Disguised or octet-stream MKV / WebM container (EBML header 0x1A45DFA3)
+            // Case 3: Disguised or octet-stream MKV / WebM container (EBML header 0x1A45DFA3).
             if (looksLikeEbml(sample)) {
                 return response.newBuilder()
                     .header("Content-Type", "video/x-matroska")
@@ -296,7 +308,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     .build()
             }
 
-            // Case 4: Disguised MPEG-TS segment (pure or with fake leading image preamble)
+            // Case 4: Disguised MPEG-TS segment (pure or with fake leading image preamble).
             val tsOffset = findVerifiedTsSyncOffset(sample)
             if (tsOffset >= 0) {
                 if (tsOffset > 0) {
@@ -345,7 +357,6 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val solvedUa = KestrelCookieJar.getUserAgentForHost(urlStr) ?: return false
         val explicitUa = req.header("User-Agent")?.trim().orEmpty()
         if (explicitUa.isBlank()) return true
-        // Preserve explicit non-browser custom app UAs (e.g. "MovieBlast", "okhttp/...")
         if (!explicitUa.contains("Mozilla/", ignoreCase = true)) return false
         return explicitUa != solvedUa
     }
@@ -371,7 +382,6 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             ?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
             ?.takeIf { it.isNotBlank() }
 
-        // Strip hop-by-hop / stale encoding headers that break HTTP/2 or trigger gzip confusion
         builder.removeHeader("Connection")
         builder.removeHeader("Keep-Alive")
         baseReq.header("Accept-Encoding")?.let { enc ->

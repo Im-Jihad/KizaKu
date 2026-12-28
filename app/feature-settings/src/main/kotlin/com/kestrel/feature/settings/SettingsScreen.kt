@@ -1386,6 +1386,26 @@ private fun SettingsHubPage(
             }
         }
 
+        item(key = "hub_group_kizaku_studio") {
+            val studio = LocalKizakuStudioLauncher.current
+            ModernSettingsGroupCard {
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Group,
+                    iconTint = ModernSettingsPalette.Coral,
+                    title = "WWE & Wrestling",
+                    showDivider = true,
+                    onClick = studio.openWrestling
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Download,
+                    iconTint = ModernSettingsPalette.Cyan,
+                    title = "Debrid & KizaKu Cloud",
+                    showDivider = false,
+                    onClick = studio.openStudio
+                )
+            }
+        }
+
         item(key = "hub_group_sources") {
             ModernSettingsGroupCard {
                 ModernSettingsRow(

@@ -490,47 +490,18 @@ class TvPlaybackManager(
         val startPosition = resumePositionMs.coerceAtLeast(0L)
         exoPlayer.volume = 1f
         val builtItem = mediaItemBuilder.build()
-        val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
-        val errorPolicy = kestrelFastLoadErrorPolicy()
-        val videoSource: MediaSource? = when {
-            mimeType == MimeTypes.APPLICATION_M3U8 && !isLocal -> HlsMediaSource.Factory(dataSourceFactory)
-                .setExtractorFactory(
-                    DefaultHlsExtractorFactory(
-                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-                        true
-                    )
-                )
-                .setAllowChunklessPreparation(false)
-                .setLoadErrorHandlingPolicy(errorPolicy)
-                .createMediaSource(builtItem)
-            mimeType == MimeTypes.APPLICATION_MPD && !isLocal -> DashMediaSource.Factory(dataSourceFactory)
-                .setLoadErrorHandlingPolicy(errorPolicy)
-                .createMediaSource(builtItem)
-            !source.companionAudioUrl.isNullOrBlank() && !isLocal -> ProgressiveMediaSource.Factory(dataSourceFactory)
-                .setLoadErrorHandlingPolicy(errorPolicy)
-                .createMediaSource(builtItem)
-            else -> null
-        }
-        val companionAudio = source.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) && !isLocal }
-        val finalSource: MediaSource? = if (videoSource != null && companionAudio != null) {
-            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                .setLoadErrorHandlingPolicy(errorPolicy)
-                .createMediaSource(MediaItem.fromUri(KestrelDecoderCompat.normalizePlaybackUri(companionAudio)))
-            MergingMediaSource(videoSource, audioSource)
+        val finalSource: MediaSource = KestrelFastPlaybackHelper.buildMediaSource(
+            context = appContext,
+            baseClient = serverManager.streamingOkHttpClient,
+            source = source,
+            subtitleConfigs = subtitleConfigs,
+            mimeTypeOverride = mimeType,
+            allowChunklessPreparation = true
+        )
+        if (startPosition > 0L) {
+            exoPlayer.setMediaSource(finalSource, startPosition)
         } else {
-            videoSource
-        }
-        if (finalSource != null) {
-            if (startPosition > 0L) {
-                exoPlayer.setMediaSource(finalSource, startPosition)
-            } else {
-                exoPlayer.setMediaSource(finalSource)
-            }
-        } else if (startPosition > 0L) {
-            exoPlayer.setMediaItem(builtItem, startPosition)
-        } else {
-            exoPlayer.setMediaItem(builtItem)
+            exoPlayer.setMediaSource(finalSource)
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -763,10 +734,10 @@ class TvPlaybackManager(
 
         override fun createDataSource(): DataSource {
             val snapshot = config
-            val effectiveClient = VideoInterceptorRegistry.clientFor(
+            val effectiveClient = KestrelFastPlaybackHelper.buildResilientPlayerHttpClient(
                 baseClient = okHttpClient,
                 sourceId = snapshot.sourceId,
-                url = snapshot.sourceUrl
+                sourceUrl = snapshot.sourceUrl
             )
             val httpFactory = OkHttpDataSource.Factory(effectiveClient)
                 .setUserAgent(snapshot.userAgent)

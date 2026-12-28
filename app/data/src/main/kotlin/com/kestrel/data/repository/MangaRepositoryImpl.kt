@@ -393,10 +393,13 @@ class MangaRepositoryImpl @Inject constructor(
             .joinToString("") { "%02x".format(it) }
             .take(12)
         val now = System.currentTimeMillis()
+        val langSemaphore = Semaphore(6)
         val plugins = coroutineScope {
-            manifest.languages.take(8).map { langIdx ->
+            manifest.languages.map { langIdx ->
                 async {
-                    parser.fetchLanguagePlugins(langIdx).getOrDefault(emptyList())
+                    langSemaphore.withPermit {
+                        parser.fetchLanguagePlugins(langIdx).getOrDefault(emptyList())
+                    }
                 }
             }.awaitAll().flatten()
         }
@@ -494,6 +497,11 @@ class MangaRepositoryImpl @Inject constructor(
             // PERF: Skip redundant intermediate INSTALLING DB write — ViewModel busyIds already shows
             // the spinner immediately without triggering a double 2,000-row Room invalidation.
             runCatching {
+                val isMiruTimeLua = current.packageName.startsWith("mirutime.", ignoreCase = true) ||
+                    current.apkUrl.substringBefore('?').substringBefore('#').endsWith(".lua", ignoreCase = true)
+                if (isMiruTimeLua) {
+                    return@runCatching installMiruTimeLua(current)
+                }
                 when (current.pluginKind) {
                     MangaPluginKind.LNREADER -> installLnReaderPlugin(current)
                     MangaPluginKind.KOTATSU -> installKotatsuParser(current)
@@ -524,6 +532,26 @@ class MangaRepositoryImpl @Inject constructor(
                 )
             }
         }
+
+    /**
+     * Downloads and stores MiruTime `.lua` source plugins locally instead of mistakenly
+     * sending them through `installAniyomiApk()` (which rejects non-APK scripts).
+     */
+    private suspend fun installMiruTimeLua(current: MangaExtensionMetadata): MangaExtensionMetadata {
+        val parser = MiruTimeYamlRepoParser(okHttpClient)
+        val luaCode = parser.downloadLuaScript(current.apkUrl).getOrThrow()
+        val dir = File(context.filesDir, "mirutime_plugins/${current.repoId}").apply { mkdirs() }
+        val outFile = File(dir, "${safeHash(current.packageName)}.lua")
+        outFile.writeText(luaCode, Charsets.UTF_8)
+        val installed = current.copy(
+            localApkPath = outFile.absolutePath,
+            isEnabled = true,
+            installState = MangaExtensionInstallState.INSTALLED,
+            lastError = null
+        )
+        mangaExtensionDao.upsert(installed.toEntity(json))
+        return installed
+    }
 
     private fun buildDownloadUrlCandidates(rawUrl: String): List<String> {
         val clean = urlResolver.rewriteGitHostUrl(rawUrl.trim()).replace(" ", "%20")

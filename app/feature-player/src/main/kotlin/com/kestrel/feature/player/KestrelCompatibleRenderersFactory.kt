@@ -64,8 +64,10 @@ object KestrelDecoderCompat {
         }
         val selector = buildMediaCodecSelector(mode = resolvedMode, tvPriority = resolvedPriority)
 
+        // Only enable float PCM output when the user explicitly requests `float-audio=true`.
+        // Forcing float output or AudioTrack playbackParams on standard routes breaks audio on
+        // several MediaTek/Exynos/Snapdragon OEM HALs (silent playback even at 100% volume).
         val floatAudioDirective = directives["float-audio"]?.equals("true", ignoreCase = true) == true
-        val lowLatencyAudio = cinemaConfig.audioOutputRoute == AudioOutputDriver.LOW_LATENCY_OPENSL || floatAudioDirective
         val joiningTimeMs = directives["joining-time-ms"]?.toLongOrNull()?.coerceIn(1_000L, 15_000L) ?: 5_000L
         val disableHwFallback = !useBackupFfmpeg && directives["strict-hw-only"]?.equals("true", ignoreCase = true) == true
         val asyncQueueingDirective = directives["async-queueing"]?.equals("true", ignoreCase = true)
@@ -86,11 +88,9 @@ object KestrelDecoderCompat {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 val builder = DefaultAudioSink.Builder(ctx)
-                    .setEnableFloatOutput(enableFloatOutput || lowLatencyAudio)
+                    .setEnableFloatOutput(if (floatAudioDirective) true else enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(
                         when {
-                            useBackupFfmpeg -> true
-                            cinemaConfig.audioOutputRoute == AudioOutputDriver.ANDROID_AUDIOTRACK -> true
                             cinemaConfig.audioOutputRoute == AudioOutputDriver.LOW_LATENCY_OPENSL -> true
                             else -> enableAudioTrackPlaybackParams
                         }

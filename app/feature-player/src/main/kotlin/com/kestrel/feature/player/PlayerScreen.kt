@@ -686,72 +686,7 @@ fun PlayerScreen(
     // (Gotaku, MegaCloud, HydraX, etc.) self-heal in ~120ms via header fallback instead
     // of stalling for 14-18s inside the Cloudflare WebView solver.
     val sharedPlayerHttpClient = remember(viewModel.okHttpClient) {
-        // Dedicated Dispatcher + ConnectionPool + HTTP/1.1 eliminates HTTP/2 RST_STREAM 5s freezes
-        // and prevents 67+ background plugins/searches from starving active HLS/MP4 segment reads.
-        val mediaDispatcher = okhttp3.Dispatcher().apply {
-            maxRequests = 48
-            maxRequestsPerHost = 12
-        }
-        val mediaPool = okhttp3.ConnectionPool(12, 5, TimeUnit.MINUTES)
-        val http1Builder = viewModel.okHttpClient.newBuilder()
-            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-            .dispatcher(mediaDispatcher)
-            .connectionPool(mediaPool)
-            .retryOnConnectionFailure(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-        http1Builder.interceptors().removeAll {
-            it === KestrelGlobalInterceptors.cloudflareBypass || it === DisguisedHlsMediaInterceptor
-        }
-        http1Builder.addInterceptor(DisguisedHlsMediaInterceptor)
-        http1Builder.addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
-        val http1Client = http1Builder.build()
-
-        // Match CloudStream & OkHttp defaults: keep HTTP/2 + HTTP/1.1 on the primary media client
-        // for fast multiplexed HLS/MP4 segment reads, while automatically falling back to http1Client
-        // whenever a broken CDN throws EOFException / ProtocolException / HTTP/2 RST_STREAM.
-        val mainBuilder = viewModel.okHttpClient.newBuilder()
-            .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
-            .dispatcher(mediaDispatcher)
-            .connectionPool(mediaPool)
-        mainBuilder.interceptors().removeAll {
-            it === KestrelGlobalInterceptors.cloudflareBypass || it === DisguisedHlsMediaInterceptor
-        }
-        mainBuilder
-            .addInterceptor(DisguisedHlsMediaInterceptor)
-            .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
-            .addInterceptor { chain ->
-                val req = chain.request()
-                try {
-                    chain.proceed(req)
-                } catch (io: java.io.IOException) {
-                    if (chain.call().isCanceled()) throw io
-                    val msg = io.message.orEmpty().lowercase()
-                    val retryable = io is java.io.EOFException ||
-                        io is java.net.ProtocolException ||
-                        "unexpected end of stream" in msg ||
-                        "stream was reset" in msg ||
-                        "connection reset" in msg ||
-                        "broken pipe" in msg
-                    if (!retryable) throw io
-                    val retryReq = req.newBuilder()
-                        .removeHeader("Accept-Encoding")
-                        .header("Connection", "close")
-                        .build()
-                    val retryCall = http1Client.newCall(retryReq)
-                    if (chain.call().isCanceled()) {
-                        retryCall.cancel()
-                        throw io
-                    }
-                    retryCall.execute()
-                }
-            }
-            .retryOnConnectionFailure(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
+        KestrelFastPlaybackHelper.getOrCreatePlayerHttpClient(viewModel.okHttpClient)
     }
 
     val lastLoadedSourceKeyRef = remember { arrayOf("") }
@@ -830,6 +765,7 @@ fun PlayerScreen(
                 .setMediaSourceFactory(resilientMediaSourceFactory)
                 .setLoadControl(loadControl)
                 .setAudioAttributes(audioAttrs, true)
+                .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
                 .apply {
@@ -839,7 +775,7 @@ fun PlayerScreen(
         }
     }
 
-    val exoPlayer = tvPlaybackManager?.exoPlayer ?: phoneExoPlayer!!
+    val exoPlayer = tvPlaybackManager?.exoPlayer ?: phoneExoPlayer ?: return
 
     val switchInternalEngine: () -> Unit = {
         val savePos = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
@@ -907,6 +843,8 @@ fun PlayerScreen(
         }
         if (effectiveResumePos > 5_000L) {
             pendingResumeSeekRef[0] = effectiveResumePos
+        } else if (!isSameSourceReload) {
+            pendingResumeSeekRef[0] = 0L
         }
         if (!isSameSourceReload && lastLoadedSourceKeyRef[0].isNotEmpty()) {
             // Stop previous stream cleanly before replacing its MediaSource (avoid clearMediaItems
@@ -940,110 +878,20 @@ fun PlayerScreen(
             )
             viewModel.prewarmTvBackupServers()
         } else {
-            val mediaItemBuilder = MediaItem.Builder()
-                .setUri(KestrelDecoderCompat.normalizePlaybackUri(src.url))
-                .setSubtitleConfigurations(subtitleConfigs)
-            if (mimeType != null) mediaItemBuilder.setMimeType(mimeType)
-            val builtItem = mediaItemBuilder.build()
-
             exoPlayer.volume = 1f
-            val isLocalFile = src.url.startsWith("file:", ignoreCase = true) || src.url.startsWith("/")
-            val extractorsFactory = DefaultExtractorsFactory()
-                .setConstantBitrateSeekingEnabled(true)
-                .setConstantBitrateSeekingAlwaysEnabled(true)
-            if (!isLocalFile) {
-                // Match CloudStream CS3IPlayer: send sanitized plugin headers + Referer without synthesizing a
-                // fake Origin header upfront (DisguisedHlsMediaInterceptor adds Origin only on 403 fallback).
-                val rawHeaders = KestrelHeaderSanitizer.sanitizeMap(src.headers).apply {
-                    src.referer?.takeIf { it.isNotBlank() }?.let { ref ->
-                        val cleanRef = KestrelHeaderSanitizer.sanitizeValue(ref)
-                        if (cleanRef.isNotBlank() && keys.none { it.equals("referer", ignoreCase = true) }) {
-                            put("Referer", cleanRef)
-                        }
-                    }
-                    if (keys.none { it.equals("accept", ignoreCase = true) }) {
-                        put("Accept", "*/*")
-                    }
-                }
-                val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(src.url)
-                val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(src.url)
-                val ua = rawHeaders.entries.firstOrNull { it.key.equals("user-agent", true) }?.value
-                    ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(src.url) else DEFAULT_PLAYER_UA
-                val safeHeaders = rawHeaders.filterKeys { k ->
-                    val lk = k.lowercase()
-                    val v = rawHeaders[k].orEmpty().trim()
-                    val isInvalidRefOrOrigin = (lk == "referer" || lk == "origin") &&
-                        !v.startsWith("http://", ignoreCase = true) &&
-                        !v.startsWith("https://", ignoreCase = true)
-                    lk !in setOf(
-                        "user-agent", "connection", "keep-alive", "host",
-                        "content-length", "transfer-encoding", "range", "accept-encoding"
-                    ) &&
-                        !isInvalidRefOrOrigin &&
-                        !((isSignedCloud || effectiveFallbackMode == 3) && (lk == "referer" || lk == "origin"))
-                }
-                val sourceHttpClient = VideoInterceptorRegistry.clientFor(sharedPlayerHttpClient, src.id, src.url)
-                val dsFactory = OkHttpDataSource.Factory(sourceHttpClient)
-                    .setUserAgent(ua)
-                    .setDefaultRequestProperties(safeHeaders)
-                val hlsExtractorFactory = DefaultHlsExtractorFactory(
-                    DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                        DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-                    true
-                )
-                val baseMediaSource = when {
-                    mimeType == MimeTypes.APPLICATION_M3U8 -> HlsMediaSource.Factory(dsFactory)
-                        .setExtractorFactory(hlsExtractorFactory)
-                        .setAllowChunklessPreparation(false)
-                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
-                        .createMediaSource(builtItem)
-                    mimeType == MimeTypes.APPLICATION_MPD -> DashMediaSource.Factory(dsFactory)
-                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
-                        .createMediaSource(builtItem)
-                    effectiveFallbackMode == 2 -> ProgressiveMediaSource.Factory(
-                        DefaultDataSource.Factory(context, dsFactory),
-                        extractorsFactory
-                    )
-                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
-                        .createMediaSource(builtItem)
-                    else -> DefaultMediaSourceFactory(
-                        DefaultDataSource.Factory(context, dsFactory),
-                        extractorsFactory
-                    )
-                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
-                        .createMediaSource(builtItem)
-                }
-                val companionAudioUrl = src.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
-                val mediaSource = if (companionAudioUrl != null) {
-                    val audioSource = ProgressiveMediaSource.Factory(
-                        DefaultDataSource.Factory(context, dsFactory),
-                        extractorsFactory
-                    )
-                        .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
-                        .createMediaSource(MediaItem.fromUri(KestrelDecoderCompat.normalizePlaybackUri(companionAudioUrl)))
-                    MergingMediaSource(baseMediaSource, audioSource)
-                } else {
-                    baseMediaSource
-                }
-                if (effectiveResumePos > 0L) {
-                    exoPlayer.setMediaSource(mediaSource, effectiveResumePos)
-                } else {
-                    exoPlayer.setMediaSource(mediaSource)
-                }
-            } else if (mimeType == MimeTypes.APPLICATION_M3U8) {
-                val localDsFactory = DefaultDataSource.Factory(context)
-                val hlsSource = HlsMediaSource.Factory(localDsFactory)
-                    .setAllowChunklessPreparation(true)
-                    .createMediaSource(builtItem)
-                if (effectiveResumePos > 0L) {
-                    exoPlayer.setMediaSource(hlsSource, effectiveResumePos)
-                } else {
-                    exoPlayer.setMediaSource(hlsSource)
-                }
-            } else if (effectiveResumePos > 0L) {
-                exoPlayer.setMediaItem(builtItem, effectiveResumePos)
+            val mediaSource = KestrelFastPlaybackHelper.buildMediaSource(
+                context = context,
+                baseClient = viewModel.okHttpClient,
+                source = src,
+                subtitleConfigs = subtitleConfigs,
+                mimeTypeOverride = mimeType,
+                forceFallbackMode = effectiveFallbackMode,
+                allowChunklessPreparation = (effectiveFallbackMode == 0)
+            )
+            if (effectiveResumePos > 0L) {
+                exoPlayer.setMediaSource(mediaSource, effectiveResumePos)
             } else {
-                exoPlayer.setMediaItem(builtItem)
+                exoPlayer.setMediaSource(mediaSource)
             }
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
@@ -1058,9 +906,6 @@ fun PlayerScreen(
     val effectiveBoostGainMb = remember(playerCust.volumeBoosterEnabled, volumeFraction, audioGainDb) {
         val swipeBoostMb = if (playerCust.volumeBoosterEnabled && volumeFraction > 1.0f) {
             ((volumeFraction - 1.0f).coerceIn(0f, 1f) * 1500f).roundToInt()
-        } else if (playerCust.volumeBoosterEnabled && volumeFraction >= 0.96f) {
-            // Subtle quiet-dialogue boost floor when booster is enabled at max system volume
-            450
         } else {
             0
         }
@@ -1231,6 +1076,10 @@ fun PlayerScreen(
                         }
                         if (!paramsChanged && audioGroups.none { it.isSelected }) {
                             val fallback = audioGroups.firstNotNullOfOrNull { g ->
+                                (0 until g.length).firstOrNull { idx ->
+                                    g.isTrackSupported(idx, /* allowExceedsCapabilities= */ false)
+                                }?.let { idx -> g to idx }
+                            } ?: audioGroups.firstNotNullOfOrNull { g ->
                                 (0 until g.length).firstOrNull { idx ->
                                     g.isTrackSupported(idx, /* allowExceedsCapabilities= */ true)
                                 }?.let { idx -> g to idx }
@@ -1501,9 +1350,9 @@ fun PlayerScreen(
             exoPlayer.removeListener(listener)
             runCatching { exoPlayer.clearVideoSurface() }
             if (tvPlaybackManager != null) {
-                tvPlaybackManager.release()
+                runCatching { tvPlaybackManager.release() }
             } else {
-                exoPlayer.release()
+                runCatching { exoPlayer.release() }
             }
         }
     }

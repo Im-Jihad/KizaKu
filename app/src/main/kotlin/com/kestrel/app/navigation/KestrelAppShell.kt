@@ -113,7 +113,11 @@ import com.kestrel.feature.player.iptv.IptvScreen
 import com.kestrel.feature.player.iptv.IptvViewModel
 import com.kestrel.feature.player.iptv.TvIptvScreen
 import com.kestrel.feature.search.SearchScreen
+import com.kestrel.feature.home.WweWrestlingStudioRoute
 import com.kestrel.feature.settings.InAppUpdateDialog
+import com.kestrel.feature.settings.KizakuExtrasStudioPage
+import com.kestrel.feature.settings.KizakuStudioLauncher
+import com.kestrel.feature.settings.LocalKizakuStudioLauncher
 import com.kestrel.feature.settings.NuvioSettingsDialog
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
@@ -787,6 +791,21 @@ fun KestrelAppShell(
                     )
                 }
 
+                composable("kizaku_studio") {
+                    KizakuExtrasStudioPage(
+                        isTv = isTvLayout,
+                        onBack = { navController.popBackStack() },
+                        onOpenWrestling = { navController.navigate("wwe_studio") }
+                    )
+                }
+
+                composable("wwe_studio") {
+                    WweWrestlingStudioRoute(
+                        onBack = { navController.popBackStack() },
+                        onPlayReady = { navController.navigate("player") }
+                    )
+                }
+
                 composable("kizaku_labs") {
                     KizakuLabsScreen(onBack = { navController.popBackStack() })
                 }
@@ -847,7 +866,11 @@ fun KestrelAppShell(
                     navController.navigate(
                         mangaReaderRoute(entry.extensionId, entry.sourceId, entry.url, "resume")
                     )
-                }
+                },
+                LocalKizakuStudioLauncher provides KizakuStudioLauncher(
+                    openStudio = { navController.navigate("kizaku_studio") },
+                    openWrestling = { navController.navigate("wwe_studio") }
+                )
             ) {
                 navHostBase()
             }

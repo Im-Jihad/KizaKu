@@ -61,8 +61,8 @@ object ProviderCompatGuard {
 
     /**
      * QuickJS polyfill injected into Nuvio / Vega / CNCVerse / Movies4U JS scrapers
-     * so missing helpers (e.g. `metadata failed: not a function`) return safe empty objects
-     * instead of crashing the entire provider lookup.
+     * so missing helpers (e.g. `metadata failed: not a function`, `Array.prototype.flat`,
+     * `Array.prototype.flatMap`) return safe values instead of crashing the provider lookup.
      */
     const val QUICKJS_SAFE_POLYFILL: String = """
         (function() {
@@ -72,15 +72,38 @@ object ProviderCompatGuard {
           if (typeof globalThis.getMetadata !== 'function') {
             globalThis.getMetadata = async function() { return {}; };
           }
+          if (typeof globalThis.metadata !== 'function') {
+            globalThis.metadata = async function() { return {}; };
+          }
           if (typeof globalThis.atob !== 'function') {
-            globalThis.atob = function(s) { return s || ''; };
+            globalThis.atob = function(s) { return s ? String(s) : ''; };
           }
           if (typeof globalThis.btoa !== 'function') {
-            globalThis.btoa = function(s) { return s || ''; };
+            globalThis.btoa = function(s) { return s ? String(s) : ''; };
           }
-          if (typeof Object.prototype.flat !== 'function') {
+          if (typeof Array.prototype.flat !== 'function') {
             Object.defineProperty(Array.prototype, 'flat', {
-              value: function() { return this.reduce(function(a, b) { return a.concat(b); }, []); }
+              configurable: true,
+              value: function(depth) {
+                var d = depth === undefined ? 1 : Number(depth) || 0;
+                return (function flatten(arr, cur) {
+                  return arr.reduce(function(acc, val) {
+                    if (Array.isArray(val) && cur > 0) {
+                      return acc.concat(flatten(val, cur - 1));
+                    }
+                    acc.push(val);
+                    return acc;
+                  }, []);
+                })(this, d);
+              }
+            });
+          }
+          if (typeof Array.prototype.flatMap !== 'function') {
+            Object.defineProperty(Array.prototype, 'flatMap', {
+              configurable: true,
+              value: function(fn, thisArg) {
+                return this.map(fn, thisArg).flat(1);
+              }
             });
           }
         })();
@@ -98,7 +121,7 @@ object ProviderCompatGuard {
         val now = System.currentTimeMillis()
         val existing = healthMap[providerId]
         if (existing != null && existing.state == SourceHealthState.OFFLINE && now < existing.cooldownUntilMs) {
-            return Result.failure(IllegalStateException("${providerName} cooling down (${existing.lastError ?: "offline"})"))
+            return Result.failure(IllegalStateException("$providerName cooling down (${existing.lastError ?: "offline"})"))
         }
 
         val start = System.currentTimeMillis()
@@ -117,7 +140,7 @@ object ProviderCompatGuard {
             Result.failure(IllegalStateException("$providerName timed out after ${timeoutMs / 1000}s"))
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
-        } catch (t: NotImplementedError) {
+        } catch (_: NotImplementedError) {
             recordFailure(
                 providerId, providerName, ecosystem, language, iconUrl, 0L,
                 error = "Feature unsupported by this plugin build",
@@ -157,10 +180,12 @@ object ProviderCompatGuard {
     private fun defaultTimeoutFor(name: String, ecosystem: String): Long {
         val lower = name.lowercase(Locale.US)
         return when {
-            "netflix" in lower || "hotstar" in lower || "cnc" in lower -> 18_000L
-            ecosystem.equals("CLOUDSTREAM", true) -> 22_000L
-            ecosystem.equals("NUVIO", true) -> 16_000L
-            else -> 14_000L
+            "netflix" in lower || "hotstar" in lower || "cnc" in lower || "prime" in lower -> 40_000L
+            ecosystem.equals("CLOUDSTREAM", true) -> 35_000L
+            ecosystem.equals("SKYSTREAM", true) -> 35_000L
+            ecosystem.equals("HIKARI", true) -> 35_000L
+            ecosystem.equals("NUVIO", true) -> 28_000L
+            else -> 24_000L
         }
     }
 
@@ -180,7 +205,7 @@ object ProviderCompatGuard {
         id: String, name: String, eco: String, lang: String, icon: String?, latencyMs: Long
     ) {
         val prev = healthMap[id]
-        val state = if (latencyMs > 6_500L) SourceHealthState.SLOW else SourceHealthState.HEALTHY
+        val state = if (latencyMs > 8_500L) SourceHealthState.SLOW else SourceHealthState.HEALTHY
         healthMap[id] = ProviderHealthEntry(
             providerId = id,
             providerName = name,
@@ -203,8 +228,8 @@ object ProviderCompatGuard {
     ) {
         val prev = healthMap[id]
         val fails = (prev?.failureCount ?: 0) + 1
-        val cooldown = if (fails >= 2 || state == SourceHealthState.OFFLINE) {
-            System.currentTimeMillis() + 60_000L
+        val cooldown = if (fails >= 3 || state == SourceHealthState.OFFLINE) {
+            System.currentTimeMillis() + 45_000L
         } else 0L
         healthMap[id] = ProviderHealthEntry(
             providerId = id,

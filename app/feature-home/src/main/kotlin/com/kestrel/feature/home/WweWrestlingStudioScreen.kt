@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.home
 
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -201,6 +202,7 @@ fun WweWrestlingStudioRoute(
     viewModel: WweWrestlingStudioViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
 
     BackHandler(onBack = onBack)
 
@@ -263,7 +265,15 @@ fun WweWrestlingStudioRoute(
             activeShow = state.activeShow,
             onSelectBrand = viewModel::selectBrand,
             onOpenShow = viewModel::openShow,
-            onPlayMirror = { show, mirror -> viewModel.playMirror(show, mirror, onPlayReady) },
+            onPlayMirror = { show, mirror ->
+                val lower = mirror.url.lowercase()
+                if (".m3u8" in lower || ".mpd" in lower || ".mp4" in lower) {
+                    viewModel.playMirror(show, mirror, onPlayReady)
+                } else {
+                    // Web player page, not a video file: ExoPlayer cannot play it.
+                    runCatching { uriHandler.openUri(mirror.url) }
+                }
+            },
             modifier = Modifier.weight(1f)
         )
     }

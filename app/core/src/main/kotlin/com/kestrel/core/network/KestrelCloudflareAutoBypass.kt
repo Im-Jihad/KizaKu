@@ -17,22 +17,29 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 /**
- * Automatic CloudStream-style (CS3) Cloudflare / Turnstile interceptor:
- * - Detects `cf-mitigated: challenge` and interstitial HTML titles without touching JSON/video segments.
- * - Serializes solves per host with a Mutex so 15 parallel provider calls don't spawn 15 WebViews.
- * - Syncs solved `cf_clearance` cookies AND sanitized WebView User-Agent into [KestrelCookieJar].
- * - Applies a short negative cooldown if a host refuses headless WebView solving so UI never freezes.
+ * Automatic CloudStream-style (CS3 `CloudflareKiller`) Cloudflare / Turnstile interceptor:
+ * - Never runs on the main thread (prevents ANR/deadlocks).
+ * - Never stalls on media header probes, `Range` streaming requests, static media files,
+ *   signed cloud URLs (`googlevideo.com`, `r2.cloudflarestorage.com`, `pixeldrain.*`, S3),
+ *   or HTTP 429 rate limits.
+ * - Matches CloudStream's exact signal checks (`Server` header in Cloudflare/DDoS-Guard or
+ *   `cf-mitigated: challenge` + interstitial HTML) instead of running WebView on generic 403s.
+ * - Preserves multi-value HTTP headers instead of flattening duplicate header names.
+ * - Records `lastAttemptedChallengeFailed()` on a ThreadLocal so the caller delegate knows
+ *   whether a fallback to the legacy WebView fetch interceptor is genuinely warranted.
+ * - Serializes solves per host with a Mutex so parallel plugin calls don't spawn N WebViews.
  */
 class KestrelCloudflareAutoBypass(
     private val appContext: Context,
     private val cookieJar: KestrelCookieJar,
-    private val solveTimeoutMs: Long = 16_000L
+    private val solveTimeoutMs: Long = 12_000L
 ) : Interceptor {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -41,34 +48,62 @@ class KestrelCloudflareAutoBypass(
     private val solvedAtMs = ConcurrentHashMap<String, Long>()
 
     override fun intercept(chain: Interceptor.Chain): Response {
+        challengeFailedFlag.set(false)
         val original = chain.request()
-        // Never intercept explicit bypass-skip calls (e.g., direct media segment fetches).
+
+        // Never intercept explicit bypass-skip calls (e.g. direct media segment fetches).
         if (original.header(HEADER_SKIP_CF) == "1") {
             return chain.proceed(original.newBuilder().removeHeader(HEADER_SKIP_CF).build())
         }
 
         val url = original.url.toString()
-        val sanitizedReqBuilder = original.newBuilder()
-        KestrelHeaderSanitizer.sanitizeMap(
-            original.headers.toMultimap().mapValues { it.value.firstOrNull().orEmpty() }
-        ).forEach { (k, v) ->
-            sanitizedReqBuilder.header(k, v)
-        }
-        val firstReq = sanitizedReqBuilder.build()
-        val firstResp = chain.proceed(firstReq)
+        val host = original.url.host.lowercase(Locale.US)
+        val firstReq = sanitizeRequestPreservingMultiHeaders(original)
 
-        if (!isChallengeResponse(firstResp)) {
+        // Never trigger Cloudflare WebView solving on signed media CDNs or media probes.
+        val skipChallengeSolve =
+            shouldSkipUrl(url, host, firstReq) ||
+                KestrelGlobalInterceptors.isMediaHeaderProbe.get() == true ||
+                Looper.myLooper() == Looper.getMainLooper()
+
+        val firstResp = chain.proceed(firstReq)
+        if (skipChallengeSolve) {
             return firstResp
         }
 
-        val host = firstReq.url.host.lowercase(Locale.US)
+        val isExplicitCfMitigated = firstResp.header("cf-mitigated").equals("challenge", ignoreCase = true)
+        if (!isExplicitCfMitigated && !isChallengeResponse(firstResp)) {
+            return firstResp
+        }
+
         val now = System.currentTimeMillis()
         val cooldownEnd = hostCooldownUntilMs[host] ?: 0L
-        if (now < cooldownEnd) {
+        if (now < cooldownEnd && !isExplicitCfMitigated) {
+            // Host recently failed headless WebView solve; return immediately without stalling.
             return firstResp
         }
 
-        firstResp.close()
+        // If another thread just solved this host, retry immediately before opening a WebView.
+        val preSolveTime = solvedAtMs[host] ?: 0L
+        val preCookies = runCatching { CookieManager.getInstance().getCookie(url).orEmpty() }.getOrDefault("")
+        if (preCookies.contains("cf_clearance=") && System.currentTimeMillis() - preSolveTime < 15_000L) {
+            firstResp.close()
+            val retryUa = KestrelHeaderSanitizer.sanitizeUserAgent(
+                cookieJar.getUserAgentForHost(url),
+                KestrelHeaderSanitizer.CHROME_MOBILE_UA
+            )
+            val quickRetry = firstReq.newBuilder()
+                .header("User-Agent", retryUa)
+                .header("Cookie", KestrelHeaderSanitizer.sanitizeValue(preCookies))
+                .build()
+            val quickResp = chain.proceed(quickRetry)
+            if (!isChallengeResponse(quickResp)) {
+                return quickResp
+            }
+            quickResp.close()
+        } else {
+            firstResp.close()
+        }
 
         val solved = runBlocking {
             val mutex = hostLocks.getOrPut(host) { Mutex() }
@@ -89,6 +124,7 @@ class KestrelCloudflareAutoBypass(
         }
 
         if (!solved) {
+            challengeFailedFlag.set(true)
             return chain.proceed(
                 firstReq.newBuilder().header(HEADER_SKIP_CF, "1").build()
             )
@@ -98,34 +134,83 @@ class KestrelCloudflareAutoBypass(
             cookieJar.getUserAgentForHost(url),
             KestrelHeaderSanitizer.CHROME_MOBILE_UA
         )
-        val retryCookies = CookieManager.getInstance().getCookie(url).orEmpty()
+        val retryCookies = runCatching {
+            CookieManager.getInstance().getCookie(url).orEmpty()
+        }.getOrDefault("")
         val retryBuilder = firstReq.newBuilder()
             .header("User-Agent", resolvedUa)
         if (retryCookies.isNotBlank()) {
             retryBuilder.header("Cookie", KestrelHeaderSanitizer.sanitizeValue(retryCookies))
         }
-        return chain.proceed(retryBuilder.build())
+        val retryResp = chain.proceed(retryBuilder.build())
+        if (retryResp.code == 403 || retryResp.code == 503) {
+            challengeFailedFlag.set(isChallengeResponse(retryResp))
+        }
+        return retryResp
+    }
+
+    private fun sanitizeRequestPreservingMultiHeaders(original: Request): Request {
+        val builder = original.newBuilder()
+        var changed = false
+        val headers = original.headers
+        val seenNames = HashSet<String>()
+        for (i in 0 until headers.size) {
+            val rawName = headers.name(i)
+            val rawValue = headers.value(i)
+            val cleanName = KestrelHeaderSanitizer.sanitizeName(rawName)
+            val cleanValue = KestrelHeaderSanitizer.sanitizeValue(rawValue)
+            if (cleanName != rawName || cleanValue != rawValue) {
+                changed = true
+                if (seenNames.add(rawName.lowercase(Locale.US))) {
+                    builder.removeHeader(rawName)
+                }
+                if (cleanName.isNotBlank() && cleanValue.isNotBlank()) {
+                    builder.addHeader(cleanName, cleanValue)
+                }
+            }
+        }
+        return if (changed) builder.build() else original
+    }
+
+    private fun shouldSkipUrl(url: String, host: String, req: Request): Boolean {
+        if (req.header("Range") != null) return true
+        val lower = url.lowercase(Locale.US)
+        if (KestrelHeaderSanitizer.isGoogleVideoUrl(lower) ||
+            KestrelHeaderSanitizer.isSignedCloudUrl(lower) ||
+            host.endsWith(".r2.cloudflarestorage.com") ||
+            host.endsWith(".r2.dev") ||
+            host.contains("pixeldrain.") ||
+            lower.contains("x-amz-signature=")
+        ) {
+            return true
+        }
+        val pathOnly = lower.substringBefore('?').substringBefore('#')
+        return STATIC_MEDIA_EXTS.any { pathOnly.endsWith(it) }
     }
 
     private fun isChallengeResponse(response: Response): Boolean {
         val code = response.code
-        if (code !in setOf(403, 503, 429)) return false
+        // Never run Cloudflare WebView solver on 429 rate limits or non-403/503 responses.
+        if (code != 403 && code != 503) return false
         if (response.header("cf-mitigated").equals("challenge", ignoreCase = true)) return true
         val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.US)
         if (!contentType.contains("text/html") && !contentType.contains("application/xhtml")) {
             return false
         }
         val server = response.header("Server").orEmpty().lowercase(Locale.US)
+        val isCfOrDdosServer = server.contains("cloudflare") || server.contains("ddos-guard")
+        if (!isCfOrDdosServer && response.header("cf-ray").isNullOrBlank()) {
+            return false
+        }
         val preview = runCatching { response.peekBody(12_288L).string() }.getOrDefault("")
         if (preview.isBlank()) return false
-        if (server.contains("cloudflare") || server.contains("ddos-guard")) {
-            if (KestrelCookieJar.isCloudflareOrWafHtml(preview)) return true
-        }
+        val previewLower = preview.lowercase(Locale.US)
         return KestrelCookieJar.isCloudflareOrWafHtml(preview) ||
-            preview.contains("cf-turnstile", ignoreCase = true) ||
-            preview.contains("/cdn-cgi/challenge-platform/", ignoreCase = true) ||
-            preview.contains("Checking your browser", ignoreCase = true) ||
-            preview.contains("Just a moment...", ignoreCase = true)
+            previewLower.contains("cf-turnstile") ||
+            previewLower.contains("/cdn-cgi/challenge-platform/") ||
+            previewLower.contains("checking your browser") ||
+            previewLower.contains("just a moment...") ||
+            previewLower.contains("__cf_chl_opt")
     }
 
     private suspend fun solveInWebView(targetUrl: String): Boolean {
@@ -139,7 +224,7 @@ class KestrelCloudflareAutoBypass(
                         val cookies = runCatching {
                             CookieManager.getInstance().getCookie(targetUrl).orEmpty()
                         }.getOrDefault("")
-                        if (cookies.contains("cf_clearance=") || cookies.contains("__cf_bm=")) {
+                        if (cookies.contains("cf_clearance=")) {
                             cookieJar.syncFromWebView(targetUrl)
                             finished = true
                             cleanup(webViewRef)
@@ -164,12 +249,14 @@ class KestrelCloudflareAutoBypass(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 if (finished) return
                                 val checkUrl = url ?: targetUrl
-                                val cookies = CookieManager.getInstance().getCookie(checkUrl).orEmpty()
+                                val cookies = runCatching {
+                                    CookieManager.getInstance().getCookie(checkUrl).orEmpty()
+                                }.getOrDefault("")
                                 val title = view?.title.orEmpty().lowercase(Locale.US)
                                 val stillChallenged = title.contains("just a moment") ||
                                     title.contains("attention required") ||
                                     title.contains("ddos-guard")
-                                if (!stillChallenged && (cookies.contains("cf_clearance=") || title.isNotBlank())) {
+                                if (!stillChallenged && cookies.contains("cf_clearance=")) {
                                     cookieJar.syncFromWebView(checkUrl)
                                     finished = true
                                     mainHandler.removeCallbacks(pollRunnable)
@@ -192,7 +279,7 @@ class KestrelCloudflareAutoBypass(
                             }
                         }
                         wv.loadUrl(targetUrl)
-                        mainHandler.postDelayed(pollRunnable, 900L)
+                        mainHandler.postDelayed(pollRunnable, 800L)
                     } catch (_: Throwable) {
                         if (!finished) {
                             finished = true
@@ -224,7 +311,7 @@ class KestrelCloudflareAutoBypass(
             settings.blockNetworkImage = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // Force a clean non-WebView Chrome token so Turnstile doesn't instant-reject `; wv`.
+            // Strip `; wv` marker so Turnstile doesn't instant-reject embedded WebView.
             val baseUa = settings.userAgentString.orEmpty()
                 .replace("; wv", "")
                 .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
@@ -253,5 +340,15 @@ class KestrelCloudflareAutoBypass(
     companion object {
         const val HEADER_SKIP_CF = "X-Kestrel-Skip-Cf"
         private const val HOST_FAIL_COOLDOWN_MS = 45_000L
+
+        private val challengeFailedFlag: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
+
+        private val STATIC_MEDIA_EXTS = listOf(
+            ".m3u8", ".m3u", ".mpd", ".ts", ".m4s", ".mp4", ".m4v", ".mkv", ".webm",
+            ".aac", ".mp3", ".m4a", ".opus", ".ogg", ".flac", ".vtt", ".srt", ".ass",
+            ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".ico", ".woff", ".woff2"
+        )
+
+        fun lastAttemptedChallengeFailed(): Boolean = challengeFailedFlag.get() == true
     }
 }
