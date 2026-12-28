@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
+import com.kestrel.core.designsystem.SourceAppIcon
+import com.kestrel.core.designsystem.SourceAppIcons
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -69,7 +71,12 @@ fun KizakuLabsScreen(onBack: () -> Unit) {
             ) {
                 OutlinedButton(onClick = onBack) { Text("Back") }
                 listOf("Wrestling", "Telegram", "Debrid", "Transfer", "MiruTime", "Accounts").forEachIndexed { i, name ->
-                    Button(onClick = { tab = i }, enabled = tab != i) { Text(name) }
+                    Button(onClick = { tab = i }, enabled = tab != i) {
+                        SourceAppIcons.forName(name)?.let {
+                            SourceAppIcon(resId = it, size = 20.dp, modifier = Modifier.padding(end = 6.dp))
+                        }
+                        Text(name)
+                    }
                 }
             }
             when (tab) {

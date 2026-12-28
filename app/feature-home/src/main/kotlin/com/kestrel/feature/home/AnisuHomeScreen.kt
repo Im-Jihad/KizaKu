@@ -1591,7 +1591,7 @@ private fun ZangetsuHeroBanner(
     val pagerState = rememberPagerState(pageCount = { items.size })
     val zangetsuRed = Color(0xFFEF4444)
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val heroHeightDp = (screenHeightDp * 0.62f).coerceIn(480f, 640f).dp
+    val heroHeightDp = (screenHeightDp * 0.78f).coerceIn(580f, 820f).dp
     val providerIconReq = rememberKestrelImageRequest(
         url = activeProviderIconUrl,
         headers = emptyMap(),
@@ -1623,7 +1623,7 @@ private fun ZangetsuHeroBanner(
                 url = artUrl,
                 headers = media.posterHeaders,
                 width = 1080,
-                height = 1080
+                height = 1620
             )
             val metaLine = buildList {
                 val genres = (details?.tags?.takeIf { it.isNotEmpty() } ?: media.genres).take(2)

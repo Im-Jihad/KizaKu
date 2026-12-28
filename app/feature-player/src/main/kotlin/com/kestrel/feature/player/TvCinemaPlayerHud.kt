@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.player
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -858,6 +862,27 @@ fun TvCinemaPlayerHudOverlay(
                                             onChangePopup(TvPlayerPopup.SPEED)
                                         }
                                     },
+                                    onUserInteraction = onUserInteraction
+                                )
+                            }
+
+                            TvPlayerUiStyle.CHAYY_ASH_GRAY -> {
+                                TvChayySelectionDock(
+                                    isPlaying = isPlaying,
+                                    hasPrevEpisode = hasPrevEpisode,
+                                    hasNextEpisode = nextEpisode != null,
+                                    hasEpisodes = episodes.isNotEmpty(),
+                                    playPauseFocus = playPauseFocus,
+                                    episodesFocus = episodesFocus,
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onReplay10s = onReplay10s,
+                                    onForward10s = onForward10s,
+                                    onPreviousEpisode = onPreviousEpisode,
+                                    onNextEpisode = onNextEpisode,
+                                    onToggleEpisodes = {
+                                        onChangePopup(if (showInlineEpisodes) TvPlayerPopup.NONE else TvPlayerPopup.EPISODES)
+                                    },
+                                    onOpenPopup = onChangePopup,
                                     onUserInteraction = onUserInteraction
                                 )
                             }
@@ -3374,6 +3399,55 @@ fun TvCinemaPlayerHud(
 }
 
 @Composable
+private fun TvChayySelectionDock(
+    isPlaying: Boolean,
+    hasPrevEpisode: Boolean,
+    hasNextEpisode: Boolean,
+    hasEpisodes: Boolean,
+    playPauseFocus: FocusRequester,
+    episodesFocus: FocusRequester,
+    onTogglePlayPause: () -> Unit,
+    onReplay10s: () -> Unit,
+    onForward10s: () -> Unit,
+    onPreviousEpisode: () -> Unit,
+    onNextEpisode: () -> Unit,
+    onToggleEpisodes: () -> Unit,
+    onOpenPopup: (TvPlayerPopup) -> Unit,
+    onUserInteraction: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(ChayyPalette.Surface)
+            .border(1.dp, ChayyPalette.Border, RoundedCornerShape(16.dp))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ChayySelectionPill(
+            icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            label = if (isPlaying) "Pause" else "Play",
+            onClick = onTogglePlayPause,
+            modifier = Modifier.focusRequester(playPauseFocus),
+            onFocused = onUserInteraction
+        )
+        ChayySelectionPill(Icons.Rounded.FastRewind, "Back", onReplay10s, onFocused = onUserInteraction)
+        ChayySelectionPill(Icons.Rounded.FastForward, "Forward", onForward10s, onFocused = onUserInteraction)
+        if (hasPrevEpisode) ChayySelectionPill(Icons.Rounded.SkipPrevious, "Previous", onPreviousEpisode, onFocused = onUserInteraction)
+        if (hasNextEpisode) ChayySelectionPill(Icons.Rounded.SkipNext, "Next", onNextEpisode, onFocused = onUserInteraction)
+        if (hasEpisodes) {
+            ChayySelectionPill(Icons.Rounded.PlaylistPlay, "Episodes", onToggleEpisodes, Modifier.focusRequester(episodesFocus), onUserInteraction)
+        }
+        ChayySelectionPill(Icons.Rounded.Audiotrack, "Audio", { onOpenPopup(TvPlayerPopup.AUDIO) }, onFocused = onUserInteraction)
+        ChayySelectionPill(Icons.Rounded.Subtitles, "Subtitles", { onOpenPopup(TvPlayerPopup.SUBTITLES) }, onFocused = onUserInteraction)
+        ChayySelectionPill(Icons.Rounded.Storage, "Sources", { onOpenPopup(TvPlayerPopup.QUALITY) }, onFocused = onUserInteraction)
+        ChayySelectionPill(Icons.Rounded.Hd, "Quality", { onOpenPopup(TvPlayerPopup.VIDEO_QUALITY) }, onFocused = onUserInteraction)
+        ChayySelectionPill(Icons.Rounded.Speed, "Speed", { onOpenPopup(TvPlayerPopup.SPEED) }, onFocused = onUserInteraction)
+    }
+}
+
+@Composable
 private fun ChayyIconButton(
     icon: ImageVector,
     contentDescription: String,
@@ -3409,11 +3483,13 @@ private fun ChayyIconButton(
 private fun ChayySelectionPill(
     icon: ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {}
 ) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(if (focused) ChayyPalette.SurfaceFocused else ChayyPalette.SurfaceStrong)
             .border(
@@ -3421,8 +3497,10 @@ private fun ChayySelectionPill(
                 color = if (focused) ChayyPalette.BorderBright else ChayyPalette.Border,
                 shape = RoundedCornerShape(12.dp)
             )
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
