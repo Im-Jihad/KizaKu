@@ -40,6 +40,8 @@ import com.kestrel.domain.repository.ProviderCatalogResult
 import com.kestrel.domain.repository.ProviderSearchResult
 import com.kestrel.domain.repository.UniversalScraperRepository
 import com.kestrel.pluginhost.builtin.BuiltInMetadataClient
+import com.kestrel.pluginhost.compat.ProviderCompatGuard
+import com.kestrel.pluginhost.compat.SmartTubeAudioResolver
 import com.kestrel.pluginhost.metaaddons.MetaAddonConfig
 import com.kestrel.pluginhost.metaaddons.MetaAddonHub
 import com.kestrel.pluginhost.nuvio.CinemetaCatalogClient
@@ -611,19 +613,28 @@ class CatalogRepositoryImpl @Inject constructor(
             getCachedLinks(providerId, dataUrl)?.let { return@withContext Result.success(it) }
             val provider = findProviderWithFallback(providerId)
                 ?: return@withContext Result.failure(IllegalStateException("Provider unavailable ($providerId)"))
-            val baseResult = provider.getLinks(dataUrl)
+            val baseResult = ProviderCompatGuard.executeGuarded(
+                providerId = providerId,
+                providerName = provider.name,
+                ecosystem = provider.repoType.name,
+                language = provider.language,
+                iconUrl = provider.iconUrl,
+                timeoutMs = 45_000L
+            ) { provider.getLinks(dataUrl).getOrThrow() }
             val baseLinks = baseResult.getOrNull() ?: return@withContext baseResult
 
             // Also merge subtitles from any active Stremio subtitle addons when we have a Stremio-compatible ID.
             val extraSubs = fetchExtraStremioSubtitlesFromDataUrl(dataUrl, excludeProviderId = providerId)
-            val merged = if (extraSubs.isEmpty()) {
-                baseLinks
-            } else {
-                baseLinks.copy(subtitles = (baseLinks.subtitles + extraSubs).distinctBy { it.url })
-            }
+            val merged = baseLinks.copy(
+                streams = withCompanionAudio(baseLinks.streams),
+                subtitles = (baseLinks.subtitles + extraSubs).distinctBy { it.url }
+            )
             putCachedLinks(providerId, dataUrl, merged)
             Result.success(merged)
         }
+
+    private fun withCompanionAudio(streams: List<StreamSource>): List<StreamSource> =
+        SmartTubeAudioResolver.attachCompanionAudio(streams).ifEmpty { streams }
 
     override suspend fun resolvePlayableStream(source: StreamSource): Result<StreamSource> =
         withContext(ioDispatcher) {
@@ -789,7 +800,7 @@ class CatalogRepositoryImpl @Inject constructor(
 
         fun snapshot(completed: Int): MultiServerResolutionUpdate {
             val list = progressByProvider.values.toList()
-            val streams = list.flatMap { it.streams }
+            val streams = list.flatMap { withCompanionAudio(it.streams) }
                 .distinctBy { "${it.providerId}|${it.url.ifBlank { it.id }}" }
                 .sortedWith(
                     compareByDescending<StreamSource> { it.isBestRelease }
@@ -1233,7 +1244,12 @@ class CatalogRepositoryImpl @Inject constructor(
                         searchResults = provider.search(relaxedQuery, 1).getOrDefault(emptyList())
                     }
                 }
-                val bestMatch = pickBestSummaryMatch(
+                val strictMatch = if (target.episode != null) {
+                    EpisodeMatchResolver.pickBestSeriesMatch(searchResults, query, inferredYear, target.season)
+                } else {
+                    null
+                }
+                val bestMatch = strictMatch ?: pickBestSummaryMatch(
                     results = searchResults,
                     title = query,
                     year = inferredYear,
@@ -1246,7 +1262,14 @@ class CatalogRepositoryImpl @Inject constructor(
                     val s = target.season ?: 1
                     val e = target.episode ?: 1
                     val distinctSeasons = loaded.episodes.mapNotNull { it.season }.distinct().size
-                    val matchedEp = loaded.episodes.firstOrNull { ep ->
+                    val exactEp = if (target.episode != null) {
+                        EpisodeMatchResolver.pickExactEpisode(
+                            loaded.episodes, target.season, target.episode, query, bestMatch.title
+                        )
+                    } else {
+                        null
+                    }
+                    val matchedEp = exactEp ?: loaded.episodes.firstOrNull { ep ->
                         (ep.season == null || ep.season == s) && ep.episodeNumber == e
                     } ?: if (target.season == null && target.episode == null) {
                         loaded.episodes.firstOrNull()

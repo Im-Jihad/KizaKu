@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -118,6 +119,7 @@ fun SearchScreen(
     tvSearchStyle: TvSearchStyle = TvSearchStyle.MODERN,
     onOpenExtensions: () -> Unit,
     onOpenMedia: (MediaSummary) -> Unit,
+    onPlayDirect: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SearchViewModel = hiltViewModel()
 ) {
@@ -127,6 +129,7 @@ fun SearchScreen(
     val navClearance = kestrelNavClearance()
     val keyboardController = LocalSoftwareKeyboardController.current
     var showProviderFilterSheet by remember { mutableStateOf(false) }
+    var showTelegramSearch by remember { mutableStateOf(false) }
 
     LaunchedEffect(singleProviderMode, initialProviderId) {
         viewModel.configureScope(singleProviderMode, initialProviderId)
@@ -155,6 +158,7 @@ fun SearchScreen(
             onSelectSingleProvider = viewModel::selectSingleProvider,
             onOpenExtensions = onOpenExtensions,
             onOpenMedia = onOpenMedia,
+            onPlayDirect = onPlayDirect,
             modifier = modifier
         )
         return
@@ -292,6 +296,27 @@ fun SearchScreen(
                             unfocusedIndicatorColor = Color.Transparent,
                             cursorColor = colors.accent
                         )
+                    )
+                }
+
+                // Telegram Bot Movie Search Orb
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .kestrelSettingsGlass(
+                            tokens = liquid,
+                            cornerRadius = 25.dp,
+                            elevated = showTelegramSearch
+                        )
+                        .clickable { showTelegramSearch = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Send,
+                        contentDescription = "Telegram Bot Movie Search",
+                        tint = colors.accent,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
@@ -886,6 +911,16 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    if (showTelegramSearch) {
+        TelegramBotSearchDialog(
+            initialQuery = state.query,
+            okHttpClient = viewModel.okHttpClient,
+            playbackSessionManager = viewModel.playbackSessionManager,
+            onPlayReady = onPlayDirect,
+            onDismiss = { showTelegramSearch = false }
+        )
     }
 
     if (showProviderFilterSheet) {

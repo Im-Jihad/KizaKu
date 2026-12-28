@@ -10,8 +10,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -66,6 +72,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.URI
+import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -127,11 +134,81 @@ class HighSpeedDownloadManager @Inject constructor(
     private val _downloads = MutableStateFlow<List<DownloadTask>>(emptyList())
     val downloads: StateFlow<List<DownloadTask>> = _downloads.asStateFlow()
     private val lastProgressNotifyAtMs = ConcurrentHashMap<String, Long>()
+    private var networkCallbackRegistered = false
 
     init {
         activeInstance = this
         KestrelSystemDeckStore.initialize(context)
-        scope.launch { loadPersistedIndex() }
+        registerAutoResumeNetworkCallback()
+        scope.launch {
+            loadPersistedIndex()
+            dispatchQueuedTasks()
+        }
+    }
+
+    private fun registerAutoResumeNetworkCallback() {
+        if (networkCallbackRegistered) return
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scope.launch {
+                        delay(1_200L)
+                        autoResumeNetworkInterruptedTasks()
+                    }
+                }
+            })
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun autoResumeNetworkInterruptedTasks() {
+        val wifiOnly = KestrelNetworkGate.isDownloadsWifiOnlyActive(context)
+        val unmetered = isWifiOrUnmeteredActive()
+        if (wifiOnly && !unmetered) return
+        var resumedAny = false
+        _downloads.update { list ->
+            list.map { task ->
+                val waitingForNet = task.autoResumeOnNetwork &&
+                    (task.status == DownloadStatus.PAUSED || task.status == DownloadStatus.FAILED)
+                val waitingForWifi = task.status == DownloadStatus.PAUSED &&
+                    task.errorMessage?.contains("Wi-Fi", ignoreCase = true) == true
+                if (waitingForNet || waitingForWifi) {
+                    resumedAny = true
+                    task.copy(
+                        status = DownloadStatus.QUEUED,
+                        errorMessage = null,
+                        speedBytesPerSec = 0L,
+                        autoResumeOnNetwork = false
+                    )
+                } else {
+                    task
+                }
+            }
+        }
+        if (resumedAny) {
+            persistIndexAsync()
+            dispatchQueuedTasks()
+        }
+    }
+
+    private fun isNetworkError(t: Throwable): Boolean {
+        if (t is java.net.UnknownHostException ||
+            t is java.net.SocketTimeoutException ||
+            t is java.net.ConnectException ||
+            t is java.net.SocketException ||
+            t is javax.net.ssl.SSLException ||
+            t is java.io.InterruptedIOException ||
+            t is java.io.EOFException
+        ) return true
+        val msg = t.message.orEmpty().lowercase(Locale.US)
+        return "timeout" in msg || "timed out" in msg || "connection" in msg ||
+            "network" in msg || "unreachable" in msg || "reset" in msg ||
+            "broken pipe" in msg || "unable to resolve host" in msg ||
+            "http 429" in msg || "http 502" in msg || "http 503" in msg || "http 504" in msg
     }
 
     private fun resolveTargetBaseDir(): File {
@@ -172,8 +249,15 @@ class HighSpeedDownloadManager @Inject constructor(
                 it.status in setOf(DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.COMPLETED)
         }
         if (existing != null) {
-            if (existing.status == DownloadStatus.QUEUED) dispatchQueuedTasks()
-            return existing
+            if (existing.status == DownloadStatus.COMPLETED) {
+                val f = File(existing.localFilePath)
+                if (f.exists() && f.length() >= MIN_VALID_VIDEO_BYTES && existing.verifiedIntegrity) {
+                    return existing
+                }
+            } else {
+                if (existing.status == DownloadStatus.QUEUED) dispatchQueuedTasks()
+                return existing
+            }
         }
 
         val id = "dl_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
@@ -385,6 +469,11 @@ class HighSpeedDownloadManager @Inject constructor(
             else -> StreamFormat.OTHER
         }
 
+        val sidecarAudioFile = task.sidecarAudioPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val sidecarAudioUri = sidecarAudioFile
+            ?.takeIf { it.exists() && it.length() > 0L }
+            ?.let { Uri.fromFile(it).toString() }
+
         val source = StreamSource(
             id = "offline_${task.id}",
             providerId = task.providerId,
@@ -393,7 +482,8 @@ class HighSpeedDownloadManager @Inject constructor(
             url = fileUri,
             qualityLabel = task.qualityLabel,
             qualityScore = StreamMetadataParser.qualityRank(task.qualityLabel),
-            format = offlineFormat
+            format = offlineFormat,
+            companionAudioUrl = sidecarAudioUri
         )
         val episode = task.episodeId?.let { epId ->
             Episode(
@@ -498,19 +588,28 @@ class HighSpeedDownloadManager @Inject constructor(
             } catch (_: CancellationException) {
                 // Pause or cancel requested — status already updated by caller
             } catch (t: Throwable) {
-                val msg = t.message?.take(140)?.ifBlank { null }
-                    ?: "Download failed. Tap retry or pick another server."
+                val netLoss = isNetworkError(t)
+                val msg = if (netLoss) {
+                    "Connection lost · Will auto-resume when online"
+                } else {
+                    t.message?.take(140)?.ifBlank { null }
+                        ?: "Download failed. Tap retry or pick another server."
+                }
                 updateTask(taskId) {
                     if (it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.CANCELLED) it
                     else it.copy(
-                        status = DownloadStatus.FAILED,
+                        status = if (netLoss) DownloadStatus.PAUSED else DownloadStatus.FAILED,
                         speedBytesPerSec = 0L,
                         activeThreads = 0,
+                        retryCount = it.retryCount + 1,
+                        autoResumeOnNetwork = netLoss,
                         errorMessage = msg
                     )
                 }
-                _downloads.value.firstOrNull { it.id == taskId && it.status == DownloadStatus.FAILED }?.let { failed ->
-                    postFailureNotification(failed, msg)
+                if (!netLoss) {
+                    _downloads.value.firstOrNull { it.id == taskId && it.status == DownloadStatus.FAILED }?.let { failed ->
+                        postFailureNotification(failed, msg)
+                    }
                 }
                 persistIndex()
             } finally {
@@ -709,7 +808,10 @@ class HighSpeedDownloadManager @Inject constructor(
         }
         metaFile.delete()
 
-        val finalSize = finalFile.length().coerceAtLeast(totalBytes)
+        val finalSize = finalFile.length()
+        if (totalBytes > 0L && finalSize < (totalBytes * 0.98).toLong()) {
+            throw IOException("Incomplete download (${finalSize} / ${totalBytes} bytes)")
+        }
         finalizeCompletedDownload(task, finalFile, finalSize, totalSegments = task.totalSegments)
     }
 
@@ -759,6 +861,10 @@ class HighSpeedDownloadManager @Inject constructor(
                     throw IOException("Server returned HTTP ${response.code}")
                 }
                 val body = response.body ?: throw IOException("Empty response body")
+                val cType = response.header("Content-Type").orEmpty().lowercase(Locale.US)
+                if (cType.contains("text/html") || cType.contains("application/json")) {
+                    throw IOException("Server returned error page ($cType) instead of media")
+                }
                 val appendMode = response.code == 206 && existingBytes > 0L
                 val respLen = body.contentLength()
                 if (respLen > 0L) {
@@ -772,9 +878,16 @@ class HighSpeedDownloadManager @Inject constructor(
                     BufferedOutputStream(fos, IO_BUFFER_BYTES).use { bos ->
                         val buffer = ByteArray(IO_BUFFER_BYTES)
                         val input = body.byteStream()
+                        var checkedHead = appendMode
                         while (isActive) {
                             val read = input.read(buffer)
                             if (read == -1) break
+                            if (!checkedHead) {
+                                checkedHead = true
+                                if (looksLikeErrorPayload(buffer, read)) {
+                                    throw IOException("Server returned HTML/JSON error instead of media")
+                                }
+                            }
                             bos.write(buffer, 0, read)
                             downloadedAtomic.addAndGet(read.toLong())
                         }
@@ -793,6 +906,9 @@ class HighSpeedDownloadManager @Inject constructor(
         }
 
         val finalSize = finalFile.length()
+        if (totalBytes > 0L && finalSize < (totalBytes * 0.98).toLong()) {
+            throw IOException("Incomplete download (${finalSize} / ${totalBytes} bytes)")
+        }
         finalizeCompletedDownload(task, finalFile, finalSize, totalSegments = task.totalSegments)
     }
 
@@ -802,17 +918,30 @@ class HighSpeedDownloadManager @Inject constructor(
         val playlistFetch = fetchPlaylistText(task, task.streamUrl)
         var mediaPlaylistUrl = playlistFetch.finalUrl
         var mediaPlaylistText = playlistFetch.body
+        var separateAudioUrl: String? = null
+        var expectedSeparateAudio = false
 
         if (mediaPlaylistText.contains("#EXT-X-STREAM-INF", ignoreCase = true)) {
-            val preferred = task.qualityLabel.takeUnless { it.equals("Auto", ignoreCase = true) || it.isBlank() }
+            val preferred = task.languageLabel.takeUnless { it.equals("Auto", ignoreCase = true) || it.isBlank() }
                 ?: KestrelAtelierStore.current.downloadExtras.preferredQuality
             val chosenVariant = pickBestHlsVariant(
                 masterUrl = mediaPlaylistUrl,
                 masterText = mediaPlaylistText,
-                preferredQuality = preferred
+                preferredQuality = task.qualityLabel.takeUnless { it.equals("Auto", ignoreCase = true) || it.isBlank() }
+                    ?: preferred
             )
             if (chosenVariant != null) {
-                val subFetch = fetchPlaylistText(task, chosenVariant)
+                val chosenAudioRendition = pickBestHlsAudioRendition(
+                    masterUrl = mediaPlaylistUrl,
+                    masterText = mediaPlaylistText,
+                    audioGroupId = chosenVariant.audioGroupId,
+                    preferredLanguage = task.languageLabel
+                )
+                if (chosenAudioRendition?.uri != null) {
+                    separateAudioUrl = chosenAudioRendition.uri
+                    expectedSeparateAudio = true
+                }
+                val subFetch = fetchPlaylistText(task, chosenVariant.url)
                 mediaPlaylistUrl = subFetch.finalUrl
                 mediaPlaylistText = subFetch.body
             }
@@ -832,11 +961,11 @@ class HighSpeedDownloadManager @Inject constructor(
 
         val keyCache = ConcurrentHashMap<String, ByteArray>()
         parsed.segments.mapNotNull { it.keyUri }.distinct().forEach { keyUri ->
-            keyCache[keyUri] = fetchRawBytes(task, keyUri)
+            keyCache[keyUri] = fetchRawBytes(task, keyUri, allowSmall = true)
         }
 
         if (parsed.initMapUrl != null && initSegmentFile != null && !initSegmentFile.exists()) {
-            val initBytes = fetchRawBytes(task, parsed.initMapUrl)
+            val initBytes = fetchRawBytes(task, parsed.initMapUrl, allowSmall = true)
             initSegmentFile.writeBytes(initBytes)
         }
 
@@ -902,10 +1031,13 @@ class HighSpeedDownloadManager @Inject constructor(
                             try {
                                 val raw = fetchRawBytes(task, seg.url)
                                 val plain = if (seg.keyUri != null) {
-                                    val keyBytes = keyCache[seg.keyUri] ?: fetchRawBytes(task, seg.keyUri)
+                                    val keyBytes = keyCache[seg.keyUri] ?: fetchRawBytes(task, seg.keyUri, allowSmall = true)
                                     decryptAes128Cbc(raw, keyBytes, seg.ivBytes)
                                 } else {
                                     raw
+                                }
+                                if (plain.isEmpty() || looksLikeErrorPayload(plain, plain.size)) {
+                                    throw IOException("Invalid HLS segment $idx (error page or empty)")
                                 }
                                 val tmpSeg = File(stagingDir, String.format(Locale.US, "seg_%06d.tmp", idx))
                                 tmpSeg.writeBytes(plain)
@@ -921,7 +1053,7 @@ class HighSpeedDownloadManager @Inject constructor(
                                 val retryLimit = if (KestrelAtelierStore.current.downloadExtras.autoRetryInterrupted) MAX_CHUNK_RETRIES else 0
                                 attempt++
                                 if (attempt > retryLimit || !isActive) throw e
-                                delay(400L * attempt)
+                                delay((500L * attempt).coerceAtMost(4_000L))
                             }
                         }
                     }
@@ -932,6 +1064,7 @@ class HighSpeedDownloadManager @Inject constructor(
             telemetryJob.cancel()
         }
 
+        // Strict integrity check: never mark a broken/partial HLS download as completed.
         val mergedTmp = File(stagingDir, "merged_output.tmp")
         FileOutputStream(mergedTmp).use { fos ->
             BufferedOutputStream(fos, IO_BUFFER_BYTES).use { bos ->
@@ -940,23 +1073,136 @@ class HighSpeedDownloadManager @Inject constructor(
                 }
                 for (idx in 0 until totalSegments) {
                     val segFile = File(stagingDir, String.format(Locale.US, "seg_%06d.bin", idx))
-                    if (segFile.exists()) {
-                        segFile.inputStream().use { it.copyTo(bos, IO_BUFFER_BYTES) }
+                    if (!segFile.exists() || segFile.length() == 0L) {
+                        throw IOException("Missing HLS segment $idx/$totalSegments — refusing to save broken file")
                     }
+                    segFile.inputStream().use { it.copyTo(bos, IO_BUFFER_BYTES) }
                 }
                 bos.flush()
             }
         }
 
-        if (finalFile.exists()) finalFile.delete()
-        if (!mergedTmp.renameTo(finalFile)) {
-            mergedTmp.copyTo(finalFile, overwrite = true)
-            mergedTmp.delete()
+        var outputTargetFile = finalFile
+        var sidecarAudioFile: File? = null
+        if (expectedSeparateAudio && !separateAudioUrl.isNullOrBlank()) {
+            val audioStagingDir = File(downloadsDir, "${task.id}_hls_audio_tmp").apply { mkdirs() }
+            val audioFetch = fetchPlaylistText(task, separateAudioUrl)
+            val parsedAudio = parseMediaPlaylist(audioFetch.finalUrl, audioFetch.body)
+            if (parsedAudio.segments.isEmpty()) {
+                throw IOException("HLS dubbed audio playlist had no segments")
+            }
+            val audioKeyCache = ConcurrentHashMap<String, ByteArray>()
+            parsedAudio.segments.mapNotNull { it.keyUri }.distinct().forEach { keyUri ->
+                audioKeyCache[keyUri] = fetchRawBytes(task, keyUri, allowSmall = true)
+            }
+            val audioInitFile = parsedAudio.initMapUrl?.let { initUrl ->
+                File(audioStagingDir, "init_audio.mp4").also { f ->
+                    if (!f.exists()) f.writeBytes(fetchRawBytes(task, initUrl, allowSmall = true))
+                }
+            }
+            val audioIsFmp4 = parsedAudio.initMapUrl != null ||
+                parsedAudio.segments.first().url.contains(".m4s", ignoreCase = true) ||
+                parsedAudio.segments.first().url.contains(".mp4", ignoreCase = true)
+            val audioExt = when {
+                audioIsFmp4 -> "m4a"
+                parsedAudio.segments.first().url.contains(".aac", ignoreCase = true) -> "aac"
+                else -> "ts"
+            }
+
+            val audioJobs = parsedAudio.segments.mapIndexed { idx, seg ->
+                async(Dispatchers.IO) {
+                    val segFile = File(audioStagingDir, String.format(Locale.US, "aseg_%06d.bin", idx))
+                    if (segFile.exists() && segFile.length() > 0L) return@async
+                    semaphore.withPermit {
+                        var attempt = 0
+                        while (isActive) {
+                            try {
+                                val raw = fetchRawBytes(task, seg.url)
+                                val plain = if (seg.keyUri != null) {
+                                    val keyBytes = audioKeyCache[seg.keyUri] ?: fetchRawBytes(task, seg.keyUri, allowSmall = true)
+                                    decryptAes128Cbc(raw, keyBytes, seg.ivBytes)
+                                } else {
+                                    raw
+                                }
+                                if (plain.isEmpty() || looksLikeErrorPayload(plain, plain.size)) {
+                                    throw IOException("Invalid HLS audio segment $idx")
+                                }
+                                val tmpSeg = File(audioStagingDir, String.format(Locale.US, "aseg_%06d.tmp", idx))
+                                tmpSeg.writeBytes(plain)
+                                if (!tmpSeg.renameTo(segFile)) {
+                                    tmpSeg.copyTo(segFile, overwrite = true)
+                                    tmpSeg.delete()
+                                }
+                                downloadedBytes.addAndGet(plain.size.toLong())
+                                break
+                            } catch (e: Throwable) {
+                                if (e is CancellationException) throw e
+                                val retryLimit = if (KestrelAtelierStore.current.downloadExtras.autoRetryInterrupted) MAX_CHUNK_RETRIES else 0
+                                attempt++
+                                if (attempt > retryLimit || !isActive) throw e
+                                delay((500L * attempt).coerceAtMost(4_000L))
+                            }
+                        }
+                    }
+                }
+            }
+            audioJobs.awaitAll()
+
+            val mergedAudioTmp = File(audioStagingDir, "audio_merged.$audioExt")
+            FileOutputStream(mergedAudioTmp).use { fos ->
+                BufferedOutputStream(fos, IO_BUFFER_BYTES).use { bos ->
+                    if (audioInitFile != null && audioInitFile.exists()) {
+                        audioInitFile.inputStream().use { it.copyTo(bos, IO_BUFFER_BYTES) }
+                    }
+                    for (idx in parsedAudio.segments.indices) {
+                        val segFile = File(audioStagingDir, String.format(Locale.US, "aseg_%06d.bin", idx))
+                        if (!segFile.exists() || segFile.length() == 0L) {
+                            throw IOException("Missing HLS audio segment $idx/${parsedAudio.segments.size}")
+                        }
+                        segFile.inputStream().use { it.copyTo(bos, IO_BUFFER_BYTES) }
+                    }
+                    bos.flush()
+                }
+            }
+
+            // Try lossless mux into a single MP4 so external players & offline vault both have full audio.
+            val muxedMp4File = File(task.localFilePath.substringBeforeLast('.') + ".mp4")
+            val muxedOk = muxVideoAndAudioToMp4(mergedTmp, mergedAudioTmp, muxedMp4File)
+            if (muxedOk && muxedMp4File.exists() && muxedMp4File.length() >= MIN_VALID_VIDEO_BYTES) {
+                outputTargetFile = muxedMp4File
+                mergedTmp.delete()
+                audioStagingDir.deleteRecursively()
+            } else {
+                // Fallback: keep sidecar audio file and attach via MergingMediaSource in offline playback.
+                val persistentSidecar = File(task.localFilePath.substringBeforeLast('.') + ".audio.$audioExt")
+                if (persistentSidecar.exists()) persistentSidecar.delete()
+                if (!mergedAudioTmp.renameTo(persistentSidecar)) {
+                    mergedAudioTmp.copyTo(persistentSidecar, overwrite = true)
+                    mergedAudioTmp.delete()
+                }
+                sidecarAudioFile = persistentSidecar
+                audioStagingDir.deleteRecursively()
+            }
+        }
+
+        if (outputTargetFile != finalFile && finalFile.exists()) finalFile.delete()
+        if (mergedTmp.exists()) {
+            if (outputTargetFile.exists()) outputTargetFile.delete()
+            if (!mergedTmp.renameTo(outputTargetFile)) {
+                mergedTmp.copyTo(outputTargetFile, overwrite = true)
+                mergedTmp.delete()
+            }
         }
         stagingDir.deleteRecursively()
 
-        val finalSize = finalFile.length()
-        finalizeCompletedDownload(task, finalFile, finalSize, totalSegments = totalSegments)
+        val finalSize = outputTargetFile.length()
+        finalizeCompletedDownload(
+            task = task,
+            finalFile = outputTargetFile,
+            finalSize = finalSize,
+            totalSegments = totalSegments,
+            sidecarAudioFile = sidecarAudioFile
+        )
     }
 
     // ==================== LIVE PROGRESS NOTIFICATIONS & FOREGROUND SERVICE ====================
@@ -1104,19 +1350,46 @@ class HighSpeedDownloadManager @Inject constructor(
         task: DownloadTask,
         finalFile: File,
         finalSize: Long,
-        totalSegments: Int
+        totalSegments: Int,
+        sidecarAudioFile: File? = null
     ) {
+        val isMusic = task.providerId == MUSIC_PROVIDER_ID
+        val minBytes = if (isMusic) MIN_VALID_AUDIO_BYTES else MIN_VALID_VIDEO_BYTES
+        if (!finalFile.exists() || finalSize < minBytes) {
+            throw IOException("Downloaded file is empty or too small (${finalSize} bytes) — not marked done")
+        }
+        if (looksLikeErrorFile(finalFile)) {
+            finalFile.delete()
+            throw IOException("Downloaded file is an error page, not valid media")
+        }
+        val probe = inspectMediaTracks(finalFile)
+        val sidecarHasAudio = sidecarAudioFile != null && sidecarAudioFile.exists() && sidecarAudioFile.length() >= MIN_VALID_AUDIO_BYTES
+        val detectedAudio = probe.hasAudio || sidecarHasAudio
+        if (probe.extractorOpened && !isMusic && !probe.hasVideo) {
+            throw IOException("Downloaded file has no playable video track")
+        }
+        if (probe.extractorOpened && isMusic && !detectedAudio) {
+            throw IOException("Downloaded audio file has no playable audio track")
+        }
+        if (!isMusic && probe.extractorOpened && !detectedAudio && task.languageLabel !in setOf("Silent", "No Audio")) {
+            throw IOException("Downloaded episode has no audio track (video-only stream). Try another server.")
+        }
+
         cancelProgressNotification(task.id)
         updateTask(task.id) {
             it.copy(
                 status = DownloadStatus.COMPLETED,
                 localFilePath = finalFile.absolutePath,
+                sidecarAudioPath = sidecarAudioFile?.absolutePath,
                 totalBytes = finalSize,
                 downloadedBytes = finalSize,
                 totalSegments = totalSegments,
                 completedSegments = totalSegments,
                 speedBytesPerSec = 0L,
                 activeThreads = 0,
+                hasAudioTrack = detectedAudio,
+                verifiedIntegrity = true,
+                autoResumeOnNetwork = false,
                 errorMessage = null,
                 completedAtEpochMs = System.currentTimeMillis()
             )
@@ -1262,11 +1535,17 @@ class HighSpeedDownloadManager @Inject constructor(
         }
     }
 
-    private fun fetchRawBytes(task: DownloadTask, url: String): ByteArray {
+    private fun fetchRawBytes(task: DownloadTask, url: String, allowSmall: Boolean = false): ByteArray {
         val req = buildRequest(task, overrideUrl = url)
         clientForUrl(url).newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Segment HTTP ${resp.code}")
-            return resp.body?.bytes() ?: throw IOException("Empty segment response")
+            val cType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+            if (!allowSmall && (cType.contains("text/html") || cType.contains("application/json"))) {
+                throw IOException("Segment returned $cType error instead of media bytes")
+            }
+            val bytes = resp.body?.bytes() ?: throw IOException("Empty segment response")
+            if (!allowSmall && bytes.isEmpty()) throw IOException("Empty segment payload")
+            return bytes
         }
     }
 
@@ -1310,19 +1589,35 @@ class HighSpeedDownloadManager @Inject constructor(
         return builder.build()
     }
 
-    private fun pickBestHlsVariant(masterUrl: String, masterText: String, preferredQuality: String): String? {
-        data class Variant(val url: String, val height: Int, val bandwidth: Long)
+    private data class HlsVariant(
+        val url: String,
+        val height: Int,
+        val bandwidth: Long,
+        val audioGroupId: String?
+    )
+
+    private data class HlsAudioRendition(
+        val groupId: String,
+        val name: String,
+        val language: String,
+        val uri: String?,
+        val isDefault: Boolean,
+        val autoSelect: Boolean
+    )
+
+    private fun pickBestHlsVariant(masterUrl: String, masterText: String, preferredQuality: String): HlsVariant? {
         val lines = masterText.lines().map { it.trim() }
-        val variants = mutableListOf<Variant>()
+        val variants = mutableListOf<HlsVariant>()
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
             if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
                 val bw = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
                 val height = Regex("RESOLUTION=\\d+x(\\d+)").find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val audioGroup = Regex("AUDIO=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1)
                 val nextUri = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }
                 if (!nextUri.isNullOrBlank()) {
-                    variants += Variant(resolveRelativeUrl(masterUrl, nextUri), height, bw)
+                    variants += HlsVariant(resolveRelativeUrl(masterUrl, nextUri), height, bw, audioGroup)
                 }
             }
             i++
@@ -1330,7 +1625,163 @@ class HighSpeedDownloadManager @Inject constructor(
         if (variants.isEmpty()) return null
         val targetHeight = StreamMetadataParser.qualityRank(preferredQuality)
         val exact = variants.firstOrNull { it.height == targetHeight }
-        return (exact ?: variants.maxByOrNull { it.height * 1_000_000L + it.bandwidth })?.url
+        return exact ?: variants.maxByOrNull { it.height * 1_000_000L + it.bandwidth }
+    }
+
+    private fun pickBestHlsAudioRendition(
+        masterUrl: String,
+        masterText: String,
+        audioGroupId: String?,
+        preferredLanguage: String
+    ): HlsAudioRendition? {
+        val renditions = masterText.lines()
+            .map { it.trim() }
+            .filter { it.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && it.contains("TYPE=AUDIO", ignoreCase = true) }
+            .mapNotNull { line ->
+                val uri = Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1)
+                    ?.let { resolveRelativeUrl(masterUrl, it) }
+                if (uri.isNullOrBlank()) return@mapNotNull null
+                val grp = Regex("GROUP-ID=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1).orEmpty()
+                val name = Regex("NAME=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1).orEmpty()
+                val lang = Regex("LANGUAGE=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1).orEmpty()
+                val isDef = line.contains("DEFAULT=YES", ignoreCase = true)
+                val autoSel = line.contains("AUTOSELECT=YES", ignoreCase = true)
+                HlsAudioRendition(grp, name, lang, uri, isDef, autoSel)
+            }
+        if (renditions.isEmpty()) return null
+        val pool = if (!audioGroupId.isNullOrBlank()) {
+            renditions.filter { it.groupId.equals(audioGroupId, ignoreCase = true) }.ifEmpty { renditions }
+        } else {
+            renditions
+        }
+        val pref = preferredLanguage.lowercase(Locale.US)
+        val wantDub = "dub" in pref || "eng" in pref
+        val wantSub = "sub" in pref || "jpn" in pref || "japan" in pref
+        val scored = pool.maxByOrNull { r ->
+            val meta = "${r.name} ${r.language}".lowercase(Locale.US)
+            var score = 0
+            if (wantDub && ("en" == r.language.lowercase(Locale.US) || "eng" in meta || "english" in meta || "dub" in meta)) score += 100
+            if (wantSub && ("ja" == r.language.lowercase(Locale.US) || "jpn" in meta || "japanese" in meta)) score += 100
+            if ("hindi" in pref && ("hi" == r.language.lowercase(Locale.US) || "hin" in meta || "hindi" in meta)) score += 100
+            if ("bengali" in pref || "bangla" in pref) {
+                if ("bn" == r.language.lowercase(Locale.US) || "ben" in meta || "bengali" in meta || "bangla" in meta) score += 100
+            }
+            if ("tamil" in pref && ("ta" == r.language.lowercase(Locale.US) || "tam" in meta || "tamil" in meta)) score += 100
+            if ("telugu" in pref && ("te" == r.language.lowercase(Locale.US) || "tel" in meta || "telugu" in meta)) score += 100
+            if (r.isDefault) score += 20
+            if (r.autoSelect) score += 10
+            score
+        }
+        return scored
+    }
+
+    private data class TrackProbeResult(val extractorOpened: Boolean, val hasVideo: Boolean, val hasAudio: Boolean)
+
+    private fun inspectMediaTracks(file: File): TrackProbeResult {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            var hasVideo = false
+            var hasAudio = false
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) hasVideo = true
+                if (mime.startsWith("audio/")) hasAudio = true
+            }
+            TrackProbeResult(extractorOpened = true, hasVideo = hasVideo, hasAudio = hasAudio)
+        } catch (_: Throwable) {
+            TrackProbeResult(extractorOpened = false, hasVideo = false, hasAudio = false)
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun looksLikeErrorPayload(bytes: ByteArray, length: Int): Boolean {
+        val count = minOf(length, 64)
+        if (count <= 0) return true
+        val head = String(bytes, 0, count, Charsets.UTF_8).trimStart().lowercase(Locale.US)
+        return head.startsWith("<!doctype") || head.startsWith("<html") ||
+            head.startsWith("<head") || head.startsWith("{\"error") ||
+            head.startsWith("{\"message") || head.startsWith("<?xml")
+    }
+
+    private fun looksLikeErrorFile(file: File): Boolean = runCatching {
+        val buf = ByteArray(64)
+        val n = file.inputStream().use { it.read(buf) }
+        n <= 0 || looksLikeErrorPayload(buf, n)
+    }.getOrDefault(false)
+
+    private fun muxVideoAndAudioToMp4(videoFile: File, audioFile: File, outputFile: File): Boolean {
+        val vExt = MediaExtractor()
+        val aExt = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        return try {
+            vExt.setDataSource(videoFile.absolutePath)
+            aExt.setDataSource(audioFile.absolutePath)
+            var vSrcIdx = -1
+            var vFmt: MediaFormat? = null
+            for (i in 0 until vExt.trackCount) {
+                val fmt = vExt.getTrackFormat(i)
+                if (fmt.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")) {
+                    vSrcIdx = i
+                    vFmt = fmt
+                    break
+                }
+            }
+            var aSrcIdx = -1
+            var aFmt: MediaFormat? = null
+            for (i in 0 until aExt.trackCount) {
+                val fmt = aExt.getTrackFormat(i)
+                if (fmt.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")) {
+                    aSrcIdx = i
+                    aFmt = fmt
+                    break
+                }
+            }
+            if (vSrcIdx < 0 || vFmt == null || aSrcIdx < 0 || aFmt == null) return false
+
+            if (outputFile.exists()) outputFile.delete()
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val vDst = muxer.addTrack(vFmt)
+            val aDst = muxer.addTrack(aFmt)
+            muxer.start()
+
+            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+
+            vExt.selectTrack(vSrcIdx)
+            while (true) {
+                val size = vExt.readSampleData(buffer, 0)
+                if (size < 0) break
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = vExt.sampleTime
+                info.flags = if ((vExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                muxer.writeSampleData(vDst, buffer, info)
+                vExt.advance()
+            }
+
+            aExt.selectTrack(aSrcIdx)
+            while (true) {
+                val size = aExt.readSampleData(buffer, 0)
+                if (size < 0) break
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = aExt.sampleTime
+                info.flags = if ((aExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                muxer.writeSampleData(aDst, buffer, info)
+                aExt.advance()
+            }
+            muxer.stop()
+            true
+        } catch (_: Throwable) {
+            runCatching { outputFile.delete() }
+            false
+        } finally {
+            runCatching { muxer?.release() }
+            runCatching { vExt.release() }
+            runCatching { aExt.release() }
+        }
     }
 
     private data class HlsSegment(
@@ -1446,15 +1897,29 @@ class HighSpeedDownloadManager @Inject constructor(
         }
         val normalized = loaded.map { task ->
             when {
+                // Auto-resume downloads interrupted by app close/process kill!
                 task.status == DownloadStatus.DOWNLOADING -> task.copy(
-                    status = DownloadStatus.PAUSED,
+                    status = DownloadStatus.QUEUED,
                     speedBytesPerSec = 0L,
-                    activeThreads = 0
+                    activeThreads = 0,
+                    errorMessage = null
                 )
-                task.status == DownloadStatus.COMPLETED && !File(task.localFilePath).exists() -> task.copy(
-                    status = DownloadStatus.FAILED,
-                    errorMessage = "Offline file missing from storage"
-                )
+                task.status == DownloadStatus.COMPLETED -> {
+                    val f = File(task.localFilePath)
+                    val isMusic = task.providerId == MUSIC_PROVIDER_ID
+                    val minSize = if (isMusic) MIN_VALID_AUDIO_BYTES else MIN_VALID_VIDEO_BYTES
+                    when {
+                        !f.exists() -> task.copy(
+                            status = DownloadStatus.FAILED,
+                            errorMessage = "Offline file missing from storage"
+                        )
+                        f.length() < minSize || looksLikeErrorFile(f) -> task.copy(
+                            status = DownloadStatus.FAILED,
+                            errorMessage = "Incomplete or corrupted file — tap retry"
+                        )
+                        else -> task
+                    }
+                }
                 else -> task
             }
         }
@@ -1498,7 +1963,9 @@ class HighSpeedDownloadManager @Inject constructor(
     private fun cleanupTempFiles(task: DownloadTask) {
         File("${task.localFilePath}.part").takeIf { it.exists() }?.delete()
         File("${task.localFilePath}.chunks.json").takeIf { it.exists() }?.delete()
+        task.sidecarAudioPath?.takeIf { it.isNotBlank() }?.let { File(it).takeIf { f -> f.exists() }?.delete() }
         File(downloadsDir, "${task.id}_hls_tmp").takeIf { it.exists() }?.deleteRecursively()
+        File(downloadsDir, "${task.id}_hls_audio_tmp").takeIf { it.exists() }?.deleteRecursively()
     }
 
     private fun inferFileExtension(source: StreamSource): String {
@@ -1556,6 +2023,8 @@ class HighSpeedDownloadManager @Inject constructor(
         const val HLS_MAX_CONCURRENCY = 16
         const val IO_BUFFER_BYTES = 256 * 1024
         const val MIN_MULTITHREAD_BYTES = 4L * 1024 * 1024
-        const val MAX_CHUNK_RETRIES = 4
+        const val MIN_VALID_VIDEO_BYTES = 32L * 1024
+        const val MIN_VALID_AUDIO_BYTES = 4L * 1024
+        const val MAX_CHUNK_RETRIES = 6
     }
 }

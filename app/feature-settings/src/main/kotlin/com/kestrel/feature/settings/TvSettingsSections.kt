@@ -2013,6 +2013,29 @@ internal fun TvPlayerUiStylePreviewBox(
                         }
                     }
                 }
+
+                TvPlayerUiStyle.CHAYY_ASH_GRAY -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xCC5A616B))
+                            .border(0.8.dp, Color(0xDDEEF1F4), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(5) {
+                            Box(
+                                modifier = Modifier
+                                    .width(18.dp)
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xE04E555E))
+                            )
+                        }
+                    }
+                }
             }
         }
     }

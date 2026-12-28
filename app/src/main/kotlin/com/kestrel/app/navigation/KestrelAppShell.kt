@@ -667,23 +667,29 @@ fun KestrelAppShell(
                 }
 
                 composable(KestrelRoute.Settings.route) {
-                    SettingsScreen(
-                        initialDestination = pendingSettingsDestination,
-                        navigationNonce = settingsNavNonce,
-                        initialRepoDetailId = pendingRepoDetailId,
-                        onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) },
-                        activeProfile = activeProfile,
-                        onSwitchProfile = {
-                            if (isTvLayout) {
-                                showTvProfilePicker = true
-                            } else {
-                                showProfileDialog = true
-                            }
-                        },
-                        onOpenAppUpdateDialog = { showUpdateDialogManually = true },
-                        onOpenMediaDetails = { pId, mUrl -> navController.navigate(detailsRoute(pId, mUrl)) },
-                        onOpenSearchForPick = { query -> navigateToTopTab(searchRoute(query = query)) }
-                    )
+                    Box(Modifier.fillMaxSize()) {
+                        SettingsScreen(
+                            initialDestination = pendingSettingsDestination,
+                            navigationNonce = settingsNavNonce,
+                            initialRepoDetailId = pendingRepoDetailId,
+                            onExitSettings = { navigateToTopTab(KestrelRoute.Home.route) },
+                            activeProfile = activeProfile,
+                            onSwitchProfile = {
+                                if (isTvLayout) {
+                                    showTvProfilePicker = true
+                                } else {
+                                    showProfileDialog = true
+                                }
+                            },
+                            onOpenAppUpdateDialog = { showUpdateDialogManually = true },
+                            onOpenMediaDetails = { pId, mUrl -> navController.navigate(detailsRoute(pId, mUrl)) },
+                            onOpenSearchForPick = { query -> navigateToTopTab(searchRoute(query = query)) }
+                        )
+                        androidx.compose.material3.Button(
+                            onClick = { navController.navigate("kizaku_labs") },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp)
+                        ) { androidx.compose.material3.Text("New features") }
+                    }
                 }
 
                 composable(
@@ -779,6 +785,10 @@ fun KestrelAppShell(
                     KestrelStudioNovelReaderScreen(
                         onBack = { navController.popBackStack() }
                     )
+                }
+
+                composable("kizaku_labs") {
+                    KizakuLabsScreen(onBack = { navController.popBackStack() })
                 }
 
                 composable("iptv_manage") {

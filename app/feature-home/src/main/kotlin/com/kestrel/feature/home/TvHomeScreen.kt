@@ -1596,7 +1596,17 @@ private fun TvHomeModernSidebarLayout(
                 idxAfter == 0 -> TvHomeCardVariant.LANDSCAPE_META
                 else -> TvHomeCardVariant.POSTER_RATED
             }
-            TvCatalogCarouselRow(
+            if (variant == TvHomeCardVariant.POSTER_RATED) {
+                FastTvCatalogRow(
+                    row = row,
+                    pagination = TvRowPaginationState(hasMore = row.items.size >= 10),
+                    isLandscape = false,
+                    posterScale = customizeSettings.tvPosterScale,
+                    onFocused = {},
+                    onOpenMedia = onOpenMedia,
+                    onLoadNextPage = { _, _ -> onLoadMoreService() }
+                )
+            } else TvCatalogCarouselRow(
                 row = row,
                 cardStyle = customizeSettings.tvCardStyle,
                 expandOnFocus = false,

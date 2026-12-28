@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,19 +11,28 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,10 +47,227 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
+import com.kestrel.domain.model.MediaDetails
+import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.StreamFormat
+import com.kestrel.domain.model.StreamSource
+import com.kestrel.domain.playback.PlaybackSession
+import com.kestrel.domain.playback.PlaybackSessionManager
+import com.kestrel.pluginhost.wrestling.WatchWrestlingProvider
 import com.kestrel.pluginhost.wrestling.WrestlingBrand
 import com.kestrel.pluginhost.wrestling.WrestlingMirror
 import com.kestrel.pluginhost.wrestling.WrestlingShow
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import javax.inject.Inject
+
+data class WweStudioUiState(
+    val selectedBrand: WrestlingBrand = WrestlingBrand.ALL,
+    val shows: List<WrestlingShow> = emptyList(),
+    val activeShow: WrestlingShow? = null,
+    val mirrors: List<WrestlingMirror> = emptyList(),
+    val isLoading: Boolean = false,
+    val isLoadingMirrors: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@HiltViewModel
+class WweWrestlingStudioViewModel @Inject constructor(
+    okHttpClient: OkHttpClient,
+    private val playbackSessionManager: PlaybackSessionManager
+) : ViewModel() {
+
+    private val provider = WatchWrestlingProvider(okHttpClient)
+    private val _uiState = MutableStateFlow(WweStudioUiState())
+    val uiState: StateFlow<WweStudioUiState> = _uiState.asStateFlow()
+
+    init {
+        selectBrand(WrestlingBrand.ALL)
+    }
+
+    fun selectBrand(brand: WrestlingBrand) {
+        _uiState.update {
+            it.copy(
+                selectedBrand = brand,
+                isLoading = true,
+                errorMessage = null,
+                activeShow = null,
+                mirrors = emptyList()
+            )
+        }
+        viewModelScope.launch {
+            provider.fetchShows(brand = brand, page = 1)
+                .onSuccess { list ->
+                    _uiState.update {
+                        it.copy(
+                            shows = list,
+                            isLoading = false,
+                            errorMessage = if (list.isEmpty()) "No shows returned for ${brand.label}" else null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "Unable to load ${brand.label}"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openShow(show: WrestlingShow) {
+        _uiState.update { it.copy(activeShow = show, isLoadingMirrors = true, errorMessage = null) }
+        viewModelScope.launch {
+            provider.extractMirrors(show.pageUrl)
+                .onSuccess { list ->
+                    _uiState.update {
+                        it.copy(
+                            mirrors = list,
+                            isLoadingMirrors = false,
+                            errorMessage = if (list.isEmpty()) "No playback mirrors found for ${show.title}" else null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingMirrors = false,
+                            errorMessage = err.message ?: "Failed to extract mirrors"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun playMirror(show: WrestlingShow, mirror: WrestlingMirror, onPlayReady: () -> Unit) {
+        val lower = mirror.url.lowercase()
+        val format = when {
+            ".m3u8" in lower -> StreamFormat.HLS
+            ".mpd" in lower -> StreamFormat.DASH
+            ".mp4" in lower -> StreamFormat.MP4
+            else -> StreamFormat.OTHER
+        }
+        val source = StreamSource(
+            id = "ww_${show.id}_${mirror.url.hashCode()}",
+            providerId = "watchwrestling",
+            providerName = "WatchWrestling",
+            extractorName = "${mirror.serverGroup} · ${mirror.partLabel}",
+            url = mirror.url,
+            qualityLabel = "HD",
+            format = format,
+            referer = show.pageUrl
+        )
+        val details = MediaDetails(
+            id = show.id,
+            providerId = "watchwrestling",
+            providerName = "WatchWrestling",
+            title = show.title,
+            url = show.pageUrl,
+            type = MediaType.MOVIE,
+            posterUrl = show.coverImageUrl,
+            backdropUrl = show.coverImageUrl,
+            playDataUrl = show.pageUrl
+        )
+        playbackSessionManager.startSession(
+            PlaybackSession(
+                details = details,
+                selectedEpisode = null,
+                selectedSource = source,
+                links = ResolvedLinks(streams = listOf(source)),
+                isManuallySelected = true
+            )
+        )
+        onPlayReady()
+    }
+}
+
+@Composable
+fun WweWrestlingStudioRoute(
+    onBack: () -> Unit,
+    onPlayReady: () -> Unit,
+    viewModel: WweWrestlingStudioViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    BackHandler(onBack = onBack)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF2B3036))
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF393F48))
+                    .border(1.dp, Color(0x55C7CDD4), CircleShape)
+                    .focusable()
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color(0xFFF3F5F8),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = "WWE & Wrestling Studio",
+                color = Color(0xFFF3F5F8),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            if (state.isLoadingMirrors) {
+                CircularProgressIndicator(color = Color(0xFFF3F5F8), modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        }
+
+        state.errorMessage?.let { err ->
+            Text(
+                text = err,
+                color = Color(0xFFFCA5A5),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+            )
+        }
+
+        WweWrestlingStudioScreen(
+            shows = state.shows,
+            selectedBrand = state.selectedBrand,
+            isLoading = state.isLoading,
+            mirrors = state.mirrors,
+            activeShow = state.activeShow,
+            onSelectBrand = viewModel::selectBrand,
+            onOpenShow = viewModel::openShow,
+            onPlayMirror = { show, mirror -> viewModel.playMirror(show, mirror, onPlayReady) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
 
 private object StudioChayyColors {
     val Background = Color(0xFF2B3036)

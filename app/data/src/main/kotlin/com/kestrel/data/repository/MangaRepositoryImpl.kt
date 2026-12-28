@@ -45,6 +45,7 @@ import com.kestrel.pluginhost.suwatte.SuwattePaperbackAidokuEngine
 import com.kestrel.pluginhost.anymex.AnymeXAndLegadoRuntimeBridge
 import com.kestrel.pluginhost.anymex.AnymeXMangaNovelAdapter
 import com.kestrel.pluginhost.legado.LegadoNovelProvider
+import com.kestrel.pluginhost.mirutime.MiruTimeYamlRepoParser
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -294,8 +295,14 @@ class MangaRepositoryImpl @Inject constructor(
 
     private suspend fun addRepositoryInternal(rawInput: String): MangaRepoConfig {
         val trimmed = rawInput.trim()
+        val isMiruTimeYaml = trimmed.endsWith(".yaml", ignoreCase = true) ||
+            trimmed.endsWith(".yml", ignoreCase = true) ||
+            trimmed in DefaultMangaRepositories.MIRUTIME_MIRRORS ||
+            trimmed.contains("HnDK0/external-sources", ignoreCase = true)
         val isKotatsu = trimmed.contains("kotatsu", ignoreCase = true)
-        val parsed = if (isKotatsu) {
+        val parsed = if (isMiruTimeYaml) {
+            parseMiruTimeYamlRepo(trimmed)
+        } else if (isKotatsu) {
             val bundledSources = lnKotatsuRuntime.listBundledKotatsuSources()
             if (bundledSources.isNotEmpty()) {
                 repoParser.buildBundledKotatsuRepo(trimmed, trimmed, bundledSources)
@@ -375,6 +382,60 @@ class MangaRepositoryImpl @Inject constructor(
             mangaExtensionDao.upsertAllInTransaction(entities)
         }
         return parsed.repo
+    }
+
+    private suspend fun parseMiruTimeYamlRepo(rawUrl: String): ParsedAniyomiRepo {
+        val parser = MiruTimeYamlRepoParser(okHttpClient)
+        val urls = (listOf(rawUrl) + DefaultMangaRepositories.MIRUTIME_MIRRORS).distinct()
+        val manifest = parser.fetchRootManifest(urls).getOrThrow()
+        val repoId = "mirutime_" + MessageDigest.getInstance("SHA-256")
+            .digest(rawUrl.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+            .take(12)
+        val now = System.currentTimeMillis()
+        val plugins = coroutineScope {
+            manifest.languages.take(8).map { langIdx ->
+                async {
+                    parser.fetchLanguagePlugins(langIdx).getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten()
+        }
+        val extensions = plugins.distinctBy { it.id }.map { p ->
+            MangaExtensionMetadata(
+                id = "${repoId}_${p.id}",
+                repoId = repoId,
+                name = p.name,
+                packageName = "mirutime.${p.id}",
+                apkUrl = p.url,
+                iconUrl = p.iconUrl,
+                versionName = p.version,
+                lang = p.language,
+                sources = listOf(
+                    MangaSourceDescriptor(
+                        id = p.id,
+                        name = p.name,
+                        lang = p.language,
+                        baseUrl = p.url,
+                        isVideo = p.contentType.equals("bangumi", ignoreCase = true) ||
+                            p.contentType.equals("video", ignoreCase = true)
+                    )
+                )
+            )
+        }
+        return ParsedAniyomiRepo(
+            repo = MangaRepoConfig(
+                id = repoId,
+                url = rawUrl,
+                resolvedUrl = rawUrl,
+                name = "MiruTime v2 Lua Index",
+                description = "Official HnDK0 MiruTime v2 repository (${extensions.size} sources across ${manifest.languages.size} languages)",
+                badgeLabel = "MIRU",
+                addedAtEpochMs = now,
+                lastCheckedEpochMs = now,
+                isHealthy = true
+            ),
+            extensions = extensions
+        )
     }
 
     override suspend fun refreshRepository(repoId: String): Result<MangaRepoConfig> =

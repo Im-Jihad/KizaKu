@@ -130,8 +130,24 @@ class KestrelApplication : HikariApp() {
         appScope.launch {
             runCatching {
                 val cfInterceptor = CloudflareInterceptor(this@KestrelApplication)
-                KestrelGlobalInterceptors.cloudflareDelegate = cfInterceptor
-                KestrelGlobalInterceptors.cloudflareResetDelegate = { cfInterceptor.clearFailedHosts() }
+                val autoBypass = com.kestrel.core.network.KestrelCloudflareAutoBypass(
+                    this@KestrelApplication,
+                    com.kestrel.core.network.KestrelCookieJar
+                )
+                // New bypass first; the previous interceptor stays as the fallback.
+                KestrelGlobalInterceptors.cloudflareDelegate = okhttp3.Interceptor { chain ->
+                    val response = autoBypass.intercept(chain)
+                    if (response.code == 403 || response.code == 503) {
+                        response.close()
+                        cfInterceptor.intercept(chain)
+                    } else {
+                        response
+                    }
+                }
+                KestrelGlobalInterceptors.cloudflareResetDelegate = {
+                    autoBypass.clearHostCooldowns()
+                    cfInterceptor.clearFailedHosts()
+                }
             }
             val client = okHttpClient.get()
             runCatching { Http.init(this@KestrelApplication, client) }

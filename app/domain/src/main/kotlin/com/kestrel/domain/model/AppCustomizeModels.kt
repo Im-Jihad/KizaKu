@@ -117,6 +117,10 @@ enum class TvPlayerUiStyle(
     CLASSIC_HUD(
         "Classic Pill Bar",
         "Bottom quality/speed/resize/language pills with center play button"
+    ),
+    CHAYY_ASH_GRAY(
+        "Chayy Ash Gray",
+        "Bangla Chayy ash-gray HUD with floating selection bar & silent D-pad seek"
     )
 }
 

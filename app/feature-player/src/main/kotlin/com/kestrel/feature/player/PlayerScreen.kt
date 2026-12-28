@@ -1776,6 +1776,13 @@ fun PlayerScreen(
             .background(Color(0xFF14171C))
             .onPreviewKeyEvent { ev ->
                 if (!isTvLayout) return@onPreviewKeyEvent false
+                // Swallow seek-key releases while controls are hidden, so they don't open the overlay.
+                if (!latestTvZoomAdjustMode && !controlsVisible &&
+                    tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE &&
+                    TvSeekKeyRouter.route(ev, false, false) == TvPlayerKeyAction.CONSUME_SILENT
+                ) {
+                    return@onPreviewKeyEvent true
+                }
                 if (latestTvZoomAdjustMode) {
                     if (ev.type == KeyEventType.KeyDown) {
                         when (ev.key) {
@@ -1874,7 +1881,7 @@ fun PlayerScreen(
                                 false
                             }
                         }
-                        Key.DirectionLeft -> {
+                        Key.DirectionLeft, Key.MediaRewind -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
                                 val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
                                 val target = (basePos - quickHopMs).coerceAtLeast(0L)
@@ -1893,7 +1900,7 @@ fun PlayerScreen(
                                 false
                             }
                         }
-                        Key.DirectionRight -> {
+                        Key.DirectionRight, Key.MediaFastForward -> {
                             if (!controlsVisible && tvPopup == TvPlayerPopup.NONE && sheetMode == PlayerSheetMode.NONE) {
                                 val basePos = tvPendingSeekTargetMs ?: exoPlayer.currentPosition.coerceAtLeast(0L)
                                 val target = basePos + quickHopMs

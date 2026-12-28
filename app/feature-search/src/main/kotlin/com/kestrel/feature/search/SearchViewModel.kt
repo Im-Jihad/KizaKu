@@ -7,10 +7,12 @@ import com.kestrel.domain.model.GenreCategory
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.SearchContentCategory
 import com.kestrel.domain.model.StreamingServiceFilter
+import com.kestrel.domain.playback.PlaybackSessionManager
 import com.kestrel.domain.repository.CatalogRepository
 import com.kestrel.domain.repository.ProviderSearchResult
 import com.kestrel.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -82,7 +84,9 @@ data class SearchUiState(
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    val okHttpClient: OkHttpClient,
+    val playbackSessionManager: PlaybackSessionManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SearchUiState())

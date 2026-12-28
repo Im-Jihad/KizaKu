@@ -115,6 +115,8 @@ object ProviderCompatGuard {
                 state = SourceHealthState.DEGRADED
             )
             Result.failure(IllegalStateException("$providerName timed out after ${timeoutMs / 1000}s"))
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: NotImplementedError) {
             recordFailure(
                 providerId, providerName, ecosystem, language, iconUrl, 0L,
