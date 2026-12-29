@@ -521,6 +521,7 @@ fun KestrelAppShell(
                             onPlayMedia = { media ->
                                 navController.navigate(detailsRoute(media.providerId, media.url, resume = true))
                             },
+                            onPlayDirect = { navController.navigate("player") },
                             onOpenManga = { manga ->
                                 navController.navigate(mangaDetailsRoute(manga.extensionId, manga.sourceId, manga.url))
                             },
@@ -595,6 +596,7 @@ fun KestrelAppShell(
                         tvPosterScale = customize.tvPosterScale,
                         tvSearchStyle = customize.tvSearchStyle,
                         onOpenExtensions = { openSettingsAt(SettingsDestination.REPO_INSTALLS) },
+                        onPlayDirect = { navController.navigate("player") },
                         onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                     )
                 }

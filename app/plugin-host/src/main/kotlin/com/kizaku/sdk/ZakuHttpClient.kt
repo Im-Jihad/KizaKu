@@ -1,6 +1,5 @@
 package com.kizaku.sdk
 
-import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.core.network.KestrelDohDns
 import com.kestrel.core.network.KestrelGlobalInterceptors
@@ -16,15 +15,14 @@ import java.util.concurrent.TimeUnit
 
 class ZakuHttpClient(
     private val defaultUserAgent: String =
-        "Mozilla/5.0 (Linux; Android 14; Kestrel) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Kestrel) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
 ) {
-    // Share the exact same DoH, CookieJar, Accept-Encoding sanitizer, disguised media sniffing,
-    // and automatic Cloudflare WebView bypass pipeline used by CloudStream & other runtimes.
+    // Share DoH, CookieJar, Accept-Encoding sanitizer, and automatic Cloudflare WebView bypass.
+    // DisguisedHlsMediaInterceptor is intentionally omitted here because ZakuHttpClient fetches HTML/JSON APIs.
     val okHttp: OkHttpClient = OkHttpClient.Builder()
         .dns(KestrelDohDns)
         .cookieJar(KestrelCookieJar)
         .addInterceptor(KestrelGlobalInterceptors.acceptEncodingSanitizer)
-        .addInterceptor(DisguisedHlsMediaInterceptor)
         .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(28, TimeUnit.SECONDS)

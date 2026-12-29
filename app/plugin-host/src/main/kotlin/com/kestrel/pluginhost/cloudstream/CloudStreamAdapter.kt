@@ -40,10 +40,11 @@ import javax.net.ssl.SSLHandshakeException
  * isolating every call inside [PluginSandbox] + [ProviderCompatGuard].
  *
  * - Catches `NotImplementedError` safely on `search(query, page)`, `search(query)`,
- *   `load(url)`, and `loadLinks(...)` so partial/stub plugins (e.g. Marvel) never crash.
- * - Uses [SmartTubeAudioResolver] for adaptive video+audio pairing (SmartTube/YouTube/DASH).
+ *   `load(url)`, and `loadLinks(...)` so partial/stub plugins never crash.
+ * - Uses [SmartTubeAudioResolver.isVideoOnly] and deduplicates strictly by `url|extractorName`
+ *   so adaptive video-only streams (SmartTube/YouTube/DASH) are NEVER emitted silently before
+ *   their companion audio track is paired.
  * - Sanitizes all stream/subtitle headers via [KestrelHeaderSanitizer].
- * - Gives CNCVerse / Hotstar / Netflix / CloudStream plugins realistic 35-60s timeouts.
  */
 class CloudStreamAdapter(
     override val pluginId: String,
@@ -267,17 +268,18 @@ class CloudStreamAdapter(
         onSubtitle: (SubtitleTrack) -> Unit
     ): Result<ResolvedLinks> {
         val collectedStreams = Collections.synchronizedList(mutableListOf<StreamSource>())
+        val collectedAudio = Collections.synchronizedList(mutableListOf<StreamSource>())
         val collectedSubtitles = Collections.synchronizedList(mutableListOf<SubtitleTrack>())
-        val emittedStreamKeys = ConcurrentHashMap.newKeySet<String>()
-        val seenStreamKeys = ConcurrentHashMap.newKeySet<String>()
-        val seenSubKeys = ConcurrentHashMap.newKeySet<String>()
+        val seenStreamKeys = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        val seenSubKeys = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        // Deduplicate strictly by url|extractorName (NEVER include companionAudioUrl, or silent + paired both emit!)
+        val emittedStreamKeys = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
         val pendingVideoOnly = Collections.synchronizedList(mutableListOf<StreamSource>())
-        val latestBestAudio = java.util.concurrent.atomic.AtomicReference<StreamSource?>(null)
         val effectiveTimeoutMs = timeoutMs.coerceIn(30_000L, 65_000L)
 
         fun emitPaired(src: StreamSource) {
             if (SmartTubeAudioResolver.isAudioOnly(src)) return
-            val key = "${src.url}|${src.extractorName}|${src.companionAudioUrl.orEmpty()}"
+            val key = "${src.url}|${src.extractorName}"
             if (emittedStreamKeys.add(key)) {
                 onStream(src)
             }
@@ -340,27 +342,41 @@ class CloudStreamAdapter(
                                             mapped.url, mapped.headers, mapped.referer
                                         )
                                         SmartTubeAudioResolver.registerCompanionHeaders(mapped.url, safeAudioHeaders)
-                                        latestBestAudio.set(mapped)
+                                        collectedAudio.add(mapped)
                                         // Flush any adaptive video streams waiting for audio!
                                         val waiting = synchronized(pendingVideoOnly) {
                                             pendingVideoOnly.toList().also { pendingVideoOnly.clear() }
                                         }
+                                        val audioSnapshot = collectedAudio.toList()
                                         waiting.forEach { v ->
-                                            emitPaired(v.copy(companionAudioUrl = mapped.url))
+                                            val matchedAudio = SmartTubeAudioResolver.pickBestAudioForVideo(v, audioSnapshot)
+                                            emitPaired(
+                                                v.copy(
+                                                    companionAudioUrl = matchedAudio.url,
+                                                    audioTags = (v.audioTags + matchedAudio.audioTags + listOfNotNull(
+                                                        matchedAudio.qualityLabel.takeIf { it.isNotBlank() }
+                                                    )).distinct()
+                                                )
+                                            )
                                         }
                                         return@runCatching
                                     }
 
-                                    val urlLower = mapped.url.lowercase(java.util.Locale.US)
-                                    val looksVideoOnly = "video only" in mapped.qualityLabel.lowercase(java.util.Locale.US) ||
-                                        "video-only" in mapped.extractorName.lowercase(java.util.Locale.US) ||
-                                        ("googlevideo.com" in urlLower && Regex("""itag(?:=|%3d)(133|134|135|136|137|160|242|243|244|247|248|271|278|298|299|302|303|308|313|315|394|395|396|397|398|399|400|401|571)\b""").containsMatchIn(urlLower))
-
-                                    if (looksVideoOnly && mapped.companionAudioUrl.isNullOrBlank()) {
-                                        val audio = latestBestAudio.get()
-                                        if (audio != null) {
-                                            emitPaired(mapped.copy(companionAudioUrl = audio.url))
+                                    // Shared single source of truth covering modern VP9/AV1/HDR video-only itags (605..701).
+                                    if (SmartTubeAudioResolver.isVideoOnly(mapped) && mapped.companionAudioUrl.isNullOrBlank()) {
+                                        val audioSnapshot = collectedAudio.toList()
+                                        if (audioSnapshot.isNotEmpty()) {
+                                            val matchedAudio = SmartTubeAudioResolver.pickBestAudioForVideo(mapped, audioSnapshot)
+                                            emitPaired(
+                                                mapped.copy(
+                                                    companionAudioUrl = matchedAudio.url,
+                                                    audioTags = (mapped.audioTags + matchedAudio.audioTags + listOfNotNull(
+                                                        matchedAudio.qualityLabel.takeIf { it.isNotBlank() }
+                                                    )).distinct()
+                                                )
+                                            )
                                         } else {
+                                            // Hold back until audio arrives so silent video is never selected first!
                                             pendingVideoOnly.add(mapped)
                                         }
                                     } else {

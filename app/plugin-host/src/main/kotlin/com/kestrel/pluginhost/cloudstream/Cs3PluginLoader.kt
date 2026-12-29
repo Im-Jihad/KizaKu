@@ -108,11 +108,6 @@ class Cs3PluginLoader @Inject constructor(
     private val _homeReloadRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val homeReloadRequests: Flow<Unit> = _homeReloadRequests.asSharedFlow()
 
-    /**
-     * PERF: CloudStreamApp.init() reflectively loads MainAPIKt, nicehttp Requests, Jackson
-     * ObjectMapper, and SSL/OkHttp shims. Running it inside Hilt constructor init {} blocked
-     * the Main Thread for seconds on cold start! Initialize lazily on ioDispatcher instead.
-     */
     private fun ensureCloudStreamInitialized() {
         if (cloudStreamInitialized.compareAndSet(false, true)) {
             CloudStreamApp.init(context)
@@ -186,9 +181,8 @@ class Cs3PluginLoader @Inject constructor(
                     }
 
                     val beforeApis = APIHolder.allProviders.toSet()
-                    // Always pass applicationContext during background load() so plugins cannot
-                    // leak the host Activity or spam blocking promo Dialogs (e.g. AllForU popup loop).
-                    // Plugins still receive the live FragmentActivity in openOrLoadSettings().
+                    // Pass applicationContext during background load() so plugins cannot retain
+                    // the Activity before UI is mounted; CfWebViewDialog still uses live CommonActivity.activity.
                     val appContext: Context = context.applicationContext ?: context
                     val loadErr = runCatching {
                         if (instance is Plugin) {
@@ -290,7 +284,6 @@ class Cs3PluginLoader @Inject constructor(
             ?: return Result.failure(IllegalStateException("No active screen available for settings"))
         val hostActivity = rawActivity.findFragmentActivity() ?: rawActivity
 
-        // Defensive: attach bundled plugin resources if the plugin didn't declare requiresResources
         if (csPlugin.resources == null) {
             val archive = File(record.filePath)
             if (archive.exists() && hasZipResources(archive)) {
@@ -298,7 +291,6 @@ class Cs3PluginLoader @Inject constructor(
             }
         }
 
-        // Ensure PluginManager registries are synced before opening settings (some plugins inspect onlinePluginsList)
         PluginManager.plugins[record.filePath] = record.instance
         syncOnlinePluginsList()
 
@@ -317,7 +309,6 @@ class Cs3PluginLoader @Inject constructor(
                 )
 
                 if (hostActivity is FragmentActivity) {
-                    // Wait until lifecycle & FragmentManager are ready to accept BottomSheetDialogFragment.show()
                     var waitedMs = 0L
                     while (
                         (hostActivity.supportFragmentManager.isStateSaved ||
@@ -353,13 +344,6 @@ class Cs3PluginLoader @Inject constructor(
         customHeaders: Map<String, String>
     ): Result<Unit> = Result.success(Unit)
 
-
-    /**
-     * Adapts dynamically loaded CloudStream `.cs3` plugin `BottomSheetDialogFragment` / `DialogFragment`
-     * settings sheets so they render cleanly on Android TV (centered, expanded, generously sized,
-     * dark-themed rounded modal with visible D-pad focus highlight and automatic initial focus)
-     * instead of collapsing into a tiny clipped strip at the bottom-left of a 16:9 TV screen.
-     */
     private fun attachTvSettingsDialogHostCallbacks(activity: FragmentActivity) {
         val fm = activity.supportFragmentManager
         val isTv = isTelevisionOrWideLandscape(activity)
@@ -379,9 +363,9 @@ class Cs3PluginLoader @Inject constructor(
             override fun onFragmentDestroyed(fm: FragmentManager, f: Fragment) {
                 if (f is DialogFragment) {
                     runCatching { fm.unregisterFragmentLifecycleCallbacks(this) }
-                    // Immediately revoke CommonActivity.activity once the settings dialog closes
-                    // so plugins cannot retain the Activity to spawn promo sheets later.
-                    if (CommonActivity.activity === activity) {
+                    // Keep CommonActivity.activity bound while the Activity is alive so
+                    // CfWebViewDialog works for AnimeDekho, HDMovie2, and HiAnime.
+                    if ((activity.isFinishing || activity.isDestroyed) && CommonActivity.activity === activity) {
                         CommonActivity.setActivityInstance(null)
                     }
                 }
@@ -450,14 +434,11 @@ class Cs3PluginLoader @Inject constructor(
                 }
             }
 
-            // Ensure every interactive control inside the plugin settings XML is D-pad focusable
-            // with a clear highlight border and immediately receives initial focus on TV.
             rootView.post {
                 val focusTarget = enhanceTvDpadFocus(bottomSheet ?: rootView, density)
                 focusTarget?.requestFocus()
             }
         } else {
-            // Phone: keep native bottom-sheet UX, simply ensure it expands cleanly so options aren't clipped
             if (bottomSheet != null) {
                 runCatching {
                     val behavior = BottomSheetBehavior.from(bottomSheet)
@@ -642,7 +623,6 @@ class Cs3PluginLoader @Inject constructor(
             )
         }.onFailure {
             Log.w(TAG, "Could not attach resources for ${file.name}: ${it.message}")
-            // Fallback to host resources so resource lookups don't throw NPE
             if (plugin.resources == null) {
                 plugin.resources = context.resources
             }

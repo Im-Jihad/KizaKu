@@ -17,16 +17,17 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Self-healing media interceptor shared by KizaKu's phone & TV players:
- * - Zero-overhead fast path for GoogleVideo, plugin-owned decrypted streams, direct
- *   MP4/MKV/WebM/DASH/audio, signed cloud URLs, and standard `video/mp2t` HLS segments.
- * - Auto-rewrites Pixeldrain `/u/{id}` viewer links to direct `/api/file/{id}` streams.
- * - Recovers from CDN hotlink 403/401/400 across ALL 6 header strategies (including
- *   extension-less stream URLs that lacked an initial Referer).
- * - Detects real Cloudflare / Turnstile / "Attention Required" challenges on 403/503 and
- *   invokes the shared Cloudflare delegate once.
- * - Converts HTTP 200 HTML block/error pages into explicit HTTP 502 responses instead of
- *   feeding HTML to ExoPlayer (fixes misleading `ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED`).
+ * Self-healing media interceptor strictly scoped to player video/playlist requests:
+ * - 100% transparent pass-through for all non-player scraper, AJAX, handshake, and HTML API
+ *   requests (even when they carry Referer or Origin headers).
+ * - Zero-overhead fast path for GoogleVideo, plugin-owned decrypted streams (e.g. HDMovie2
+ *   getVideoInterceptor), direct MP4/MKV/WebM/DASH/audio, and standard `video/mp2t` segments.
+ * - Rewrites Pixeldrain `/u/<id>` and `/l/<id>` viewer links to `/api/file/<id>?download`
+ *   while preserving the original TLD (e.g. `.dev` or `.com`).
+ * - Recovers from CDN hotlink 403/401/400 across header strategies, NEVER poisoning
+ *   `hostStrategyCache` with an HTML error/block page.
+ * - Converts HTTP 200 HTML block/error pages into explicit HTTP 502 responses only for real
+ *   player media requests (eliminating misleading `ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED`).
  */
 object DisguisedHlsMediaInterceptor : Interceptor {
 
@@ -57,11 +58,11 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         RegexOption.IGNORE_CASE
     )
     private val MEDIA_PATH_HINT = Regex(
-        """(\.(m3u8|m3u|mpd|ts|m4s|mp4|m4v|mkv|webm|aac|mp3)(\?|$|#)|/(hls|dash|playlist|master|manifest|stream|video|chunk|seg|segment|proxy|file)/|master\.txt|playlist\.txt)""",
+        """(\.(m3u8|m3u|mpd|ts|m4s|mp4|m4v|mkv|webm|aac|mp3)(\?|$|#)|/(hls|dash|playlist|master|manifest|chunk|seg|segment)/|master\.txt|playlist\.txt)""",
         RegexOption.IGNORE_CASE
     )
     private val PIXELDRAIN_VIEW_URL = Regex(
-        """^https?://(?:www\.)?pixeldrain\.([a-z0-9.-]+)/u/([A-Za-z0-9_-]+)""",
+        """^https?://(?:www\.)?pixeldrain\.([a-z0-9.-]+)/(?:u|l)/([A-Za-z0-9_-]+)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -79,51 +80,52 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val rawIncoming = chain.request()
         val isPluginOwned = VideoInterceptorRegistry.isPluginOwnedRequest(rawIncoming)
         val strippedReq = VideoInterceptorRegistry.stripInternalHeader(rawIncoming)
-        val originalReq = rewriteKnownViewerUrls(strippedReq)
+        if (isPluginOwned) {
+            return chain.proceed(strippedReq)
+        }
 
-        val hostLower = originalReq.url.host.lowercase(Locale.US)
+        val urlStrRaw = strippedReq.url.toString()
+        val hostLower = strippedReq.url.host.lowercase(Locale.US)
+        if (hostLower == "127.0.0.1" || hostLower == "localhost") {
+            return chain.proceed(strippedReq)
+        }
+        val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(urlStrRaw)
+        if (isGoogleVideo) {
+            return chain.proceed(strippedReq)
+        }
+
+        val isGet = strippedReq.method.equals("GET", ignoreCase = true)
+        val isExplicitMediaRequest = strippedReq.header(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM) == "1"
+        val hasRange = strippedReq.header("Range") != null
+        val isRealMediaExt = MEDIA_PATH_HINT.containsMatchIn(urlStrRaw)
+
+        // CRITICAL: Never intercept, mutate headers, or cache strategies for general scraper,
+        // HTML page, AJAX, or API calls — even if they carry Referer or Origin headers!
+        if (!isGet || (!isExplicitMediaRequest && !hasRange && !isRealMediaExt)) {
+            return chain.proceed(strippedReq)
+        }
+
+        val originalReq = rewriteKnownViewerUrls(strippedReq)
         val queryLower = originalReq.url.encodedQuery.orEmpty().lowercase(Locale.US)
         val urlStr = originalReq.url.toString()
         val pathOnly = urlStr.substringBefore('?').substringBefore('#').lowercase(Locale.US)
-        val isGet = originalReq.method.equals("GET", ignoreCase = true)
-        val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(urlStr)
-        val isSignedCloud = isGoogleVideo ||
-            hostLower.contains("r2.cloudflarestorage.com") ||
-            hostLower.contains("pixeldrain.") ||
-            hostLower.contains("r2.dev") ||
+        val isSignedCloud = hostLower.contains("r2.cloudflarestorage.com") ||
+            hostLower.contains("pixeldrain.") && "/api/file/" in pathOnly ||
             queryLower.contains("x-amz-signature=")
 
-        if (isGoogleVideo || isPluginOwned) {
-            return chain.proceed(originalReq)
-        }
-        if (hostLower == "127.0.0.1" || hostLower == "localhost") {
-            return chain.proceed(originalReq)
-        }
-
-        val isApiLike = !isGet ||
-            originalReq.header("Accept").orEmpty().let { a ->
-                a.contains("application/json", ignoreCase = true) ||
-                    a.contains("text/html", ignoreCase = true)
-            } ||
-            urlStr.contains("/api/", ignoreCase = true) && !hostLower.contains("pixeldrain.") ||
+        val isApiLike = originalReq.header("Accept").orEmpty().let { a ->
+            a.contains("application/json", ignoreCase = true) ||
+                a.contains("text/html", ignoreCase = true)
+        } ||
+            (urlStr.contains("/api/", ignoreCase = true) && !(hostLower.contains("pixeldrain.") && "/api/file/" in pathOnly)) ||
             urlStr.contains("/ajax/", ignoreCase = true) ||
             pathOnly.endsWith(".json")
 
-        val isExplicitMediaRequest = originalReq.header(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM) == "1"
-
-        // Broadened: also probe extension-less media URLs coming from the player pipeline!
-        val canProbeHeaders = !isApiLike && (
-            isExplicitMediaRequest ||
-                originalReq.header("Range") != null ||
-                isSignedCloud ||
-                MEDIA_PATH_HINT.containsMatchIn(urlStr) ||
-                originalReq.header("Referer") != null ||
-                originalReq.header("Origin") != null
-            )
+        val canProbeHeaders = !isApiLike && (isExplicitMediaRequest || hasRange || isSignedCloud || isRealMediaExt)
 
         val cachedStrategy = if (canProbeHeaders) hostStrategyCache[hostLower] else null
         val startStrategy = when {
-            isSignedCloud && isGet -> HeaderStrategy.UA_ONLY
+            isSignedCloud -> HeaderStrategy.UA_ONLY
             cachedStrategy != null -> cachedStrategy
             else -> HeaderStrategy.ORIGINAL
         }
@@ -145,7 +147,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         var response = proceedWithProbeFlag(chain, initialReq, markProbe = canProbeHeaders)
 
         // Retry HTTP 416 Range Not Satisfiable once without Range header.
-        if (response.code == 416 && isGet && !initialReq.header("Range").isNullOrBlank() && !chain.call().isCanceled()) {
+        if (response.code == 416 && !initialReq.header("Range").isNullOrBlank() && !chain.call().isCanceled()) {
             response.close()
             val noRangeReq = applyStrategy(originalReq, startStrategy, stripRange = true)
             response = proceedWithProbeFlag(chain, noRangeReq, markProbe = canProbeHeaders)
@@ -170,7 +172,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     ("cloudflare" in serverHeader && "enable javascript" in pl)
             }.getOrDefault(false)
 
-        // Probe ALL remaining header strategies for CDN hotlink 403/401/400.
+        // Probe fallback header strategies on CDN hotlink 403/401/400.
         if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
             !chain.call().isCanceled()
@@ -194,8 +196,13 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     proceedWithProbeFlag(chain, candidateReq, markProbe = true)
                 }.getOrNull() ?: continue
                 if (candidateResp.isSuccessful) {
+                    val ct = candidateResp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                    val isHtmlPage = ct.contains("text/html") || ct.contains("application/xhtml")
                     response.close()
-                    hostStrategyCache[hostLower] = strategy
+                    // Never poison hostStrategyCache if the server returned an HTML block/landing page!
+                    if (!isHtmlPage) {
+                        hostStrategyCache[hostLower] = strategy
+                    }
                     response = candidateResp
                     break
                 } else {
@@ -272,7 +279,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 rawContentType.contains("octet-stream") ||
                 rawContentType.contains("javascript") ||
                 DISGUISED_EXT_HINT.containsMatchIn(urlStr) ||
-                (isHtmlDeclared && canProbeHeaders)
+                (isHtmlDeclared && isExplicitMediaRequest)
 
         if (!mightBeDisguisedMedia) return response
 
@@ -300,8 +307,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
             val sample = buffered.clone().readByteArray(available.toLong())
 
-            // CRITICAL FIX: Never feed an HTTP 200 HTML block/error page into ExoPlayer!
-            // That caused misleading `ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED` on dead/blocked servers.
+            // Never feed an HTTP 200 HTML block/error page into ExoPlayer on explicit media requests.
             if (isHtmlDeclared && looksLikeHtmlDocument(sample) && isExplicitMediaRequest) {
                 response.close()
                 return response.newBuilder()

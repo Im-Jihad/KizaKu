@@ -13,7 +13,6 @@ import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
-import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.core.network.KestrelDohDns
 import com.kestrel.core.network.KestrelGlobalInterceptors
@@ -39,6 +38,11 @@ import java.util.concurrent.TimeUnit
  * Host-level compatibility shims matching CloudStream3's `:app` runtime API
  * (`CloudStreamApp.Companion`, `AcraApplication.Companion`, `CommonActivity`, `MainActivity`).
  * Compiled with Jetpack Compose enabled so `$stable` fields match `.cs3` expectations.
+ *
+ * CRITICAL FIX: `DisguisedHlsMediaInterceptor` is intentionally NOT installed on CloudStream's
+ * NiceHttp `OkHttpClient` — it belongs strictly on the ExoPlayer client inside
+ * `KestrelFastPlaybackHelper` so plugin HTML/JSON/embed requests are never corrupted before
+ * Cloudflare bypass runs.
  */
 open class CloudStreamApp : Application() {
     override fun attachBaseContext(base: Context?) {
@@ -48,7 +52,7 @@ open class CloudStreamApp : Application() {
 
     companion object {
         private const val BROWSER_UA =
-            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
 
         @Volatile
         private var _context: WeakReference<Context>? = null
@@ -126,10 +130,7 @@ open class CloudStreamApp : Application() {
                 val reqBuilder = okhttp3.Request.Builder()
                     .method(httpMethod, requestBody)
                     .url(url)
-                    .addHeader(
-                        "User-Agent",
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                    )
+                    .header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
                 for ((headerName, headerValueList) in headers) {
                     val cleanName = KestrelHeaderSanitizer.sanitizeName(headerName)
                     if (cleanName.isEmpty()) continue
@@ -213,12 +214,11 @@ open class CloudStreamApp : Application() {
                             .followSslRedirects(true)
                         builder.interceptors().removeAll {
                             it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
-                                it === DisguisedHlsMediaInterceptor ||
-                                it === KestrelGlobalInterceptors.cloudflareBypass
+                                it === KestrelGlobalInterceptors.cloudflareBypass ||
+                                it.javaClass.simpleName == "DisguisedHlsMediaInterceptor"
                         }
                         val updated = builder
                             .addInterceptor(KestrelGlobalInterceptors.acceptEncodingSanitizer)
-                            .addInterceptor(DisguisedHlsMediaInterceptor)
                             .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
                             .build()
                         setBaseClient.invoke(requestsObj, updated)

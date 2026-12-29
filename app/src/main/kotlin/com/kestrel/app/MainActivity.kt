@@ -100,11 +100,11 @@ class MainActivity : com.hikari.app.MainActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Intentionally do NOT publish MainActivity into CommonActivity.activity globally:
-        // plugins (e.g. AllForU/AniVortex) grab it to spawn promo BottomSheetDialogs that lag
-        // and crash the app during startup/catalog scroll/server search. Internal Kizaku helpers
-        // use HikariApp.mainActivity, and Cs3PluginLoader binds CommonActivity only inside Settings.
-        CommonActivity.setActivityInstance(null)
+        // Publish live Activity (held as WeakReference inside CommonActivity) so CloudStream
+        // plugins such as AnimeDekho, HDMovie2, and HiAnime can display CfWebViewDialog to
+        // solve Cloudflare/Turnstile challenges just like in upstream CloudStream.
+        // PluginPromoDialogGuard remains installed to suppress spam/promo/donate sheets.
+        CommonActivity.setActivityInstance(this)
         HikariApp.mainActivity = this
         PluginPromoDialogGuard.install(this)
         if (KestrelCrashAndLogcatManager.hasUnreadCrash(this)) {
@@ -272,8 +272,6 @@ class MainActivity : com.hikari.app.MainActivity() {
                     KestrelLiveEffectsOverlay {
                         Box(modifier = Modifier.fillMaxSize()) {
                             val pendingTarget by deepLinkTargetState
-                            // Draw the skeleton at once on a cold start. The shell is mounted when its
-                            // dependencies are ready, so building them never blocks the first frame.
                             if (startupReady) {
                                 KestrelAppShell(
                                     initialCustomize = initialCustomize,
@@ -496,6 +494,7 @@ class MainActivity : com.hikari.app.MainActivity() {
 
     override fun onResume() {
         super.onResume()
+        CommonActivity.setActivityInstance(this)
         HikariApp.mainActivity = this
         if (KestrelSystemDeckStore.current.telemetry.panelCadenceModeId == 0) {
             TvDisplayPerformanceController.applyHighRefreshRate(this)

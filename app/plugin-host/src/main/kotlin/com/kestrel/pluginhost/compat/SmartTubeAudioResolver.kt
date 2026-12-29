@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.compat
 
+import android.net.Uri
 import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.domain.model.StreamSource
 import java.util.Locale
@@ -19,30 +20,64 @@ object SmartTubeAudioResolver {
         """itag(?:=|%3d)(139|140|141|233|234|249|250|251|256|258|325|327|328|380|599|600)\b""",
         RegexOption.IGNORE_CASE
     )
+
+    // Covers H.264, VP9, VP9-Premium, AV1, and HDR adaptive video-only itags (including 605..628 & 694..701)
     private val ADAPTIVE_VIDEO_ONLY_ITAG = Regex(
-        """itag(?:=|%3d)(133|134|135|136|137|160|242|243|244|247|248|271|278|298|299|302|303|308|313|315|394|395|396|397|398|399|400|401|571|694|695|696|697|698|699|700|701)\b""",
+        """itag(?:=|%3d)(133|134|135|136|137|160|242|243|244|247|248|271|278|298|299|302|303|308|313|315|394|395|396|397|398|399|400|401|571|602|603|604|605|606|609|612|614|616|617|620|623|625|628|694|695|696|697|698|699|700|701)\b""",
         RegexOption.IGNORE_CASE
     )
+
     private val MUXED_VIDEO_AUDIO_ITAG = Regex(
         """itag(?:=|%3d)(18|22|37|38|59|78|91|92|93|94|95|96)\b""",
         RegexOption.IGNORE_CASE
     )
 
+    /**
+     * Public single source of truth used by both [SmartTubeAudioResolver] and `CloudStreamAdapter`
+     * so adaptive video-only streams are NEVER emitted silently before companion audio is attached.
+     */
+    fun isVideoOnly(src: StreamSource): Boolean {
+        val urlLower = src.url.lowercase(Locale.US)
+        val meta = "${src.qualityLabel} ${src.extractorName}".lowercase(Locale.US)
+        if (isAudioOnly(src)) return false
+        if (MUXED_VIDEO_AUDIO_ITAG.containsMatchIn(urlLower)) return false
+        if (ADAPTIVE_VIDEO_ONLY_ITAG.containsMatchIn(urlLower)) return true
+        if ("video only" in meta || "video-only" in meta || "no audio" in meta || "silent" in meta) {
+            return true
+        }
+        return ("mime=video" in urlLower || "mime%3dvideo" in urlLower) &&
+            "audio" !in urlLower &&
+            !urlLower.contains(".m3u8")
+    }
+
+    fun isMuxed(src: StreamSource): Boolean =
+        MUXED_VIDEO_AUDIO_ITAG.containsMatchIn(src.url.lowercase(Locale.US))
+
     fun attachCompanionAudio(sources: List<StreamSource>): List<StreamSource> {
         if (sources.isEmpty()) return sources
         val sanitizedSources = sources.map(::sanitizeGoogleVideoHeaders)
-        val audioStreams = sanitizedSources.filter { isAudioOnly(it) && it.url.startsWith("http", ignoreCase = true) }
-        if (audioStreams.isEmpty()) return sanitizedSources
+        val audioStreams = sanitizedSources.filter {
+            isAudioOnly(it) && it.url.startsWith("http", ignoreCase = true)
+        }
+        if (audioStreams.isEmpty()) {
+            // If no adaptive audio exists, prefer muxed streams (itag 18/22/etc.) first so playback has sound.
+            val muxed = sanitizedSources.filter { !isVideoOnly(it) }
+            return if (muxed.isNotEmpty()) muxed + sanitizedSources.filter { isVideoOnly(it) } else sanitizedSources
+        }
 
-        val bestAudio = audioStreams.maxByOrNull { scoreAudio(it) } ?: return sanitizedSources
-        val safeAudioHeaders = prepareCompanionAudioHeaders(bestAudio.url, bestAudio.headers, bestAudio.referer)
-        registerCompanionHeaders(bestAudio.url, safeAudioHeaders)
+        // Pre-register sanitized headers for every discovered audio stream.
+        audioStreams.forEach { audio ->
+            registerCompanionHeaders(
+                audio.url,
+                prepareCompanionAudioHeaders(audio.url, audio.headers, audio.referer)
+            )
+        }
 
         val paired = sanitizedSources.mapNotNull { src ->
             if (isAudioOnly(src)) return@mapNotNull null
             if (!src.companionAudioUrl.isNullOrBlank()) {
                 val existingAudioUrl = src.companionAudioUrl!!.trim()
-                if (existingAudioUrl.startsWith("http", ignoreCase = true)) {
+                if (existingAudioUrl.startsWith("http", ignoreCase = true) && companionHeadersFor(existingAudioUrl) == null) {
                     registerCompanionHeaders(
                         existingAudioUrl,
                         prepareCompanionAudioHeaders(existingAudioUrl, src.headers, src.referer)
@@ -50,7 +85,8 @@ object SmartTubeAudioResolver {
                 }
                 return@mapNotNull src
             }
-            if (isLikelyAdaptiveVideoOnly(src)) {
+            if (isVideoOnly(src)) {
+                val bestAudio = pickBestAudioForVideo(src, audioStreams)
                 src.copy(
                     companionAudioUrl = bestAudio.url,
                     audioTags = (src.audioTags + bestAudio.audioTags + listOfNotNull(
@@ -63,6 +99,21 @@ object SmartTubeAudioResolver {
         }
         return paired.ifEmpty { sanitizedSources }
     }
+
+    fun pickBestAudioForVideo(video: StreamSource, audioStreams: List<StreamSource>): StreamSource {
+        val videoClient = extractGoogleClient(video.url)
+        val matchingClientAudio = if (videoClient.isNotEmpty()) {
+            audioStreams.filter { extractGoogleClient(it.url) == videoClient }
+        } else {
+            emptyList()
+        }
+        val candidates = if (matchingClientAudio.isNotEmpty()) matchingClientAudio else audioStreams
+        return candidates.maxByOrNull { scoreAudio(it) } ?: audioStreams.first()
+    }
+
+    private fun extractGoogleClient(url: String): String =
+        if (!KestrelHeaderSanitizer.isGoogleVideoUrl(url)) ""
+        else runCatching { Uri.parse(url).getQueryParameter("c").orEmpty().uppercase(Locale.US) }.getOrDefault("")
 
     fun registerCompanionHeaders(audioUrl: String, headers: Map<String, String>) {
         val key = audioUrl.trim()
@@ -138,17 +189,6 @@ object SmartTubeAudioResolver {
             pathOnly.endsWith(".mp3") ||
             pathOnly.endsWith(".ogg") ||
             AUDIO_ONLY_ITAG.containsMatchIn(urlLower)
-    }
-
-    private fun isLikelyAdaptiveVideoOnly(src: StreamSource): Boolean {
-        val urlLower = src.url.lowercase(Locale.US)
-        val meta = "${src.qualityLabel} ${src.extractorName}".lowercase(Locale.US)
-        if (MUXED_VIDEO_AUDIO_ITAG.containsMatchIn(urlLower)) return false
-        if (ADAPTIVE_VIDEO_ONLY_ITAG.containsMatchIn(urlLower)) return true
-        return "video only" in meta ||
-            "video-only" in meta ||
-            ("mime=video" in urlLower && "audio" !in urlLower) ||
-            ("mime%3dvideo" in urlLower && "audio" !in urlLower)
     }
 
     private fun scoreAudio(src: StreamSource): Int {

@@ -31,18 +31,20 @@ data class LiveProviderRule(
 
 data class LivePatcherState(
     val remoteUrl: String = "",
-    val versionLabel: String = "built-in-v1",
+    val versionLabel: String = "built-in-v2",
     val lastUpdatedEpochMs: Long = 0L,
     val rules: List<LiveProviderRule> = emptyList(),
-    val lastStatus: String = "Built-in PhisherRepo & playback rules active."
+    val lastStatus: String = "Clean upstream header preservation active."
 )
 
 /**
  * Live JSON Provider Hotfix Engine:
- * - Updates host/mirror rewrites, Referer/Origin/UA headers, MIME overrides, and dead-server filters
- *   WITHOUT reinstalling the KizaKu APK.
- * - Note: Native Kotlin/decoder binary changes still require an APK update; everything driven by
- *   domains, headers, URL patterns, and CloudStream .cs3 repos hot-updates live right here.
+ * - Preserves plugin-supplied Referer, Origin, and solved Cloudflare User-Agent by default
+ *   so HiAnime, HDMovie2, AnimeDekho, and all other CloudStream `.cs3` plugins match upstream
+ *   CloudStream behavior instead of being overwritten by stale hardcoded rules.
+ * - Keeps only universal viewer->direct rewrites (Pixeldrain preserving original TLD, Dropbox, //)
+ *   and cryptographically-signed CDN header stripping (R2, S3 X-Amz-Signature, Pixeldrain API).
+ * - Custom rules added by the user or fetched from a remote hotfix JSON still apply live.
  */
 object KizakuLiveProviderPatcher {
     private const val PREFS_NAME = "kizaku_live_provider_patcher"
@@ -52,7 +54,7 @@ object KizakuLiveProviderPatcher {
     private const val KEY_UPDATED = "updated_ms"
 
     private val PIXELDRAIN_VIEW_REGEX = Regex(
-        """^https?://(?:www\.)?pixeldrain\.[a-z0-9.]+/(?:u|l)/([A-Za-z0-9_-]+)""",
+        """^https?://(?:www\.)?pixeldrain\.([a-z0-9.-]+)/(?:u|l)/([A-Za-z0-9_-]+)""",
         RegexOption.IGNORE_CASE
     )
     private val DROPBOX_REGEX = Regex(
@@ -72,71 +74,58 @@ object KizakuLiveProviderPatcher {
         prefs = sp
         val savedJson = sp.getString(KEY_JSON, null)
         val savedUrl = sp.getString(KEY_URL, "").orEmpty()
-        val savedVersion = sp.getString(KEY_VERSION, "built-in-v1").orEmpty()
+        val savedVersion = sp.getString(KEY_VERSION, "built-in-v2").orEmpty()
         val savedUpdated = sp.getLong(KEY_UPDATED, 0L)
+        val staleBuiltInIds = setOf(
+            "builtin_vidstream_hls",
+            "builtin_sruby_hls",
+            "builtin_hubcloud_strip",
+            "builtin_hianime_hls",
+            "builtin_hdmovie2_ua"
+        )
         val loaded = if (!savedJson.isNullOrBlank()) {
-            runCatching { parseRulesArray(JSONArray(savedJson)) }.getOrNull().orEmpty()
+            runCatching {
+                parseRulesArray(JSONArray(savedJson)).filterNot { it.id in staleBuiltInIds }
+            }.getOrNull().orEmpty()
         } else {
             emptyList()
         }
         val merged = mergeRules(builtInRules(), loaded)
         _state.value = LivePatcherState(
             remoteUrl = savedUrl,
-            versionLabel = savedVersion,
+            versionLabel = if (savedVersion == "built-in-v1") "built-in-v2" else savedVersion,
             lastUpdatedEpochMs = savedUpdated,
             rules = merged,
             lastStatus = if (loaded.isNotEmpty()) {
                 "Loaded ${merged.size} live rules ($savedVersion)"
             } else {
-                "${merged.size} built-in PhisherRepo & player rules active"
+                "${merged.size} clean signed-CDN rules active (plugin headers preserved)"
             }
         )
     }
 
+    /**
+     * Intentionally minimal: never overwrite working plugin Referer/Origin/User-Agent/MIME
+     * for MegaCloud, HiAnime, HDMovie2, Vidstream, SRuby, or HubCloud redirect/embed URLs.
+     */
     fun builtInRules(): List<LiveProviderRule> = listOf(
-        LiveProviderRule(
-            id = "builtin_vidstream_hls",
-            matchHostOrProvider = "vidstream",
-            forceMime = "hls",
-            note = "Force HLS parser on disguised Vidstream/AnimeDekho manifests"
-        ),
-        LiveProviderRule(
-            id = "builtin_sruby_hls",
-            matchHostOrProvider = "sruby",
-            forceMime = "hls",
-            note = "Preserve Referer & force HLS fallback on SRuby Hindi Dub streams"
-        ),
-        LiveProviderRule(
-            id = "builtin_hubcloud_strip",
-            matchHostOrProvider = "hubcloud",
-            stripRefererAndOrigin = true,
-            note = "Signed HubCloud/R2 CDN links reject spoofed Referer/Origin with HTTP 403"
-        ),
         LiveProviderRule(
             id = "builtin_pixeldrain_api",
             matchHostOrProvider = "pixeldrain.",
             stripRefererAndOrigin = true,
-            note = "Rewrites viewer /u/<id> links to /api/file/<id>?download without Referer"
-        ),
-        LiveProviderRule(
-            id = "builtin_hianime_hls",
-            matchHostOrProvider = "megacloud",
-            forceReferer = "https://megacloud.blog/",
-            forceOrigin = "https://megacloud.blog",
-            forceMime = "hls",
-            note = "HiAnime / MegaCloud HLS hotlink header fix"
-        ),
-        LiveProviderRule(
-            id = "builtin_hdmovie2_ua",
-            matchHostOrProvider = "hdmovie2",
-            forceUserAgent = KestrelHeaderSanitizer.CHROME_DESKTOP_UA,
-            note = "Consistent desktop UA for Hdmovie2 embeds"
+            note = "Direct Pixeldrain /api/file/<id>?download without hotlink Referer/Origin"
         ),
         LiveProviderRule(
             id = "builtin_r2_signed",
             matchHostOrProvider = "r2.cloudflarestorage.com",
             stripRefererAndOrigin = true,
-            note = "Cloudflare R2 signed links return 403 if Referer/Origin is attached"
+            note = "Cloudflare R2 signed URLs reject extra Referer/Origin headers with HTTP 403"
+        ),
+        LiveProviderRule(
+            id = "builtin_amz_signed",
+            matchHostOrProvider = "x-amz-signature=",
+            stripRefererAndOrigin = true,
+            note = "S3/MinIO pre-signed URLs reject extra Referer/Origin headers with HTTP 403"
         )
     )
 
@@ -147,13 +136,13 @@ object KizakuLiveProviderPatcher {
     }
 
     fun applyBuiltInReset() {
-        prefs?.edit()?.remove(KEY_JSON)?.putString(KEY_VERSION, "built-in-v1")?.apply()
+        prefs?.edit()?.remove(KEY_JSON)?.putString(KEY_VERSION, "built-in-v2")?.apply()
         val list = builtInRules()
         _state.value = _state.value.copy(
-            versionLabel = "built-in-v1",
+            versionLabel = "built-in-v2",
             lastUpdatedEpochMs = System.currentTimeMillis(),
             rules = list,
-            lastStatus = "Reset to ${list.size} built-in hotfix rules."
+            lastStatus = "Reset to ${list.size} clean signed-CDN rules."
         )
     }
 
@@ -167,27 +156,6 @@ object KizakuLiveProviderPatcher {
         persistRules(current, _state.value.versionLabel, "Removed rule '$ruleId'")
     }
 
-    /**
-     * Fetches a live hotfix JSON file (no APK reinstall needed).
-     * Schema:
-     * {
-     *   "version": "2026.12.29-1",
-     *   "rules": [
-     *     {
-     *       "id": "hdmovie2_domain_fix",
-     *       "match": "oldhost.com",
-     *       "replaceHostWith": "newhost.com",
-     *       "forceReferer": "https://newhost.com/",
-     *       "forceOrigin": "https://newhost.com",
-     *       "forceUserAgent": "",
-     *       "stripRefererAndOrigin": false,
-     *       "forceMime": "hls",
-     *       "blockServer": false,
-     *       "note": "Updated mirror"
-     *     }
-     *   ]
-     * }
-     */
     suspend fun refreshFromRemoteUrl(
         okHttpClient: OkHttpClient,
         urlOverride: String? = null
@@ -224,8 +192,9 @@ object KizakuLiveProviderPatcher {
     }
 
     /**
-     * Rewrites known viewer URLs (Pixeldrain /u/<id> -> /api/file/<id>?download, Dropbox dl=1,
-     * protocol-relative //) AND applies matching live rules (host mirror swap, headers, MIME).
+     * Rewrites known viewer URLs (Pixeldrain /u/<id> or /l/<id> -> /api/file/<id>?download
+     * keeping the original TLD such as .dev or .com, Dropbox dl=1, protocol-relative //) and
+     * applies matching custom/signed-CDN rules strictly without clobbering working plugin headers.
      */
     fun applyToStream(
         rawUrl: String,
@@ -237,10 +206,10 @@ object KizakuLiveProviderPatcher {
         var url = rawUrl.trim()
         if (url.startsWith("//")) url = "https:$url"
 
-        // Built-in viewer -> direct file rewrites (fixes Video 3 Pixeldrain HTTP 404!)
         PIXELDRAIN_VIEW_REGEX.find(url)?.let { m ->
-            val id = m.groupValues[1]
-            url = "https://pixeldrain.com/api/file/$id?download"
+            val tld = m.groupValues[1]
+            val id = m.groupValues[2]
+            url = "https://pixeldrain.$tld/api/file/$id?download"
         }
         if (DROPBOX_REGEX.containsMatchIn(url) && "dl=0" in url) {
             url = url.replace("dl=0", "dl=1")
@@ -253,11 +222,19 @@ object KizakuLiveProviderPatcher {
         var stripRefOrigin = false
 
         val hostLower = runCatching { URI(url).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
-        val haystack = "$hostLower ${providerName.lowercase(Locale.US)} ${extractorName.lowercase(Locale.US)} ${url.lowercase(Locale.US)}"
+        val urlLower = url.lowercase(Locale.US)
+        val isBuiltInUrlOnly = { id: String -> id.startsWith("builtin_") }
+        val fullHaystack = "$hostLower ${providerName.lowercase(Locale.US)} ${extractorName.lowercase(Locale.US)} $urlLower"
 
         for (rule in _state.value.rules) {
             val needle = rule.matchHostOrProvider.trim().lowercase(Locale.US)
-            if (needle.isEmpty() || !haystack.contains(needle)) continue
+            if (needle.isEmpty()) continue
+            val matched = if (isBuiltInUrlOnly(rule.id)) {
+                urlLower.contains(needle)
+            } else {
+                fullHaystack.contains(needle)
+            }
+            if (!matched) continue
 
             if (rule.blockServer) blocked = true
             if (rule.replaceHostWith.isNotBlank() && hostLower.isNotBlank()) {
@@ -297,7 +274,6 @@ object KizakuLiveProviderPatcher {
             }
         }
 
-        // Preserve Referer inside headers map when present and not stripped.
         if (!stripRefOrigin && !referer.isNullOrBlank() && headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
             headers["Referer"] = referer
         }
@@ -373,16 +349,16 @@ object KizakuLiveProviderPatcher {
     }
 
     const val SAMPLE_HOTFIX_JSON = """{
-  "version": "2026.12.29-1",
+  "version": "2026.12.29-2",
   "rules": [
     {
-      "id": "hdmovie2_mirror",
-      "match": "hdmovie2",
+      "id": "custom_mirror_example",
+      "match": "example-cdn.invalid",
       "replaceHostWith": "",
-      "forceReferer": "https://hdmovie2.foo/",
-      "forceOrigin": "https://hdmovie2.foo",
+      "forceReferer": "https://example.invalid/",
+      "forceOrigin": "https://example.invalid",
       "forceMime": "hls",
-      "note": "Live Hdmovie2 header override"
+      "note": "Optional manual override"
     }
   ]
 }"""

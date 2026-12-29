@@ -11,9 +11,10 @@ import java.util.Locale
  * (e.g. Cyrillic homoglyph `е` U+0435 inside `User-Agent: ... (KHTML, likе Gecko) ...`
  * which causes OkHttp `headersCheckValue()` to throw `IllegalArgumentException`).
  *
- * Also aligns YouTube / `googlevideo.com` client User-Agents with modern 2026 InnerTube
- * clients (`VISIONOS 1.02`, `ANDROID_VR 1.65.10`, `IOS_PRODUCER 0.147.945`, `IOS 21.26.4`,
- * `ANDROID 20.10.38`) so SmartTube and adaptive streams never fail silently or HTTP 403.
+ * Also aligns YouTube / `googlevideo.com` client User-Agents with modern InnerTube
+ * clients (`VISIONOS 1.02`, `ANDROID_VR 1.60.19` matching SmartTube-v13.cs3,
+ * `IOS_PRODUCER 0.147.945`, `IOS 21.26.4`, `ANDROID 20.10.38`) so SmartTube and
+ * adaptive streams never fail silently or HTTP 403.
  */
 object KestrelHeaderSanitizer {
 
@@ -29,8 +30,9 @@ object KestrelHeaderSanitizer {
         "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US; Pixel 8; Build/AP2A.240805.005) gzip"
     const val YT_IOS_UA =
         "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
+    // Aligned with SmartTube-v13.cs3 InnerTube.kt ANDROID_VR client UA
     const val YT_ANDROID_VR_UA =
-        "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; GB) gzip"
     const val YT_TV_UA =
         "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 TV Safari/537.36"
 

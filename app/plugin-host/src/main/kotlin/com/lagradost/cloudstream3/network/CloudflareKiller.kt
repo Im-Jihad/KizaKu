@@ -19,15 +19,14 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * CloudStream `:app` CloudflareKiller interceptor matching upstream `recloudstream/cloudstream`
- * behavior: detects Cloudflare challenge responses (403/503/520), solves them once per host
- * via WebView (preserving existing logged-in session cookies rather than wiping CookieManager),
- * caches `cf_clearance` + matching WebView User-Agent, and retries on `app.baseClient` to avoid
- * OkHttp dispatcher deadlocks.
+ * behavior with full Cloudflare status code coverage (`403, 429, 503, 520, 521, 522, 524, 525, 530`).
+ * Plain API 429 rate limits without Cloudflare challenge HTML/headers are ignored so WebView is
+ * never spun up unnecessarily.
  */
 class CloudflareKiller : Interceptor {
     companion object {
         const val TAG = "CloudflareKiller"
-        private val ERROR_CODES = setOf(403, 503, 520)
+        private val ERROR_CODES = setOf(403, 429, 503, 520, 521, 522, 524, 525, 530)
         private val CLOUDFLARE_SERVERS = setOf("cloudflare-nginx", "cloudflare")
         private val hostLocks = ConcurrentHashMap<String, Mutex>()
         private val activeUrls = ThreadLocal.withInitial { HashSet<String>() }
@@ -88,7 +87,6 @@ class CloudflareKiller : Interceptor {
                     if (!isCloudflareChallenge(response)) {
                         return@runBlocking response
                     }
-                    // Saved clearance expired — evict and re-solve once.
                     response.close()
                     savedCookies.remove(host)
                     bypassCloudflare(chain, request, forceWebView = true)?.let {
@@ -121,6 +119,10 @@ class CloudflareKiller : Interceptor {
         val cfMitigated = response.header("cf-mitigated")?.lowercase().orEmpty()
         if ("challenge" in cfMitigated) return true
         val peek = runCatching { response.peekBody(12_288L).string() }.getOrDefault("")
+        // For HTTP 429, only treat it as a Cloudflare challenge when challenge HTML is actually returned.
+        if (response.code == 429) {
+            return KestrelCookieJar.isCloudflareOrWafHtml(peek)
+        }
         if (server in CLOUDFLARE_SERVERS) {
             return peek.isBlank() || KestrelCookieJar.isCloudflareOrWafHtml(peek)
         }
@@ -161,8 +163,6 @@ class CloudflareKiller : Interceptor {
             builder.header("Cookie", mergedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
         }
         val rebuilt = builder.build()
-        // Prefer app.baseClient to match upstream CloudStream and avoid dispatcher deadlocks
-        // when multiple requests hit the same host simultaneously.
         val baseClient = resolveCloudStreamBaseClient()
         return if (baseClient != null && baseClient.interceptors.none { it === this }) {
             baseClient.newCall(rebuilt).execute()

@@ -217,14 +217,19 @@ internal object CloudStreamMappers {
             rawHeaders = link.headers,
             rawReferer = link.referer
         )
+        // Check URL hints even when link.type == ExtractorLinkType.VIDEO (the default in
+        // CloudStream's newExtractorLink), and keep ambiguous/extension-less links as OTHER
+        // so ExoPlayer + DisguisedHlsMediaInterceptor auto-sniff HLS/DASH/MP4/MKV/TS cleanly.
+        val inferred = inferFormatFromUrl(patched.url)
         val format = when {
             patched.forceMime == "hls" -> StreamFormat.HLS
             patched.forceMime == "dash" -> StreamFormat.DASH
             patched.forceMime == "mp4" || patched.forceMime == "mkv" -> StreamFormat.MP4
             link.type == ExtractorLinkType.M3U8 -> StreamFormat.HLS
             link.type == ExtractorLinkType.DASH -> StreamFormat.DASH
-            link.type == ExtractorLinkType.VIDEO -> StreamFormat.MP4
-            else -> inferFormatFromUrl(patched.url)
+            inferred != StreamFormat.OTHER -> inferred
+            link.type == ExtractorLinkType.VIDEO -> StreamFormat.OTHER
+            else -> StreamFormat.OTHER
         }
         val qualityLabel = Qualities.entries.firstOrNull { it.value == link.quality }?.let {
             if (it == Qualities.Unknown) "Auto" else "${it.value}p"
@@ -243,12 +248,17 @@ internal object CloudStreamMappers {
         )
     }
 
-    fun mapSubtitleFile(sub: SubtitleFile): SubtitleTrack = SubtitleTrack(
-        url = sub.url,
-        language = sub.langTag ?: sub.lang,
-        label = sub.lang,
-        headers = KestrelHeaderSanitizer.sanitizeMap(sub.headers.orEmpty())
-    )
+    fun mapSubtitleFile(sub: SubtitleFile): SubtitleTrack {
+        val normalizedUrl = sub.url.trim().let { u ->
+            if (u.startsWith("//")) "https:$u" else u
+        }
+        return SubtitleTrack(
+            url = normalizedUrl,
+            language = sub.langTag ?: sub.lang,
+            label = sub.lang,
+            headers = KestrelHeaderSanitizer.sanitizeMap(sub.headers.orEmpty())
+        )
+    }
 
     private fun resolveItemUrl(raw: String?, baseUrl: String): String? {
         val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null

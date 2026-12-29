@@ -257,11 +257,15 @@ object KestrelFastPlaybackHelper {
         }
         val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(source.url)
         val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(source.url)
-        val userAgent = rawHeaders.entries
-            .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
-            ?.value
-            ?.takeIf { it.isNotBlank() }
-            ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url) else DEFAULT_USER_AGENT
+        val userAgent = if (isGoogleVideo) {
+            KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url)
+        } else {
+            rawHeaders.entries
+                .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_USER_AGENT
+        }
         val requestHeaders = rawHeaders.filterKeys { k ->
             val lk = k.lowercase(Locale.US)
             val v = rawHeaders[k].orEmpty().trim()
@@ -273,7 +277,7 @@ object KestrelFastPlaybackHelper {
                 "content-length", "transfer-encoding", "range", "accept-encoding"
             ) &&
                 !isInvalidRefOrOrigin &&
-                !((isSignedCloud || stripRefererAndOrigin) && (lk == "referer" || lk == "origin"))
+                !((isGoogleVideo || isSignedCloud || stripRefererAndOrigin) && (lk == "referer" || lk == "origin"))
         } + mapOf("Accept-Encoding" to "identity")
 
         return OkHttpDataSource.Factory(playerClient)
@@ -297,11 +301,15 @@ object KestrelFastPlaybackHelper {
         )
         val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(audioUrl)
         val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(audioUrl)
-        val userAgent = prepared.entries
-            .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
-            ?.value
-            ?.takeIf { it.isNotBlank() }
-            ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(audioUrl) else DEFAULT_USER_AGENT
+        val userAgent = if (isGoogleVideo) {
+            KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(audioUrl)
+        } else {
+            prepared.entries
+                .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_USER_AGENT
+        }
         val requestHeaders = prepared.filterKeys { k ->
             val lk = k.lowercase(Locale.US)
             lk !in setOf(
@@ -310,7 +318,8 @@ object KestrelFastPlaybackHelper {
             ) && !((isGoogleVideo || isSignedCloud) && (lk == "referer" || lk == "origin"))
         } + mapOf("Accept-Encoding" to "identity")
 
-        val audioClient = getOrCreatePlayerHttpClient(baseClient)
+        // Use the SAME resilient plugin-aware client (VideoInterceptor) as video so audio never bypasses plugin auth/signing!
+        val audioClient = buildResilientPlayerHttpClient(baseClient, fallbackVideoSource.id, audioUrl)
         val httpDs = OkHttpDataSource.Factory(audioClient)
             .setUserAgent(userAgent)
             .setDefaultRequestProperties(requestHeaders)
@@ -464,7 +473,7 @@ object KestrelFastPlaybackHelper {
             }
             MergingMediaSource(
                 /* adjustPeriodTimeOffsets = */ true,
-                /* clipDurations = */ false,
+                /* clipDurations = */ true,
                 videoSource,
                 audioSource
             )

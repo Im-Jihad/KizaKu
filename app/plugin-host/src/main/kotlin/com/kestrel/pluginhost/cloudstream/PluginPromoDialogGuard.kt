@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.RadioButton
@@ -17,23 +18,31 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import java.util.Locale
 
 /**
  * Safe, crash-free defense-in-depth guard suppressing plugin promo/Telegram/Donate bottom sheets
- * (e.g. AllForU / AniVortex sheets packaged inside 40+ `.cs3` plugins from the same repo).
+ * (e.g. AllForU / AniVortex sheets packaged inside `.cs3` plugins).
  *
- * - Never double-dismisses dialogs synchronously inside `onFragmentStarted` (posts a single
- *   safe `dismissAllowingStateLoss()` check after lifecycle settles).
- * - Never touches built-in `com.kestrel.*` dialogs or real plugin settings forms (containing
- *   EditText, Switch, SwitchCompat, CheckBox, RadioButton, SeekBar, or Spinner).
- * - Logs every suppressed promo sheet to [KestrelCrashAndLogcatManager] for diagnostics.
+ * - Never touches built-in `com.kestrel.*` dialogs.
+ * - Never touches Cloudflare / Turnstile WebView verification dialogs (e.g. `CfWebViewDialog` used
+ *   by AnimeDekho, HDMovie2, and HiAnime) or any dialog hosting a [WebView].
+ * - Never touches real plugin settings forms (containing interactive form controls).
  */
 object PluginPromoDialogGuard {
     private const val TAG = "PluginPromoGuard"
+
+    private val CHALLENGE_CLASS_ALLOWLIST = listOf(
+        "cfwebviewdialog",
+        "cloudflare",
+        "turnstile",
+        "captcha",
+        "challenge",
+        "webviewdialog",
+        "logindialog"
+    )
 
     private val PROMO_KEYWORDS = listOf(
         "telegram",
@@ -75,7 +84,7 @@ object PluginPromoDialogGuard {
         }
         activity.lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_DESTROY) {
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_DESTROY) {
                     synchronized(LOCK) { INSTALLED_ACTIVITIES.remove(key) }
                     runCatching {
                         activity.supportFragmentManager.unregisterFragmentLifecycleCallbacks(callbacks)
@@ -89,6 +98,8 @@ object PluginPromoDialogGuard {
         if (f !is DialogFragment) return false
         val clsName = f.javaClass.name
         if (clsName.startsWith("com.kestrel.")) return false
+        val clsLower = clsName.lowercase(Locale.US)
+        if (CHALLENGE_CLASS_ALLOWLIST.any { it in clsLower }) return false
         return f.javaClass.classLoader !== activity.classLoader || !clsName.startsWith("androidx.")
     }
 
@@ -106,11 +117,12 @@ object PluginPromoDialogGuard {
         }.getOrNull() ?: return
 
         val collectedText = StringBuilder()
-        var hasSettingsControl = false
+        var shouldSkip = false
 
         fun walk(view: View, depth: Int) {
-            if (depth > 16 || hasSettingsControl) return
-            if (view is EditText ||
+            if (depth > 16 || shouldSkip) return
+            if (view is WebView ||
+                view is EditText ||
                 view is Switch ||
                 view is SwitchCompat ||
                 view is CheckBox ||
@@ -118,7 +130,7 @@ object PluginPromoDialogGuard {
                 view is SeekBar ||
                 view is Spinner
             ) {
-                hasSettingsControl = true
+                shouldSkip = true
                 return
             }
             if (view is TextView) {
@@ -136,9 +148,13 @@ object PluginPromoDialogGuard {
         }
 
         runCatching { walk(rootView, 0) }
-        if (hasSettingsControl) return
+        if (shouldSkip) return
 
         val lowerText = collectedText.toString().lowercase(Locale.US)
+        if ("cloudflare" in lowerText || "verify you are human" in lowerText || "turnstile" in lowerText) {
+            return
+        }
+
         val matchCount = PROMO_KEYWORDS.count { kw -> kw in lowerText || kw in clsLower }
         val isPromo = matchCount >= 2 ||
             "allforu" in lowerText ||
@@ -152,7 +168,6 @@ object PluginPromoDialogGuard {
 
         Log.i(TAG, "Suppressing plugin promo sheet: ${dialogFragment.javaClass.name}")
         KestrelCrashAndLogcatManager.log(TAG, "I", "Suppressed plugin promo sheet: ${dialogFragment.javaClass.simpleName}")
-        // Single safe deferred dismiss: avoids Window/FragmentManager crashes during onStart/onResume.
         runCatching { dialog.window?.decorView?.alpha = 0f }
         rootView.post {
             runCatching {
