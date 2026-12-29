@@ -2,7 +2,7 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
-## [Unreleased] - 2026-12-29
+## [0.9.0] - 2026-12-29
 
 ### Added
 - **Mornye-Style Music Experience** — New mint music shell with Home, Library, Search, Radio and Mini Player tabs, a Mornye-style Settings hub with live search, and an illustrated Equalizer page.
