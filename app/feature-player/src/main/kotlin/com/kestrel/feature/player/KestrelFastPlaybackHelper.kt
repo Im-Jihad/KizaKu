@@ -426,10 +426,9 @@ object KestrelFastPlaybackHelper {
             }
             .build()
         val errorPolicy = kestrelFastLoadErrorPolicy()
-        // Match CloudStream CS3IPlayer: merge fragmented MP4 sidx boxes and NEVER force
+        // Match CloudStream CS3IPlayer: never force
         // constant-bitrate seeking across adaptive/fragmented/VBR/MKV/TS containers.
         val extractorsFactory = DefaultExtractorsFactory()
-            .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
         val hlsExtractorFactory = DefaultHlsExtractorFactory(
             DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
                 DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
@@ -512,10 +511,9 @@ object KestrelFastPlaybackHelper {
                     )
 
                 else -> {
-                    // Match CloudStream CS3IPlayer: merge fragmented MP4 sidx boxes and never use
+                    // Match CloudStream CS3IPlayer: never use
                     // constant-bitrate seeking for adaptive audio (e.g. itag=140/251/258/328/599/600).
                     val audioExtractors = DefaultExtractorsFactory()
-                        .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
                     val audioMime = when {
                         "mime=audio/webm" in audioDecoded ||
                             "itag=249" in audioDecoded || "itag=250" in audioDecoded ||

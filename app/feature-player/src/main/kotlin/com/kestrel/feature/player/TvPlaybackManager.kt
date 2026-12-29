@@ -210,7 +210,6 @@ class TvPlaybackManager(
         }
 
         val extractorsFactory = DefaultExtractorsFactory()
-            .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())

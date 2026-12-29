@@ -735,7 +735,6 @@ fun PlayerScreen(
                 .build()
 
             val extractorsFactory = DefaultExtractorsFactory()
-                .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
                 .apply {
                     if (isBackupFfmpeg) {
                         setTsExtractorFlags(
