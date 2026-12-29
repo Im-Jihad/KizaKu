@@ -152,7 +152,7 @@ object SmartTubeAudioResolver {
     }
 
     private fun scoreAudio(src: StreamSource): Int {
-        val raw = "${src.qualityLabel} ${src.extractorName} ${src.url}".lowercase(Locale.US)
+        val raw = "${src.qualityLabel} ${src.extractorName} ${src.url}".lowercase(Locale.US).replace("%3d", "=")
         var score = when {
             "itag=141" in raw -> 115
             "itag=140" in raw || "mp4a" in raw || "m4a" in raw -> 100

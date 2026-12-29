@@ -153,7 +153,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                         "__cf_chl_opt" in pl || "just a moment" in pl)
             }.getOrDefault(false)
 
-        // Bounded header fallback probing for CDN hotlink 403/401/400 (max 3 fast probes).
+        // Bounded header fallback probing for CDN hotlink 403/401/400 (all header strategies).
         if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
             !chain.call().isCanceled()
@@ -168,7 +168,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 HeaderStrategy.UA_ONLY,
                 HeaderStrategy.REFERER_ORIGIN,
                 HeaderStrategy.STREAM_ORIGIN
-            ).filter { it != startStrategy }.take(3)
+            ).filter { it != startStrategy }
 
             for (strategy in fallbacks) {
                 if (chain.call().isCanceled()) break
@@ -184,6 +184,30 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 } else {
                     candidateResp.close()
                 }
+            }
+        }
+
+        // Real Cloudflare challenge on a stream host: solve it once through the shared delegate.
+        if ((isExplicitCfChallenge || isHtmlTurnstileChallenge) &&
+            (response.code == 403 || response.code == 503) &&
+            canProbeHeaders &&
+            KestrelGlobalInterceptors.isMediaHeaderProbe.get() != true &&
+            !chain.call().isCanceled()
+        ) {
+            val cfDelegate = KestrelGlobalInterceptors.cloudflareDelegate
+            if (cfDelegate != null) {
+                response.close()
+                val retryWithCf = originalReq.newBuilder()
+                    .removeHeader(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM)
+                    .build()
+                val cfResp = runCatching {
+                    cfDelegate.intercept(
+                        object : Interceptor.Chain by chain {
+                            override fun request(): Request = retryWithCf
+                        }
+                    )
+                }.getOrNull()
+                response = cfResp ?: proceedWithProbeFlag(chain, originalReq, markProbe = true)
             }
         }
 

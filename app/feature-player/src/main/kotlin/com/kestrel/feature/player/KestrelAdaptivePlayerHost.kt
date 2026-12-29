@@ -160,7 +160,8 @@ fun KestrelAdaptivePlayerHost(
     LaunchedEffect(activeDrawer, showColorShadersDrawer) {
         onOverlayOpenChanged(activeDrawer != KizakuPlayerDrawerKind.NONE || showColorShadersDrawer)
     }
-    val hudHandlesSpinner = (isLandscapeMode && uiStyle.landscapePlayerStyle != KizakuLandscapePlayerStyle.KIZAKU_CINEMA) ||
+    val hudHandlesSpinner = (isLandscapeMode && (uiStyle.landscapePlayerStyle == KizakuLandscapePlayerStyle.CAPSULE_DOCK_PRO ||
+        uiStyle.landscapePlayerStyle == KizakuLandscapePlayerStyle.THEATER_CLEAN_BAR)) ||
         (!isLandscapeMode && uiStyle.portraitPlayerStyle == KizakuPortraitPlayerStyle.CLASSIC_PORTRAIT)
     LaunchedEffect(hudHandlesSpinner) {
         onHudSpinnerActiveChanged(hudHandlesSpinner)
@@ -282,6 +283,52 @@ fun KestrelAdaptivePlayerHost(
                     }
 
                     when (uiStyle.landscapePlayerStyle) {
+                        KizakuLandscapePlayerStyle.CINEMA_GLASS_PRO -> {
+                            CinemaGlassPlayerHud(
+                                visible = controlsVisible && activeDrawer == KizakuPlayerDrawerKind.NONE && !showColorShadersDrawer,
+                                isLocked = isControlsLocked,
+                                session = session,
+                                isPlaying = isPlaying,
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                playbackSpeed = playbackSpeed,
+                                activeAudioLabel = activeAudioLabel,
+                                activeSubtitleLabel = activeSubtitleLabel,
+                                onBack = onBack,
+                                onToggleLock = onToggleLock,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSeekByMs = onSeekByMs,
+                                onSeekToFraction = onSeekToFraction,
+                                onSelectSource = onSelectSource,
+                                onOpenSpeedSheet = onOpenSpeedSheet,
+                                onOpenEpisodesOnly = { activeDrawer = KizakuPlayerDrawerKind.EPISODES_POSTER },
+                                onOpenColorShadersDrawer = { showColorShadersDrawer = true },
+                                onRetryCloudflare = { onSelectSource(session.selectedSource) }
+                            )
+                        }
+                        KizakuLandscapePlayerStyle.CLASSIC_STREAM_DUAL -> {
+                            ClassicStreamPlayerHud(
+                                visible = controlsVisible && activeDrawer == KizakuPlayerDrawerKind.NONE && !showColorShadersDrawer,
+                                isLocked = isControlsLocked,
+                                session = session,
+                                isPlaying = isPlaying,
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                playbackSpeed = playbackSpeed,
+                                aspectLabel = aspectLabel,
+                                activeAudioLabel = activeAudioLabel,
+                                activeSubtitleLabel = activeSubtitleLabel,
+                                onBack = onBack,
+                                onToggleLock = onToggleLock,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSeekByMs = onSeekByMs,
+                                onSeekToFraction = onSeekToFraction,
+                                onCycleAspectRatio = onCycleAspectRatio,
+                                onOpenSpeedSheet = onOpenSpeedSheet,
+                                onOpenSourcesOnly = { activeDrawer = KizakuPlayerDrawerKind.SOURCES_SERVERS },
+                                onEnterPip = onEnterPip
+                            )
+                        }
                         KizakuLandscapePlayerStyle.KIZAKU_CINEMA -> {
                             KestrelCinemaPlayerHud(
                                 session = session,

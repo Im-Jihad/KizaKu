@@ -253,6 +253,8 @@ fun MusicExperienceScreen(
                             installed = mornyeInstalled,
                             isLoading = isMornyeLoading,
                             error = mornyeError,
+                            providers = providerOptions,
+                            selectedProviderId = selectedProviderId,
                             callbacks = callbacks
                         )
                         MusicNavTab.SEARCH -> MusicSearchTab(
@@ -918,11 +920,13 @@ private fun MusicExtensionsTab(
     installed: List<InstalledMornyeExtension>,
     isLoading: Boolean,
     error: String?,
+    providers: List<Pair<String?, String>>,
+    selectedProviderId: String?,
     callbacks: MusicExperienceCallbacks
 ) {
     val tokens = LocalMusicMintTokens.current
-    var filter by rememberSaveable { mutableStateOf(MusicExtensionCategoryFilter.ALL) }
     var search by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(MusicExtensionCategoryFilter.ALL) }
 
     val filtered = remember(catalogue, filter, search) {
         val q = search.trim().lowercase()
@@ -941,6 +945,10 @@ private fun MusicExtensionsTab(
     }
 
     LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.background)
+            .statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 228.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -948,7 +956,7 @@ private fun MusicExtensionsTab(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Text("Extensions / Repo", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
-                    Text("Mornye Official Registry (default)", fontSize = 12.sp, color = tokens.textSecondary)
+                    Text("Active engines & Mornye Official Registry", fontSize = 12.sp, color = tokens.textSecondary)
                 }
                 IconButton(
                     onClick = callbacks.onRefreshMornyeRegistry,
@@ -956,6 +964,30 @@ private fun MusicExtensionsTab(
                 ) { Icon(Icons.Outlined.Refresh, "Refresh registry", tint = tokens.accent) }
             }
             Spacer(Modifier.height(10.dp))
+            // Instant Music Source Selector (fixes "can't select music provider"!)
+            Text("ACTIVE MUSIC SOURCE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tokens.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(providers) { (id, label) ->
+                    val active = id == selectedProviderId
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (active) tokens.accent else tokens.surfaceCard)
+                            .border(1.dp, if (active) tokens.accent else tokens.divider, RoundedCornerShape(18.dp))
+                            .clickable { callbacks.onSearchSubmit("", id) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = if (active) "✓ $label" else label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) tokens.onAccent else tokens.textPrimary
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             RoundedSearchField(value = search, placeholder = "Search music extensions...", onValueChange = { search = it }, onSubmit = {})
             Spacer(Modifier.height(10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -975,10 +1007,11 @@ private fun MusicExtensionsTab(
             item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = tokens.accent) } }
         }
         if (!error.isNullOrBlank()) {
-            item { Text(error, color = tokens.textSecondary, modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(tokens.warmPink.copy(alpha = 0.35f)).padding(14.dp)) }
+            item { Text(error, color = tokens.textSecondary, modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(tokens.accentSoft).padding(14.dp)) }
         }
         items(filtered, key = { it.id }) { ext ->
             val inst = installed.firstOrNull { it.id == ext.id }
+            val isCompatible = inst?.compatibility == ExtensionCompatibility.COMPATIBLE
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -995,9 +1028,9 @@ private fun MusicExtensionsTab(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(tokens.accentSoft)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(ext.displayName, fontWeight = FontWeight.Bold, color = tokens.textPrimary, fontSize = 15.sp)
-                        Text("v${ext.version} • ${ext.category} • min ${ext.minAppVersion.ifBlank { "any" }}", fontSize = 11.5.sp, color = tokens.textMuted)
+                    Column(Modifier.weight(1f)) {
+                        Text(ext.displayName, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = tokens.textPrimary)
+                        Text("v${ext.version} • ${ext.category}", fontSize = 11.5.sp, color = tokens.textSecondary)
                     }
                     if (inst == null) {
                         Button(
@@ -1005,10 +1038,32 @@ private fun MusicExtensionsTab(
                             colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.onAccent),
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                        ) { Text("Inspect", fontSize = 12.sp) }
+                        ) { Text("Install", fontSize = 12.sp) }
                     } else {
-                        IconButton(onClick = { callbacks.onUninstallMornyeExtension(ext.id) }) {
-                            Icon(Icons.Outlined.DeleteOutline, "Remove", tint = tokens.textSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isCompatible && inst.enabled) tokens.accent else tokens.accentSoft)
+                                    .clickable(enabled = isCompatible) {
+                                        callbacks.onToggleMornyeExtension(ext.id, !inst.enabled)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        !isCompatible -> "Runtime N/A"
+                                        inst.enabled -> "Active ✓"
+                                        else -> "Use"
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isCompatible && inst.enabled) tokens.onAccent else tokens.textPrimary
+                                )
+                            }
+                            IconButton(onClick = { callbacks.onUninstallMornyeExtension(ext.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, "Remove", tint = tokens.textSecondary)
+                            }
                         }
                     }
                 }
@@ -1016,12 +1071,11 @@ private fun MusicExtensionsTab(
                     Text(ext.description, fontSize = 12.sp, color = tokens.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (inst != null) {
-                    val isCompatible = inst.compatibility == ExtensionCompatibility.COMPATIBLE
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isCompatible) tokens.accentSoft else tokens.warmPink.copy(alpha = 0.35f))
+                            .background(tokens.accentSoft)
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

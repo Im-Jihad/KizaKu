@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.wrestling
 
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.domain.model.StreamFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,7 +42,8 @@ data class WweResolvedStream(
     val streamUrl: String,
     val format: StreamFormat,
     val qualityLabel: String,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    val companionAudioUrl: String? = null
 )
 
 private data class InnerTubeClientProfile(
@@ -49,6 +51,12 @@ private data class InnerTubeClientProfile(
     val clientVersion: String,
     val clientId: String,
     val userAgent: String,
+    val osName: String = "Windows",
+    val osVersion: String = "10.0",
+    val deviceMake: String? = null,
+    val deviceModel: String? = null,
+    val androidSdkVersion: Int? = null,
+    val embedUrl: String? = null,
     val sendClientHeaders: Boolean = true
 )
 
@@ -79,7 +87,7 @@ class WweYouTubeCatalogueProvider @Inject constructor(
 
         private val SEARCH_CLIENT = InnerTubeClientProfile(
             clientName = "WEB",
-            clientVersion = "2.20250115.01.00",
+            clientVersion = "2.20260401.01.00",
             clientId = "1",
             userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
             sendClientHeaders = false
@@ -87,23 +95,61 @@ class WweYouTubeCatalogueProvider @Inject constructor(
 
         private val PLAYER_CLIENTS = listOf(
             InnerTubeClientProfile(
-                clientName = "IOS",
-                clientVersion = "19.29.1",
-                clientId = "5",
-                userAgent = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X; en_US)"
+                clientName = "VISIONOS",
+                clientVersion = "1.02",
+                clientId = "101",
+                userAgent = "com.google.visionos.youtube/1.02 (Apple Vision Pro; U; visionOS 2.3)",
+                osName = "visionOS",
+                osVersion = "2.3",
+                deviceMake = "Apple",
+                deviceModel = "RealityDevice14,1"
             ),
             InnerTubeClientProfile(
                 clientName = "ANDROID_VR",
-                clientVersion = "1.57.29",
+                clientVersion = "1.65.10",
                 clientId = "28",
-                userAgent = "com.google.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                osName = "Android",
+                osVersion = "12L",
+                deviceMake = "Oculus",
+                deviceModel = "Quest 3",
+                androidSdkVersion = 32
             ),
             InnerTubeClientProfile(
-                clientName = "ANDROID",
-                clientVersion = "19.29.37",
-                clientId = "3",
-                userAgent = "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US; Pixel 8; Build/AP2A.240805.005) gzip"
+                clientName = "IOS_PRODUCER",
+                clientVersion = "0.147.945",
+                clientId = "92",
+                userAgent = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2"
+            ),
+            InnerTubeClientProfile(
+                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                clientVersion = "2.0",
+                clientId = "85",
+                userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 TV Safari/537.36",
+                osName = "Tizen",
+                osVersion = "6.5",
+                embedUrl = "https://www.youtube.com"
+            ),
+            InnerTubeClientProfile(
+                clientName = "IOS",
+                clientVersion = "21.26.4",
+                clientId = "5",
+                userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2"
             )
+        )
+
+        private val PIPED_HOSTS = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.adminforge.de",
+            "https://api.piped.private.coffee"
         )
     }
 
@@ -149,6 +195,7 @@ class WweYouTubeCatalogueProvider @Inject constructor(
 
     suspend fun resolveStream(video: WweVideoItem): Result<WweResolvedStream> = withContext(Dispatchers.IO) {
         val errors = mutableListOf<String>()
+
         for (client in PLAYER_CLIENTS) {
             try {
                 val clientObj = JSONObject()
@@ -156,11 +203,23 @@ class WweYouTubeCatalogueProvider @Inject constructor(
                     .put("clientVersion", client.clientVersion)
                     .put("hl", "en")
                     .put("gl", "US")
+                    .put("osName", client.osName)
+                    .put("osVersion", client.osVersion)
+                    .apply {
+                        client.deviceMake?.let { put("deviceMake", it) }
+                        client.deviceModel?.let { put("deviceModel", it) }
+                        client.androidSdkVersion?.let { put("androidSdkVersion", it) }
+                    }
+                val contextObj = JSONObject().put("client", clientObj).apply {
+                    client.embedUrl?.let { embed ->
+                        put("thirdParty", JSONObject().put("embedUrl", embed))
+                    }
+                }
                 val bodyJson = JSONObject()
                     .put("videoId", video.videoId)
                     .put("contentCheckOk", true)
                     .put("racyCheckOk", true)
-                    .put("context", JSONObject().put("client", clientObj))
+                    .put("context", contextObj)
 
                 val rb = Request.Builder()
                     .url(PLAYER_ENDPOINT)
@@ -180,6 +239,7 @@ class WweYouTubeCatalogueProvider @Inject constructor(
                     }
                     resp.body?.string().orEmpty()
                 }
+
                 val root = JSONObject(raw)
                 val playability = root.optJSONObject("playabilityStatus")
                 val status = playability?.optString("status").orEmpty()
@@ -188,14 +248,30 @@ class WweYouTubeCatalogueProvider @Inject constructor(
                     errors += "${client.clientName}: $reason"
                     continue
                 }
+
                 val streamingData = root.optJSONObject("streamingData") ?: continue
-                val hlsUrl = streamingData.optString("hlsManifestUrl").trim()
-                val headers = mapOf(
+                // Never send Referer/Origin to googlevideo.com CDNs (triggers HTTP 403!).
+                val cdnHeaders = mapOf(
                     "User-Agent" to client.userAgent,
-                    "Origin" to "https://www.youtube.com",
-                    "Referer" to "https://www.youtube.com/"
+                    "Accept" to "*/*"
                 )
 
+                // 1. Prefer native HLS manifest (adaptive A/V muxed, instant ExoPlayer start).
+                val hlsUrl = streamingData.optString("hlsManifestUrl").trim()
+                if (hlsUrl.startsWith("http", ignoreCase = true)) {
+                    return@withContext Result.success(
+                        WweResolvedStream(
+                            videoId = video.videoId,
+                            title = video.title,
+                            streamUrl = hlsUrl,
+                            format = StreamFormat.HLS,
+                            qualityLabel = "Auto HD (HLS)",
+                            headers = cdnHeaders
+                        )
+                    )
+                }
+
+                // 2. Muxed progressive MP4 (itag 22 = 720p, itag 18 = 360p).
                 val formats = streamingData.optJSONArray("formats")
                 var bestMp4Url = ""
                 var bestHeight = 0
@@ -211,19 +287,6 @@ class WweYouTubeCatalogueProvider @Inject constructor(
                         }
                     }
                 }
-
-                if (hlsUrl.startsWith("http", ignoreCase = true)) {
-                    return@withContext Result.success(
-                        WweResolvedStream(
-                            videoId = video.videoId,
-                            title = video.title,
-                            streamUrl = hlsUrl,
-                            format = StreamFormat.HLS,
-                            qualityLabel = "Auto HD (HLS)",
-                            headers = headers
-                        )
-                    )
-                }
                 if (bestMp4Url.isNotBlank()) {
                     return@withContext Result.success(
                         WweResolvedStream(
@@ -232,7 +295,24 @@ class WweYouTubeCatalogueProvider @Inject constructor(
                             streamUrl = bestMp4Url,
                             format = StreamFormat.MP4,
                             qualityLabel = if (bestHeight > 0) "${bestHeight}p" else "HD MP4",
-                            headers = headers
+                            headers = cdnHeaders
+                        )
+                    )
+                }
+
+                // 3. Adaptive video + AAC companion audio (MergingMediaSource — fixes empty formats[]).
+                val adaptive = streamingData.optJSONArray("adaptiveFormats")
+                val (videoPair, audioUrl) = pickBestAdaptivePair(adaptive)
+                if (videoPair != null && audioUrl != null) {
+                    return@withContext Result.success(
+                        WweResolvedStream(
+                            videoId = video.videoId,
+                            title = video.title,
+                            streamUrl = videoPair.first,
+                            format = StreamFormat.MP4,
+                            qualityLabel = "${videoPair.second}p HD",
+                            headers = cdnHeaders,
+                            companionAudioUrl = audioUrl
                         )
                     )
                 }
@@ -241,12 +321,82 @@ class WweYouTubeCatalogueProvider @Inject constructor(
                 errors += "${client.clientName}: ${err.message?.take(80) ?: err.javaClass.simpleName}"
             }
         }
+
+        // 4. Piped fallback API if all InnerTube clients are blocked on this IP.
+        for (host in PIPED_HOSTS) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("$host/streams/${video.videoId}")
+                    .header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                    .header("Accept", "application/json")
+                    .build()
+                val raw = okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("Piped HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+                val root = JSONObject(raw)
+                val hls = root.optString("hls").trim()
+                if (hls.startsWith("http", ignoreCase = true)) {
+                    return@withContext Result.success(
+                        WweResolvedStream(
+                            videoId = video.videoId,
+                            title = video.title,
+                            streamUrl = hls,
+                            format = StreamFormat.HLS,
+                            qualityLabel = "Auto HD (Piped HLS)",
+                            headers = mapOf("User-Agent" to KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                errors += "PIPED: ${err.message?.take(60)}"
+            }
+        }
+
         Result.failure(
             IOException(
                 "Unable to resolve playable YouTube stream for this WWE video. " +
-                    (errors.firstOrNull() ?: "Video may be age- or region-restricted.")
+                    errors.take(2).joinToString(" | ").ifBlank { "Video may be age- or region-restricted." }
             )
         )
+    }
+
+    private fun pickBestAdaptivePair(adaptive: JSONArray?): Pair<Pair<String, Int>?, String?> {
+        if (adaptive == null) return null to null
+        var bestVideo: Pair<String, Int>? = null
+        var bestVideoScore = -1
+        var bestAudioUrl: String? = null
+        var bestAudioScore = -1
+        for (i in 0 until adaptive.length()) {
+            val f = adaptive.optJSONObject(i) ?: continue
+            val url = f.optString("url").trim()
+            if (!url.startsWith("http", ignoreCase = true)) continue
+            val mime = f.optString("mimeType").lowercase(Locale.US)
+            val bitrate = f.optInt("bitrate", 0)
+            if (mime.startsWith("video/mp4") && "avc1" in mime) {
+                val h = f.optInt("height", 0)
+                if (h in 360..1080) {
+                    val score = h * 10_000 + (bitrate / 1000)
+                    if (score > bestVideoScore) {
+                        bestVideoScore = score
+                        bestVideo = url to h
+                    }
+                }
+            } else if (mime.startsWith("audio/mp4") || "mp4a" in mime) {
+                val score = 100_000 + (bitrate / 1000)
+                if (score > bestAudioScore) {
+                    bestAudioScore = score
+                    bestAudioUrl = url
+                }
+            } else if (mime.startsWith("audio/webm") && bestAudioScore < 50_000) {
+                val score = bitrate / 1000
+                if (score > bestAudioScore) {
+                    bestAudioScore = score
+                    bestAudioUrl = url
+                }
+            }
+        }
+        return bestVideo to bestAudioUrl
     }
 
     internal fun parseSearchResponse(rawJson: String, section: WweSection): List<WweVideoItem> {

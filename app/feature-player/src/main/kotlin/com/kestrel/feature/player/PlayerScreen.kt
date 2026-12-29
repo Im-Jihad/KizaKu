@@ -403,6 +403,7 @@ fun PlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var retryCounter by remember { mutableIntStateOf(0) }
+    val cf403RetriedUrlRef = remember { arrayOf("") }
     var disableExternalSubtitles by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
@@ -1286,7 +1287,17 @@ fun PlayerScreen(
                 val isCapsOrDecoder = KestrelDecoderCompat.isCapabilitiesOrDecoderError(error)
                 val isLocalOrSingle = KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url) ||
                     curSession.links.streams.size <= 1
-                if (hasExternalSubs) {
+                if (httpStatusCode == 403 && cf403RetriedUrlRef[0] != curSession.selectedSource.url) {
+                    // Reset Cloudflare cooldowns and retry this server once before failing over.
+                    cf403RetriedUrlRef[0] = curSession.selectedSource.url
+                    com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareResetDelegate?.invoke()
+                    DisguisedHlsMediaInterceptor.clearHostCache()
+                    pendingEngineResumePosRef[0] =
+                        maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    playerError = null
+                    isBuffering = true
+                    retryCounter++
+                } else if (hasExternalSubs) {
                     disableExternalSubtitles = true
                 } else if (isCapsOrDecoder && !isTvLayout && decoderCompatMode == DecoderCompatMode.STANDARD) {
                     // Always escalate to SurfaceView + Jellyfin FFmpeg+ software decoder on ANY HEVC /
@@ -2843,12 +2854,12 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(24.dp)
-                    .glassPanel(
-                        cornerRadius = 22.dp,
-                        tint = colors.surfaceLow.copy(alpha = 0.88f),
-                        rimAlpha = 0.55f
-                    )
-                    .padding(20.dp)
+                    .fillMaxWidth(0.9f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xE8101614))
+                    .border(1.dp, Color(0xFF3A4E43), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2857,18 +2868,18 @@ fun PlayerScreen(
                     Icon(
                         imageVector = Icons.Outlined.ErrorOutline,
                         contentDescription = null,
-                        tint = colors.statusError,
+                        tint = Color(0xFFF28B82),
                         modifier = Modifier.size(34.dp)
                     )
                     Text(
                         text = "Stream Playback Error",
                         style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
+                        color = Color(0xFFF1F5F2)
                     )
                     Text(
                         text = playerError.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
+                        color = Color(0xFFB7C5BC),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2896,8 +2907,11 @@ fun PlayerScreen(
                             )
                         } else {
                             KestrelPrimaryButton(
-                                text = "Retry SW Decoder",
+                                text = "Retry CF",
                                 onClick = {
+                                    com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareResetDelegate?.invoke()
+                                    DisguisedHlsMediaInterceptor.clearHostCache()
+                                    formatFallbackMode = 0
                                     forceSurfaceView = true
                                     decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
                                     playerError = null

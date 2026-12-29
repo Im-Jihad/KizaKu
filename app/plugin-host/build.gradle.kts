@@ -46,6 +46,8 @@ dependencies {
     implementation(libs.nicehttp)
     implementation(libs.newpipeextractor)
     implementation(libs.rhino)
+    // LuaJ pure-JVM Lua 5.2 runtime for executing MiruTime v2 .lua manga extensions (AllHentai, Bookhamster, etc.)
+    implementation("org.luaj:luaj-jse:3.0.1")
     implementation(libs.quickjs.kt)
     implementation(libs.kotatsu.parsers) {
         exclude(group = "org.json", module = "json")

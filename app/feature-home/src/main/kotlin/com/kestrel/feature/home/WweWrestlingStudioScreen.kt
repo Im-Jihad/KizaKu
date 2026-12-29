@@ -167,7 +167,8 @@ class WweWrestlingStudioViewModel @Inject constructor(
                         qualityLabel = resolved.qualityLabel,
                         format = resolved.format,
                         headers = resolved.headers,
-                        referer = "https://www.youtube.com/"
+                        referer = null,
+                        companionAudioUrl = resolved.companionAudioUrl
                     )
                     val watchUrl = "https://www.youtube.com/watch?v=${video.videoId}"
                     val details = MediaDetails(

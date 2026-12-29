@@ -197,3 +197,9 @@
 -keep class org.brotli.** { *; }
 -keep class okhttp3.brotli.** { *; }
 -keep class okhttp3.zstd.** { *; }
+
+# LuaJ (MiruTime .lua runtime)
+-keep class org.luaj.** { *; }
+-dontwarn org.luaj.**
+-dontwarn javax.script.**
+-dontwarn org.apache.bcel.**

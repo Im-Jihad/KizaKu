@@ -208,6 +208,37 @@ fun HomeScreen(
         return
     }
 
+    val appContextForUiStyle = LocalContext.current
+    LaunchedEffect(appContextForUiStyle) {
+        com.kestrel.core.preferences.AppUiStylePrefsStore.initialize(appContextForUiStyle)
+    }
+    val appUiStyle by com.kestrel.core.preferences.AppUiStylePrefsStore.state.collectAsStateWithLifecycle()
+    if (appUiStyle.homeStyle != com.kestrel.core.preferences.KizakuHomeStyle.CLASSIC_KIZAKU) {
+        val activeProviderName = state.providers.firstOrNull { it.providerId == state.selectedProviderId }?.name ?: "KizaKu"
+        val derivedHeroItems = state.rows.flatMap { it.items }.distinctBy { it.id }.take(6)
+        KizakuSageHomeScreen(
+            style = appUiStyle.homeStyle,
+            providerLabel = activeProviderName,
+            heroItems = derivedHeroItems,
+            catalogRows = state.rows,
+            continueWatching = continueWatching,
+            watchlistCount = watchlist.size,
+            activeFilter = feedFilter,
+            onSelectFilter = onSelectFeedFilter,
+            onOpenProviderPicker = onOpenProviders,
+            onOpenSearch = onOpenSearch,
+            onOpenNotifications = onOpenNotifications,
+            onOpenMenu = onOpenSettings,
+            onOpenMedia = onOpenMedia,
+            onPlayMedia = { m -> onResumeMedia?.invoke(m) ?: onOpenMedia(m) },
+            onToggleWatchlist = viewModel::toggleWatchlist,
+            onOpenAiCurator = onOpenProviders,
+            onOpenWatchlist = onOpenExtensions,
+            modifier = modifier
+        )
+        return
+    }
+
     // New 160Hz Spotlight Simple Home Screen (when App UI Studio is not active)
     if (customizeSettings.uiLayoutMode == UiLayoutMode.SPOTLIGHT_SIMPLE && !customizeSettings.studio.enabled) {
         SpotlightHomeScreen(
