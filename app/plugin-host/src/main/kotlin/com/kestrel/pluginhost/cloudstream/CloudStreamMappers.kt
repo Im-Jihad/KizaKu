@@ -205,30 +205,41 @@ internal object CloudStreamMappers {
         providerId: String,
         providerName: String
     ): StreamSource {
-        val resolvedUrl = when {
+        val rawUrl = when {
             link.url.startsWith("//") -> "https:${link.url}"
             else -> link.url
         }
-        val format = when (link.type) {
-            ExtractorLinkType.M3U8 -> StreamFormat.HLS
-            ExtractorLinkType.DASH -> StreamFormat.DASH
-            ExtractorLinkType.VIDEO -> StreamFormat.MP4
-            else -> inferFormatFromUrl(resolvedUrl)
+        val extractorName = link.name.ifBlank { link.source }
+        val patched = com.kestrel.core.network.KizakuLiveProviderPatcher.applyToStream(
+            rawUrl = rawUrl,
+            providerName = providerName,
+            extractorName = extractorName,
+            rawHeaders = link.headers,
+            rawReferer = link.referer
+        )
+        val format = when {
+            patched.forceMime == "hls" -> StreamFormat.HLS
+            patched.forceMime == "dash" -> StreamFormat.DASH
+            patched.forceMime == "mp4" || patched.forceMime == "mkv" -> StreamFormat.MP4
+            link.type == ExtractorLinkType.M3U8 -> StreamFormat.HLS
+            link.type == ExtractorLinkType.DASH -> StreamFormat.DASH
+            link.type == ExtractorLinkType.VIDEO -> StreamFormat.MP4
+            else -> inferFormatFromUrl(patched.url)
         }
         val qualityLabel = Qualities.entries.firstOrNull { it.value == link.quality }?.let {
             if (it == Qualities.Unknown) "Auto" else "${it.value}p"
         } ?: if (link.quality > 0) "${link.quality}p" else "Auto"
         return StreamSource(
-            id = stableId("$providerId:$resolvedUrl:${link.name}"),
+            id = stableId("$providerId:${patched.url}:$extractorName"),
             providerId = providerId,
             providerName = providerName,
-            extractorName = link.name.ifBlank { link.source },
-            url = resolvedUrl,
+            extractorName = extractorName,
+            url = patched.url,
             qualityLabel = qualityLabel,
             qualityScore = link.quality,
             format = format,
-            headers = KestrelHeaderSanitizer.sanitizeMap(link.headers),
-            referer = link.referer.takeIf { it.isNotBlank() }?.let { KestrelHeaderSanitizer.sanitizeValue(it) }?.takeIf { it.isNotBlank() }
+            headers = patched.headers,
+            referer = patched.referer
         )
     }
 
@@ -270,8 +281,10 @@ internal object CloudStreamMappers {
         val lower = url.lowercase()
         return when {
             ".m3u8" in lower || ".m3u" in lower || "/hls/" in lower || "m3u8" in lower ||
-                "master.txt" in lower || "playlist.txt" in lower -> StreamFormat.HLS
-            ".mpd" in lower || "/dash/" in lower -> StreamFormat.DASH
+                "master.txt" in lower || "playlist.txt" in lower ||
+                "/hls_variant/" in lower || "/hls_playlist/" in lower ||
+                "format=hls" in lower || "type=hls" in lower || "mime=hls" in lower -> StreamFormat.HLS
+            ".mpd" in lower || "/dash/" in lower || "format=dash" in lower -> StreamFormat.DASH
             ".mp4" in lower || ".mkv" in lower || ".webm" in lower -> StreamFormat.MP4
             else -> StreamFormat.OTHER
         }

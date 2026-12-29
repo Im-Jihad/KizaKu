@@ -342,19 +342,39 @@ object KestrelFastPlaybackHelper {
         forceFallbackMode: Int = 0,
         allowChunklessPreparation: Boolean = false
     ): MediaSource {
-        require(KestrelDecoderCompat.isPlayableMediaUrl(source.url)) {
-            if (source.url.trim().startsWith("magnet:", ignoreCase = true)) {
+        // Apply live JSON hotfix rules immediately (no APK reinstall needed for host/header/MIME fixes!)
+        val livePatch = com.kestrel.core.network.KizakuLiveProviderPatcher.applyToStream(
+            rawUrl = source.url,
+            providerName = source.providerName,
+            extractorName = source.extractorName,
+            rawHeaders = source.headers,
+            rawReferer = source.referer
+        )
+        val patchedSource = source.copy(
+            url = livePatch.url,
+            headers = livePatch.headers,
+            referer = livePatch.referer
+        )
+        require(KestrelDecoderCompat.isPlayableMediaUrl(patchedSource.url)) {
+            if (patchedSource.url.trim().startsWith("magnet:", ignoreCase = true)) {
                 "Malformed URL: unresolved magnet link cannot be played directly."
             } else {
                 "Malformed URL: unsupported stream scheme."
             }
         }
-        val uri: Uri = KestrelDecoderCompat.normalizePlaybackUri(source.url)
-        val mimeType = when {
-            mimeTypeOverride != null -> mimeTypeOverride
-            forceFallbackMode == 1 || forceFallbackMode == 3 -> MimeTypes.APPLICATION_M3U8
-            forceFallbackMode == 2 -> null
-            else -> inferMimeType(source)
+        val uri: Uri = KestrelDecoderCompat.normalizePlaybackUri(patchedSource.url)
+        val liveMime = when (livePatch.forceMime) {
+            "hls" -> MimeTypes.APPLICATION_M3U8
+            "dash" -> MimeTypes.APPLICATION_MPD
+            "mp4" -> MimeTypes.VIDEO_MP4
+            "mkv" -> MimeTypes.VIDEO_MATROSKA
+            else -> null
+        }
+        val mimeType = when (forceFallbackMode) {
+            1, 3 -> MimeTypes.APPLICATION_M3U8
+            2 -> MimeTypes.VIDEO_MP4
+            4 -> null // Auto container sniffing with Referer/Origin stripped
+            else -> mimeTypeOverride ?: liveMime ?: inferMimeType(patchedSource)
         }
         val mediaItem = MediaItem.Builder()
             .setUri(uri)
@@ -367,12 +387,11 @@ object KestrelFastPlaybackHelper {
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
-        // Avoid FLAG_DETECT_ACCESS_UNITS by default: it stalls non-AUD H.264/HEVC TS segments at ~4-6s.
         val hlsExtractorFactory = DefaultHlsExtractorFactory(
             DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
             true
         )
-        val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
+        val isLocal = KestrelDecoderCompat.isLocalSource(patchedSource.url)
         val videoSource: MediaSource = if (isLocal) {
             val localDs = DefaultDataSource.Factory(context)
             when (mimeType) {
@@ -391,8 +410,8 @@ object KestrelFastPlaybackHelper {
         } else {
             val httpDs = createDataSourceFactoryForSource(
                 baseClient = baseClient,
-                source = source,
-                stripRefererAndOrigin = (forceFallbackMode == 3)
+                source = patchedSource,
+                stripRefererAndOrigin = (forceFallbackMode == 3 || forceFallbackMode == 4)
             )
             val dataSourceFactory = DefaultDataSource.Factory(context, httpDs)
             when {
@@ -415,9 +434,9 @@ object KestrelFastPlaybackHelper {
                     .createMediaSource(mediaItem)
             }
         }
-        val audioUrl = source.companionAudioUrl?.trim()?.takeIf { it.isNotBlank() }
+        val audioUrl = patchedSource.companionAudioUrl?.trim()?.takeIf { it.isNotBlank() }
         return if (audioUrl != null && (audioUrl.startsWith("http", true) || KestrelDecoderCompat.isLocalSource(audioUrl))) {
-            val audioDsFactory = createCompanionAudioDataSourceFactory(context, baseClient, audioUrl, source)
+            val audioDsFactory = createCompanionAudioDataSourceFactory(context, baseClient, audioUrl, patchedSource)
             val audioUri = KestrelDecoderCompat.normalizePlaybackUri(audioUrl)
             val audioLower = audioUrl.lowercase(Locale.US)
             val audioSource: MediaSource = when {
@@ -453,6 +472,7 @@ object KestrelFastPlaybackHelper {
             videoSource
         }
     }
+
     fun hotSwapSource(
         player: ExoPlayer,
         context: Context,

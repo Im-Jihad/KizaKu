@@ -268,9 +268,20 @@ class CloudStreamAdapter(
     ): Result<ResolvedLinks> {
         val collectedStreams = Collections.synchronizedList(mutableListOf<StreamSource>())
         val collectedSubtitles = Collections.synchronizedList(mutableListOf<SubtitleTrack>())
+        val emittedStreamKeys = ConcurrentHashMap.newKeySet<String>()
         val seenStreamKeys = ConcurrentHashMap.newKeySet<String>()
         val seenSubKeys = ConcurrentHashMap.newKeySet<String>()
-        val effectiveTimeoutMs = timeoutMs.coerceIn(30_000L, 60_000L)
+        val pendingVideoOnly = Collections.synchronizedList(mutableListOf<StreamSource>())
+        val latestBestAudio = java.util.concurrent.atomic.AtomicReference<StreamSource?>(null)
+        val effectiveTimeoutMs = timeoutMs.coerceIn(30_000L, 65_000L)
+
+        fun emitPaired(src: StreamSource) {
+            if (SmartTubeAudioResolver.isAudioOnly(src)) return
+            val key = "${src.url}|${src.extractorName}|${src.companionAudioUrl.orEmpty()}"
+            if (emittedStreamKeys.add(key)) {
+                onStream(src)
+            }
+        }
 
         val result = ProviderCompatGuard.executeGuarded(
             providerId = providerId,
@@ -308,18 +319,52 @@ class CloudStreamAdapter(
                             },
                             callback = { link ->
                                 runCatching {
-                                    val rawMapped = CloudStreamMappers.mapExtractorLink(link, providerId, name)
-                                    val safeHeaders = KestrelHeaderSanitizer.sanitizeMap(rawMapped.headers)
-                                    val mapped = rawMapped.copy(
-                                        headers = safeHeaders,
-                                        referer = rawMapped.referer?.let { KestrelHeaderSanitizer.sanitizeValue(it) }?.ifBlank { null }
-                                    )
-                                    if (mapped.url.isNotBlank() && seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) {
-                                        resolveVideoInterceptor(api, link)?.let { interceptor ->
-                                            VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
+                                    val mapped = CloudStreamMappers.mapExtractorLink(link, providerId, name)
+                                    if (mapped.url.isBlank()) return@runCatching
+                                    if (com.kestrel.core.network.KizakuLiveProviderPatcher.applyToStream(
+                                            mapped.url, name, mapped.extractorName, mapped.headers, mapped.referer
+                                        ).blocked
+                                    ) {
+                                        return@runCatching
+                                    }
+                                    if (!seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) return@runCatching
+
+                                    resolveVideoInterceptor(api, link)?.let { interceptor ->
+                                        VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
+                                    }
+                                    collectedStreams.add(mapped)
+
+                                    // Real-time SmartTube audio+video pairing:
+                                    if (SmartTubeAudioResolver.isAudioOnly(mapped)) {
+                                        val safeAudioHeaders = SmartTubeAudioResolver.prepareCompanionAudioHeaders(
+                                            mapped.url, mapped.headers, mapped.referer
+                                        )
+                                        SmartTubeAudioResolver.registerCompanionHeaders(mapped.url, safeAudioHeaders)
+                                        latestBestAudio.set(mapped)
+                                        // Flush any adaptive video streams waiting for audio!
+                                        val waiting = synchronized(pendingVideoOnly) {
+                                            pendingVideoOnly.toList().also { pendingVideoOnly.clear() }
                                         }
-                                        collectedStreams.add(mapped)
-                                        onStream(mapped)
+                                        waiting.forEach { v ->
+                                            emitPaired(v.copy(companionAudioUrl = mapped.url))
+                                        }
+                                        return@runCatching
+                                    }
+
+                                    val urlLower = mapped.url.lowercase(java.util.Locale.US)
+                                    val looksVideoOnly = "video only" in mapped.qualityLabel.lowercase(java.util.Locale.US) ||
+                                        "video-only" in mapped.extractorName.lowercase(java.util.Locale.US) ||
+                                        ("googlevideo.com" in urlLower && Regex("""itag(?:=|%3d)(133|134|135|136|137|160|242|243|244|247|248|271|278|298|299|302|303|308|313|315|394|395|396|397|398|399|400|401|571)\b""").containsMatchIn(urlLower))
+
+                                    if (looksVideoOnly && mapped.companionAudioUrl.isNullOrBlank()) {
+                                        val audio = latestBestAudio.get()
+                                        if (audio != null) {
+                                            emitPaired(mapped.copy(companionAudioUrl = audio.url))
+                                        } else {
+                                            pendingVideoOnly.add(mapped)
+                                        }
+                                    } else {
+                                        emitPaired(mapped)
                                     }
                                 }.onFailure { err ->
                                     android.util.Log.w("CloudStreamAdapter", "Dropped malformed stream from $name: ${err.message}")
@@ -330,6 +375,7 @@ class CloudStreamAdapter(
                         throw UnsupportedOperationException("$name does not implement link extraction")
                     }
                     val pairedStreams = SmartTubeAudioResolver.attachCompanionAudio(collectedStreams.toList())
+                    pairedStreams.forEach { emitPaired(it) }
                     ResolvedLinks(
                         streams = pairedStreams.sortedByDescending { it.qualityScore },
                         subtitles = collectedSubtitles.toList()
@@ -341,6 +387,7 @@ class CloudStreamAdapter(
         // Preserve any real-time streams already emitted before a late timeout or partial extractor error.
         return if (result.isFailure && collectedStreams.isNotEmpty()) {
             val pairedStreams = SmartTubeAudioResolver.attachCompanionAudio(collectedStreams.toList())
+            pairedStreams.forEach { emitPaired(it) }
             Result.success(
                 ResolvedLinks(
                     streams = pairedStreams.sortedByDescending { it.qualityScore },

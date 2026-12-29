@@ -941,7 +941,7 @@ private fun MusicExtensionsTab(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 156.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 228.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {

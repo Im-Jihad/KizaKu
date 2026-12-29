@@ -99,6 +99,7 @@ enum class AtelierNavTabId(val displayLabel: String, val isOptionalExtra: Boolea
     READER("Reader", false),
     SCHEDULE("Schedule", false),
     PROFILE("Profile", false),
+    WWE("WWE", true),
     EXTENSIONS("Extensions", true),
     IPTV("IPTV", true),
     MUSIC("Music", true),
@@ -108,15 +109,16 @@ enum class AtelierNavTabId(val displayLabel: String, val isOptionalExtra: Boolea
 fun defaultAtelierVisibleTabs(): List<AtelierNavTabId> = listOf(
     AtelierNavTabId.HOME,
     AtelierNavTabId.SEARCH,
-    AtelierNavTabId.READER,
-    AtelierNavTabId.SCHEDULE,
+    AtelierNavTabId.WWE,
+    AtelierNavTabId.MUSIC,
     AtelierNavTabId.PROFILE
 )
 
 fun defaultAtelierHiddenTabs(): List<AtelierNavTabId> = listOf(
+    AtelierNavTabId.READER,
+    AtelierNavTabId.SCHEDULE,
     AtelierNavTabId.EXTENSIONS,
     AtelierNavTabId.IPTV,
-    AtelierNavTabId.MUSIC,
     AtelierNavTabId.NEWS
 )
 

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SportsMma
+import androidx.compose.material.icons.outlined.SportsMma
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Explore
@@ -242,6 +244,7 @@ sealed class KestrelRoute(
     data object Home : KestrelRoute("home", "Discover", Icons.Outlined.Explore, Icons.Filled.Explore)
     data object LiveTv : KestrelRoute("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv)
     data object Music : KestrelRoute("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote)
+    data object Wwe : KestrelRoute("wwe_studio", "WWE", Icons.Outlined.SportsMma, Icons.Filled.SportsMma)
     data object Search : KestrelRoute(
         "search?providerId={providerId}&singleProvider={singleProvider}&query={query}",
         "Search",
@@ -258,6 +261,7 @@ private val ClassicTopLevelRoutes = listOf(
     KestrelRoute.Home,
     KestrelRoute.LiveTv,
     KestrelRoute.Music,
+    KestrelRoute.Wwe,
     KestrelRoute.Search,
     KestrelRoute.Manga,
     KestrelRoute.Novels,

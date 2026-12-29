@@ -115,6 +115,7 @@ class KestrelApplication : HikariApp() {
         KestrelCrashAndLogcatManager.install(this)
         HikariApp.instance = this
         CloudStreamApp.bindContextOnly(this)
+        com.kestrel.core.network.KizakuLiveProviderPatcher.init(this)
         SubtitlePrefsStore.initialize(this)
         AppUiStylePrefsStore.initialize(this)
 

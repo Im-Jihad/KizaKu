@@ -245,6 +245,7 @@ fun KestrelAnisuShellHost(
         }
     }
     AtelierImmersiveModeEffect()
+    val studioLauncher = com.kestrel.feature.settings.LocalKizakuStudioLauncher.current
 
     // rememberSaveable so the selected tab survives opening a Details page and coming back.
     var selectedTabName by rememberSaveable { mutableStateOf(AtelierNavTabId.HOME.name) }
@@ -567,6 +568,10 @@ fun KestrelAnisuShellHost(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+                AtelierNavTabId.WWE -> LaunchedEffect(Unit) {
+                    selectedTabName = AtelierNavTabId.HOME.name
+                    studioLauncher.openWrestling()
+                }
                 AtelierNavTabId.IPTV -> {
                     LaunchedEffect(Unit) {
                         onOpenIptv()
@@ -601,6 +606,8 @@ fun KestrelAnisuShellHost(
                 onSelectTab = { tapped ->
                     if (tapped == AtelierNavTabId.IPTV) {
                         onOpenIptv()
+                    } else if (tapped == AtelierNavTabId.WWE) {
+                        studioLauncher.openWrestling()
                     } else {
                         selectedTabName = tapped.name
                     }

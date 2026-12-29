@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SportsMma
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Extension
@@ -72,6 +73,7 @@ fun AtelierNavTabId.iconVector(): ImageVector = when (this) {
     AtelierNavTabId.IPTV -> Icons.Rounded.LiveTv
     AtelierNavTabId.MUSIC -> Icons.Rounded.MusicNote
     AtelierNavTabId.NEWS -> Icons.Rounded.Newspaper
+    AtelierNavTabId.WWE -> Icons.Rounded.SportsMma
 }
 
 /**

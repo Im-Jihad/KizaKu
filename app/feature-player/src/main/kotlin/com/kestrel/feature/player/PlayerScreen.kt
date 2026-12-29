@@ -848,7 +848,8 @@ fun PlayerScreen(
         isBuffering = true
         val mimeType = when (effectiveFallbackMode) {
             1, 3 -> MimeTypes.APPLICATION_M3U8
-            2 -> null
+            2 -> MimeTypes.VIDEO_MP4
+            4 -> null
             else -> inferStreamMime(src)
         }
         // Decouple external HTTP subtitle fetching from ExoPlayer MediaSource preparation so a slow,
@@ -861,7 +862,8 @@ fun PlayerScreen(
                 source = src,
                 subtitleConfigs = subtitleConfigs,
                 mimeType = mimeType,
-                resumePositionMs = effectiveResumePos
+                resumePositionMs = effectiveResumePos,
+                forceFallbackMode = effectiveFallbackMode
             )
             viewModel.prewarmTvBackupServers()
         } else {
@@ -1235,7 +1237,7 @@ fun PlayerScreen(
                     curSession.selectedSource.id,
                     curSession.selectedSource.url
                 )
-                if (!isTvLayout && isFormatMismatch && !hasCustomInterceptor &&
+                if (isFormatMismatch && !hasCustomInterceptor &&
                     !KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url)
                 ) {
                     val isDeclaredHls = inferStreamMime(curSession.selectedSource) == MimeTypes.APPLICATION_M3U8
@@ -1250,8 +1252,23 @@ fun PlayerScreen(
                             isBuffering = true
                             return
                         }
+                        1 -> {
+                            // Previously MISSING! Try forced HLS stripping Referer/Origin next.
+                            formatFallbackMode = 3
+                            playerError = null
+                            isBuffering = true
+                            return
+                        }
                         3 -> {
+                            // Try forced Progressive MP4/MKV/TS sniffing.
                             formatFallbackMode = 2
+                            playerError = null
+                            isBuffering = true
+                            return
+                        }
+                        2 -> {
+                            // Final fallback: clear MIME completely + strip Referer/Origin for auto-sniff.
+                            formatFallbackMode = 4
                             playerError = null
                             isBuffering = true
                             return

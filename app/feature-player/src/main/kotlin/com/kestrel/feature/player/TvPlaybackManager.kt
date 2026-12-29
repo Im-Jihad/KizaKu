@@ -433,7 +433,8 @@ class TvPlaybackManager(
         source: StreamSource,
         subtitleConfigs: List<MediaItem.SubtitleConfiguration>,
         mimeType: String?,
-        resumePositionMs: Long
+        resumePositionMs: Long,
+        forceFallbackMode: Int = 0
     ) {
         if (released) return
         activeSource = source
@@ -496,6 +497,7 @@ class TvPlaybackManager(
             source = source,
             subtitleConfigs = subtitleConfigs,
             mimeTypeOverride = mimeType,
+            forceFallbackMode = forceFallbackMode,
             allowChunklessPreparation = false
         )
         if (startPosition > 0L) {

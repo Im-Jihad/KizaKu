@@ -73,22 +73,39 @@ fun KizakuNativeSettingsDashboard(
     onOpenAiCurator: () -> Unit,
     onOpenIntegrations: () -> Unit,
     onOpenDebridAndCloud: () -> Unit,
+    onOpenWweHub: () -> Unit,
+    onOpenLiveHotfix: () -> Unit,
     onOpenExtensionsAndRepos: () -> Unit,
     onOpenContentAndCatalog: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenNetShield: () -> Unit,
+    onOpenCommunity: () -> Unit,
+    onOpenUpdatesAndCommits: () -> Unit,
+    onOpenSystem: () -> Unit,
+    onOpenBackupAndRestore: () -> Unit,
+    onOpenLicense: () -> Unit,
+    onOpenAbout: () -> Unit,
     onOpenSearch: () -> Unit,
     onBack: () -> Unit
 ) {
     val isLight = appearance.themeMode != AppThemeMode.BLACK && appearance.themeMode != AppThemeMode.PURPLE
     val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
 
+    var showHotfixSheet by remember { mutableStateOf(false) }
+
+    if (showHotfixSheet) {
+        KizakuLiveProviderHotfixDialog(
+            isLight = isLight,
+            onDismiss = { showHotfixSheet = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(canvas)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { ModernSettingsTopBar("Settings", onBack = onBack, onSearch = onOpenSearch, isLight = isLight) }
@@ -151,6 +168,21 @@ fun KizakuNativeSettingsDashboard(
         }
         item {
             TwoCol {
+                IllustratedSettingsTile("WWE Wrestling Hub", "RAW, SmackDown, NXT & highlights", KizakuIllustrationKind.PODCASTS_STACK, isLight, Modifier.weight(1f), onOpenWweHub)
+                IllustratedSettingsTile(
+                    "Live Provider Hotfix",
+                    "Hot-update mirrors & headers",
+                    KizakuIllustrationKind.FILES_PILL,
+                    isLight,
+                    Modifier.weight(1f)
+                ) {
+                    showHotfixSheet = true
+                    onOpenLiveHotfix()
+                }
+            }
+        }
+        item {
+            TwoCol {
                 IllustratedSettingsTile(
                     title = "Integrations & accounts",
                     subtitle = "Connected services, profiles",
@@ -161,7 +193,7 @@ fun KizakuNativeSettingsDashboard(
                 )
                 IllustratedSettingsTile(
                     title = "Debrid & KizaKu Cloud",
-                    subtitle = "Cloud, Telegram & WWE Hub",
+                    subtitle = "Cloud, Telegram & QR Transfer",
                     kind = KizakuIllustrationKind.CLOUD_DEBRID,
                     isLight = isLight,
                     modifier = Modifier.weight(1f),
@@ -207,6 +239,25 @@ fun KizakuNativeSettingsDashboard(
                     modifier = Modifier.weight(1f),
                     onClick = onOpenNetShield
                 )
+            }
+        }
+        // Restored options previously hidden from the new Settings UI!
+        item {
+            TwoCol {
+                IllustratedSettingsTile("Updates & commits", "App updates & GitHub history", KizakuIllustrationKind.ABOUT_SEAL, isLight, Modifier.weight(1f), onOpenUpdatesAndCommits)
+                IllustratedSettingsTile("Community", "Feedback, Discord & links", KizakuIllustrationKind.ACCOUNTS_BADGES, isLight, Modifier.weight(1f), onOpenCommunity)
+            }
+        }
+        item {
+            TwoCol {
+                IllustratedSettingsTile("System", "Engine, cache & diagnostics", KizakuIllustrationKind.DEVICES_WIREFRAME, isLight, Modifier.weight(1f), onOpenSystem)
+                IllustratedSettingsTile("Backup & restore", "Export & restore preferences", KizakuIllustrationKind.BACKUP_SEAL, isLight, Modifier.weight(1f), onOpenBackupAndRestore)
+            }
+        }
+        item {
+            TwoCol {
+                IllustratedSettingsTile("License & attribution", "Open-source notices", KizakuIllustrationKind.LYRICS_LINES, isLight, Modifier.weight(1f), onOpenLicense)
+                IllustratedSettingsTile("About", "Version & KizaKu credits", KizakuIllustrationKind.STORAGE_SEAL, isLight, Modifier.weight(1f), onOpenAbout)
             }
         }
     }

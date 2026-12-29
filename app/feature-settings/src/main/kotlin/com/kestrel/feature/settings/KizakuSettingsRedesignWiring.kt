@@ -13,7 +13,6 @@ import com.kestrel.domain.model.AppThemeMode
 
 /**
  * Syncs Android status bar icon polarity to match the live Settings light/dark surface.
- * Prevents black clock/battery icons from disappearing on dark/OLED Settings screens.
  */
 @Composable
 internal fun KizakuSettingsStatusBarPolarity(isLight: Boolean) {
@@ -63,10 +62,18 @@ internal fun KizakuSettingsDashboardEntry(
         onOpenAiCurator = { onNavigate(AuraSettingsRoute.AI_CURATOR) },
         onOpenIntegrations = { onNavigate(AuraSettingsRoute.INTEGRATIONS_AUTH) },
         onOpenDebridAndCloud = studio.openStudio,
+        onOpenWweHub = studio.openWrestling,
+        onOpenLiveHotfix = {},
         onOpenExtensionsAndRepos = { onNavigate(AuraSettingsRoute.EXTENSIONS_HUB) },
         onOpenContentAndCatalog = { onNavigate(AuraSettingsRoute.CONTENT_CATALOG) },
         onOpenDownloads = { onNavigate(AuraSettingsRoute.DOWNLOADS) },
         onOpenNetShield = { onNavigate(AuraSettingsRoute.NET_SHIELD) },
+        onOpenCommunity = { onNavigate(AuraSettingsRoute.KIZAKU_COMMUNITY) },
+        onOpenUpdatesAndCommits = { onNavigate(AuraSettingsRoute.UPDATES) },
+        onOpenSystem = { onNavigate(AuraSettingsRoute.SYSTEM) },
+        onOpenBackupAndRestore = { onNavigate(AuraSettingsRoute.BACKUP) },
+        onOpenLicense = { onNavigate(AuraSettingsRoute.LICENSE) },
+        onOpenAbout = { onNavigate(AuraSettingsRoute.ABOUT) },
         onOpenSearch = onOpenSearch,
         onBack = onBack
     )
