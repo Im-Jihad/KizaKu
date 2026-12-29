@@ -210,7 +210,6 @@ class TvPlaybackManager(
 
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
@@ -490,7 +489,6 @@ class TvPlaybackManager(
 
         val startPosition = resumePositionMs.coerceAtLeast(0L)
         exoPlayer.volume = 1f
-        val builtItem = mediaItemBuilder.build()
         val finalSource: MediaSource = KestrelFastPlaybackHelper.buildMediaSource(
             context = appContext,
             baseClient = serverManager.streamingOkHttpClient,

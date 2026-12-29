@@ -2,6 +2,7 @@
 package com.kestrel.pluginhost.compat
 
 import android.net.Uri
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.domain.model.StreamSource
 import java.util.Locale
@@ -38,6 +39,8 @@ object SmartTubeAudioResolver {
      */
     fun isVideoOnly(src: StreamSource): Boolean {
         val urlLower = src.url.lowercase(Locale.US)
+        val decodedLower = runCatching { Uri.decode(urlLower) }.getOrDefault(urlLower)
+        val pathOnly = urlLower.substringBefore('?').substringBefore('#')
         val meta = "${src.qualityLabel} ${src.extractorName}".lowercase(Locale.US)
         if (isAudioOnly(src)) return false
         if (MUXED_VIDEO_AUDIO_ITAG.containsMatchIn(urlLower)) return false
@@ -45,9 +48,9 @@ object SmartTubeAudioResolver {
         if ("video only" in meta || "video-only" in meta || "no audio" in meta || "silent" in meta) {
             return true
         }
-        return ("mime=video" in urlLower || "mime%3dvideo" in urlLower) &&
-            "audio" !in urlLower &&
-            !urlLower.contains(".m3u8")
+        val isVideoMime = "mime=video/" in decodedLower || "mime=video%2f" in urlLower
+        val isHlsManifest = pathOnly.endsWith(".m3u8") || "/hls_playlist/" in pathOnly
+        return isVideoMime && !isHlsManifest
     }
 
     fun isMuxed(src: StreamSource): Boolean =
@@ -60,6 +63,16 @@ object SmartTubeAudioResolver {
             isAudioOnly(it) && it.url.startsWith("http", ignoreCase = true)
         }
         if (audioStreams.isEmpty()) {
+            val videoOnlyCount = sanitizedSources.count { isVideoOnly(it) }
+            if (videoOnlyCount > 0) {
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "SmartTubeAudio",
+                    provider = sanitizedSources.firstOrNull()?.providerName.orEmpty(),
+                    operation = "attachCompanionAudio",
+                    status = "NO_AUDIO_CANDIDATES",
+                    details = "total=${sanitizedSources.size} videoOnly=$videoOnlyCount"
+                )
+            }
             // If no adaptive audio exists, prefer muxed streams (itag 18/22/etc.) first so playback has sound.
             val muxed = sanitizedSources.filter { !isVideoOnly(it) }
             return if (muxed.isNotEmpty()) muxed + sanitizedSources.filter { isVideoOnly(it) } else sanitizedSources
@@ -73,6 +86,7 @@ object SmartTubeAudioResolver {
             )
         }
 
+        var pairedCount = 0
         val paired = sanitizedSources.mapNotNull { src ->
             if (isAudioOnly(src)) return@mapNotNull null
             if (!src.companionAudioUrl.isNullOrBlank()) {
@@ -83,10 +97,12 @@ object SmartTubeAudioResolver {
                         prepareCompanionAudioHeaders(existingAudioUrl, src.headers, src.referer)
                     )
                 }
+                pairedCount++
                 return@mapNotNull src
             }
             if (isVideoOnly(src)) {
                 val bestAudio = pickBestAudioForVideo(src, audioStreams)
+                pairedCount++
                 src.copy(
                     companionAudioUrl = bestAudio.url,
                     audioTags = (src.audioTags + bestAudio.audioTags + listOfNotNull(
@@ -96,6 +112,15 @@ object SmartTubeAudioResolver {
             } else {
                 src
             }
+        }
+        if (pairedCount > 0) {
+            KestrelCrashAndLogcatManager.logDiagnostic(
+                component = "SmartTubeAudio",
+                provider = sanitizedSources.firstOrNull()?.providerName.orEmpty(),
+                operation = "attachCompanionAudio",
+                status = "PAIRED",
+                details = "videoPaired=$pairedCount audioCandidates=${audioStreams.size} totalOut=${paired.size}"
+            )
         }
         return paired.ifEmpty { sanitizedSources }
     }
@@ -174,12 +199,15 @@ object SmartTubeAudioResolver {
 
     fun isAudioOnly(src: StreamSource): Boolean {
         val urlLower = src.url.lowercase(Locale.US)
+        val decodedLower = runCatching { Uri.decode(urlLower) }.getOrDefault(urlLower)
         val pathOnly = urlLower.substringBefore('?').substringBefore('#')
         val meta = "${src.qualityLabel} ${src.extractorName}".lowercase(Locale.US).trim()
-        return "mime=audio" in urlLower ||
+        return "mime=audio/" in decodedLower ||
+            "mime=audio%2f" in urlLower ||
             "mime%3daudio" in urlLower ||
             "audio only" in meta ||
             "audio-only" in meta ||
+            "audio_only" in meta ||
             "audio track" in meta ||
             meta == "audio" ||
             meta.endsWith(" audio") ||

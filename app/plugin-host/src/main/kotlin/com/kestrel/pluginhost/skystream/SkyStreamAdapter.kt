@@ -2,6 +2,7 @@
 package com.kestrel.pluginhost.skystream
 
 import android.util.Base64
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.domain.model.ActorCredit
 import com.kestrel.domain.model.CatalogRow
@@ -426,11 +427,27 @@ class SkyStreamAdapter(
                                 subtitles = subs
                             )
                         )
+                    }.onFailure { err ->
+                        KestrelCrashAndLogcatManager.logDiagnostic(
+                            component = "SkyStreamAdapter",
+                            provider = name,
+                            operation = "loadStreams.item",
+                            status = "DROPPED",
+                            details = "index=$i ${err.message.orEmpty()}",
+                            error = err
+                        )
                     }
                 }
 
                 val paired = SmartTubeAudioResolver.attachCompanionAudio(
                     streams.distinctBy { "${it.url}|${it.extractorName}" }
+                )
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "SkyStreamAdapter",
+                    provider = name,
+                    operation = "loadStreams",
+                    status = if (paired.isNotEmpty()) "OK" else "NO_SERVERS",
+                    details = "raw=${arr.length()} emitted=${paired.size} subs=${allSubtitles.size}"
                 )
                 ResolvedLinks(
                     streams = paired.sortedByDescending { it.qualityScore },
@@ -520,10 +537,18 @@ class SkyStreamAdapter(
 
     private fun inferFormatFromUrl(url: String): StreamFormat {
         val lower = url.lowercase()
+        val pathOnly = lower.substringBefore('?').substringBefore('#')
+        val queryOnly = lower.substringAfter('?', "").substringBefore('#')
+        val isHlsQuery = "format=hls" in queryOnly || "type=hls" in queryOnly ||
+            "mime=hls" in queryOnly || "format=m3u8" in queryOnly || "mpegurl" in queryOnly
+        val isDashQuery = "format=dash" in queryOnly || "type=dash" in queryOnly || "dash+xml" in queryOnly
         return when {
-            ".m3u8" in lower || "/hls/" in lower || "m3u8" in lower -> StreamFormat.HLS
-            ".mpd" in lower || "/dash/" in lower -> StreamFormat.DASH
-            ".mp4" in lower || ".mkv" in lower || ".webm" in lower -> StreamFormat.MP4
+            pathOnly.endsWith(".m3u8") || pathOnly.endsWith(".m3u") ||
+                "/hls/" in pathOnly || "master.txt" in pathOnly || "playlist.txt" in pathOnly ||
+                isHlsQuery -> StreamFormat.HLS
+            pathOnly.endsWith(".mpd") || "/dash/" in pathOnly || isDashQuery -> StreamFormat.DASH
+            pathOnly.endsWith(".mp4") || pathOnly.endsWith(".m4v") -> StreamFormat.MP4
+            // Leave .mkv / .webm / extension-less URLs as OTHER for container auto-sniffing.
             else -> StreamFormat.OTHER
         }
     }

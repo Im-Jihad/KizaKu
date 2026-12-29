@@ -17,8 +17,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -81,6 +84,9 @@ class KestrelCloudflareAutoBypass(
             return firstResp
         }
 
+        val challengeCode = firstResp.code
+        val challengeServer = firstResp.header("Server").orEmpty()
+        val challengeCt = firstResp.header("Content-Type").orEmpty()
         val now = System.currentTimeMillis()
         val cooldownEnd = hostCooldownUntilMs[host] ?: 0L
         if (now < cooldownEnd && !isExplicitCfMitigated) {
@@ -130,9 +136,24 @@ class KestrelCloudflareAutoBypass(
 
         if (!solved) {
             challengeFailedFlag.set(true)
-            return chain.proceed(
-                firstReq.newBuilder().header(HEADER_SKIP_CF, "1").build()
-            )
+            // Do NOT send a duplicate failing request (avoids amplifying HTTP 429 rate limits).
+            // Return an honest synthetic response preserving the original challenge HTTP status.
+            return Response.Builder()
+                .request(firstReq)
+                .protocol(Protocol.HTTP_1_1)
+                .code(challengeCode)
+                .message("Access challenge not completed")
+                .header("Content-Type", "text/plain; charset=utf-8")
+                .header("X-Kestrel-Cf-Status", "unsolved")
+                .apply {
+                    if (challengeServer.isNotBlank()) header("Server", KestrelHeaderSanitizer.sanitizeValue(challengeServer))
+                    if (isExplicitCfMitigated) header("cf-mitigated", "challenge")
+                }
+                .body(
+                    "Host $host returned HTTP $challengeCode ($challengeCt) challenge page that could not be completed automatically."
+                        .toResponseBody("text/plain; charset=utf-8".toMediaType())
+                )
+                .build()
         }
 
         val resolvedUa = KestrelHeaderSanitizer.sanitizeUserAgent(
@@ -316,10 +337,8 @@ class KestrelCloudflareAutoBypass(
             settings.blockNetworkImage = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // Strip `; wv` marker so Turnstile doesn't instant-reject embedded WebView.
+            // Keep the genuine WebView User-Agent so cookies remain consistent with the client engine.
             val baseUa = settings.userAgentString.orEmpty()
-                .replace("; wv", "")
-                .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
             settings.userAgentString = KestrelHeaderSanitizer.sanitizeUserAgent(
                 baseUa,
                 KestrelHeaderSanitizer.CHROME_MOBILE_UA

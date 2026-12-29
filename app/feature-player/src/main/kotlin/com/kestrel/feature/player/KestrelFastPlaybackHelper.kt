@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelGlobalInterceptors
 import com.kestrel.core.network.KestrelHeaderSanitizer
@@ -88,6 +89,17 @@ object KestrelFastPlaybackHelper {
             .header(HEADER_MEDIA_STREAM, "1")
             .build()
         chain.proceed(req)
+    }
+
+    /**
+     * Network interceptor executed on EVERY redirect hop so cross-origin 302 redirects
+     * (e.g. embed host -> R2/S3/GoogleVideo) drop stale Referer/Origin headers and align
+     * GoogleVideo User-Agent, while preserving `Accept-Encoding: identity`.
+     */
+    private val redirectHeaderSanitizerNetworkInterceptor = Interceptor { chain ->
+        val req = chain.request()
+        val sanitized = KestrelHeaderSanitizer.sanitizeRedirectHeaders(req, req.url.toString())
+        chain.proceed(sanitized)
     }
 
     fun getOrCreatePlayerHttpClient(baseClient: OkHttpClient): OkHttpClient {
@@ -173,9 +185,13 @@ object KestrelFastPlaybackHelper {
                 it === DisguisedHlsMediaInterceptor ||
                 it === mediaIdentityEncodingInterceptor
         }
+        builder.networkInterceptors().removeAll {
+            it === redirectHeaderSanitizerNetworkInterceptor
+        }
         builder.addInterceptor(mediaIdentityEncodingInterceptor)
         builder.addInterceptor(DisguisedHlsMediaInterceptor)
         builder.addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
+        builder.addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
         return builder.build()
     }
 
@@ -329,13 +345,24 @@ object KestrelFastPlaybackHelper {
     fun inferMimeType(source: StreamSource): String? {
         val lower = source.url.lowercase(Locale.US)
         val pathOnly = lower.substringBefore('?').substringBefore('#')
+        val queryOnly = lower.substringAfter('?', "").substringBefore('#')
+        val isHlsQuery = "format=hls" in queryOnly ||
+            "type=hls" in queryOnly ||
+            "mime=hls" in queryOnly ||
+            "format=m3u8" in queryOnly ||
+            "type=m3u8" in queryOnly ||
+            "mpegurl" in queryOnly
+        val isDashQuery = "format=dash" in queryOnly ||
+            "type=dash" in queryOnly ||
+            "dash+xml" in queryOnly
         return when {
             source.format == StreamFormat.HLS ||
-                ".m3u8" in pathOnly || ".m3u" in pathOnly || "/hls/" in pathOnly || "m3u8" in lower ||
+                pathOnly.endsWith(".m3u8") || pathOnly.endsWith(".m3u") ||
+                "/hls/" in pathOnly || "/hls_variant/" in pathOnly || "/hls_playlist/" in pathOnly ||
                 "master.txt" in pathOnly || "playlist.txt" in pathOnly ||
-                "format=hls" in lower || "type=hls" in lower || "mime=hls" in lower -> MimeTypes.APPLICATION_M3U8
+                isHlsQuery -> MimeTypes.APPLICATION_M3U8
             source.format == StreamFormat.DASH ||
-                ".mpd" in pathOnly || "/dash/" in pathOnly -> MimeTypes.APPLICATION_MPD
+                pathOnly.endsWith(".mpd") || "/dash/" in pathOnly || isDashQuery -> MimeTypes.APPLICATION_MPD
             pathOnly.endsWith(".mp4") || pathOnly.endsWith(".m4v") -> MimeTypes.VIDEO_MP4
             pathOnly.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
             pathOnly.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
@@ -382,7 +409,7 @@ object KestrelFastPlaybackHelper {
         }
         val mimeType = when (forceFallbackMode) {
             1, 3 -> MimeTypes.APPLICATION_M3U8
-            2 -> MimeTypes.VIDEO_MP4
+            2 -> null // Auto container sniffing with original headers (handles MKV/WebM/MP4/TS cleanly)
             4 -> null // Auto container sniffing with Referer/Origin stripped
             else -> mimeTypeOverride ?: liveMime ?: inferMimeType(patchedSource)
         }
@@ -394,11 +421,13 @@ object KestrelFastPlaybackHelper {
             }
             .build()
         val errorPolicy = kestrelFastLoadErrorPolicy()
+        // Match CloudStream CS3IPlayer: avoid forcing
+        // constant-bitrate seeking unconditionally across fragmented/MKV/TS containers.
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
         val hlsExtractorFactory = DefaultHlsExtractorFactory(
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES,
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
             true
         )
         val isLocal = KestrelDecoderCompat.isLocalSource(patchedSource.url)
@@ -445,52 +474,79 @@ object KestrelFastPlaybackHelper {
             }
         }
         val audioUrl = patchedSource.companionAudioUrl?.trim()?.takeIf { it.isNotBlank() }
+        KestrelCrashAndLogcatManager.logDiagnostic(
+            component = "PlayerSource",
+            provider = patchedSource.providerName,
+            operation = "buildMediaSource",
+            status = "PREPARED",
+            details = "extractor=${patchedSource.extractorName} mime=${mimeType ?: "auto"} fallbackMode=$forceFallbackMode hasCompanionAudio=${audioUrl != null} url=${KestrelHeaderSanitizer.redactUrl(patchedSource.url)}"
+        )
         return if (audioUrl != null && (audioUrl.startsWith("http", true) || KestrelDecoderCompat.isLocalSource(audioUrl))) {
             val audioDsFactory = createCompanionAudioDataSourceFactory(context, baseClient, audioUrl, patchedSource)
             val audioUri = KestrelDecoderCompat.normalizePlaybackUri(audioUrl)
             val audioLower = audioUrl.lowercase(Locale.US)
+            val audioDecoded = runCatching { Uri.decode(audioLower) }.getOrDefault(audioLower)
+            val audioPathOnly = audioLower.substringBefore('?').substringBefore('#')
             val audioSource: MediaSource = when {
-                ".m3u8" in audioLower ||
-                    "/hls_variant/" in audioLower ||
-                    "/hls_playlist/" in audioLower ||
-                    "manifest/hls" in audioLower ||
-                    "itag=233" in audioLower ||
-                    "itag=234" in audioLower -> HlsMediaSource.Factory(audioDsFactory)
+                audioPathOnly.endsWith(".m3u8") ||
+                    "/hls_variant/" in audioPathOnly ||
+                    "/hls_playlist/" in audioPathOnly ||
+                    "manifest/hls" in audioPathOnly ||
+                    "itag=233" in audioDecoded ||
+                    "itag=234" in audioDecoded -> HlsMediaSource.Factory(audioDsFactory)
                     .setAllowChunklessPreparation(false)
                     .setLoadErrorHandlingPolicy(errorPolicy)
                     .createMediaSource(
                         MediaItem.Builder().setUri(audioUri).setMimeType(MimeTypes.APPLICATION_M3U8).build()
                     )
 
-                ".mpd" in audioLower || "/dash/" in audioLower -> DashMediaSource.Factory(audioDsFactory)
+                audioPathOnly.endsWith(".mpd") || "/dash/" in audioPathOnly -> DashMediaSource.Factory(audioDsFactory)
                     .setLoadErrorHandlingPolicy(errorPolicy)
                     .createMediaSource(
                         MediaItem.Builder().setUri(audioUri).setMimeType(MimeTypes.APPLICATION_MPD).build()
                     )
 
                 else -> {
-                    // Do not force constant-bitrate seeking on fragmented MP4/WebM/Opus audio streams
-                    // (e.g. YouTube/SmartTube itag=140/251).
+                    // Do not use constant-bitrate seeking for adaptive
+                    // MP4/WebM/Opus audio streams (e.g. YouTube/SmartTube itag=140/251/258/328/599/600).
                     val audioExtractors = DefaultExtractorsFactory()
                     val audioMime = when {
-                        "mime=audio%2fwebm" in audioLower || "mime=audio/webm" in audioLower ||
-                            "itag=249" in audioLower || "itag=250" in audioLower || "itag=251" in audioLower -> MimeTypes.AUDIO_WEBM
-                        "mime=audio%2fmp4" in audioLower || "mime=audio/mp4" in audioLower ||
-                            "itag=139" in audioLower || "itag=140" in audioLower || "itag=141" in audioLower -> MimeTypes.AUDIO_MP4
+                        "mime=audio/webm" in audioDecoded ||
+                            "itag=249" in audioDecoded || "itag=250" in audioDecoded ||
+                            "itag=251" in audioDecoded || "itag=600" in audioDecoded -> MimeTypes.AUDIO_WEBM
+                        "mime=audio/mp4" in audioDecoded ||
+                            "itag=139" in audioDecoded || "itag=140" in audioDecoded ||
+                            "itag=141" in audioDecoded || "itag=256" in audioDecoded ||
+                            "itag=258" in audioDecoded || "itag=325" in audioDecoded ||
+                            "itag=327" in audioDecoded || "itag=328" in audioDecoded ||
+                            "itag=380" in audioDecoded || "itag=599" in audioDecoded -> MimeTypes.AUDIO_MP4
+                        audioPathOnly.endsWith(".m4a") -> MimeTypes.AUDIO_MP4
+                        audioPathOnly.endsWith(".opus") || audioPathOnly.endsWith(".ogg") -> MimeTypes.AUDIO_OGG
+                        audioPathOnly.endsWith(".mp3") -> MimeTypes.AUDIO_MPEG
+                        audioPathOnly.endsWith(".aac") -> MimeTypes.AUDIO_AAC
                         else -> null
                     }
                     val audioItem = MediaItem.Builder()
                         .setUri(audioUri)
                         .apply { if (audioMime != null) setMimeType(audioMime) }
                         .build()
-                    ProgressiveMediaSource.Factory(audioDsFactory, audioExtractors)
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "SmartTubeAudio",
+                        provider = patchedSource.providerName,
+                        operation = "companionAudioSource",
+                        status = "ATTACHED",
+                        details = "mime=${audioMime ?: "auto"} url=${KestrelHeaderSanitizer.redactUrl(audioUrl)}"
+                    )
+                    DefaultMediaSourceFactory(audioDsFactory, audioExtractors)
                         .setLoadErrorHandlingPolicy(errorPolicy)
                         .createMediaSource(audioItem)
                 }
             }
+            // Match CloudStream CS3IPlayer: do not clipDurations so slight audio/video length
+            // deltas or TIME_UNSET headers never mute or truncate adaptive tracks.
             MergingMediaSource(
                 /* adjustPeriodTimeOffsets = */ true,
-                /* clipDurations = */ true,
+                /* clipDurations = */ false,
                 videoSource,
                 audioSource
             )
@@ -540,8 +596,21 @@ internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
                 .take(6)
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                 .firstOrNull()
-            if (httpErr != null && httpErr.responseCode in setOf(403, 404, 410)) {
-                return C.TIME_UNSET
+            if (httpErr != null) {
+                when (httpErr.responseCode) {
+                    403, 404, 410, 502 -> return C.TIME_UNSET
+                    429 -> {
+                        if (loadErrorInfo.errorCount > 2) return C.TIME_UNSET
+                        val retryAfterSec = httpErr.headerFields.entries
+                            .firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }
+                            ?.value?.firstOrNull()?.trim()?.toLongOrNull()
+                        return if (retryAfterSec != null && retryAfterSec > 0L) {
+                            (retryAfterSec * 1_000L).coerceIn(1_500L, 8_000L)
+                        } else {
+                            (2_000L * loadErrorInfo.errorCount).coerceAtMost(6_000L)
+                        }
+                    }
+                }
             }
             val base = super.getRetryDelayMsFor(loadErrorInfo)
             return if (base == C.TIME_UNSET) C.TIME_UNSET else base.coerceAtMost(1_500L)

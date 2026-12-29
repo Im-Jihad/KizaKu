@@ -165,9 +165,120 @@ object KestrelHeaderSanitizer {
         val lower = url.lowercase(Locale.US)
         return isGoogleVideoUrl(lower) ||
             "r2.cloudflarestorage.com" in lower ||
+            ".r2.dev/" in lower ||
             "pixeldrain." in lower ||
-            "x-amz-signature=" in lower
+            "x-amz-signature=" in lower ||
+            "x-amz-credential=" in lower ||
+            "x-amz-security-token=" in lower ||
+            "x-goog-signature=" in lower ||
+            "x-goog-credential=" in lower ||
+            "storage.googleapis.com/" in lower ||
+            "backblazeb2.com/" in lower ||
+            "digitaloceanspaces.com/" in lower ||
+            "wasabisys.com/" in lower ||
+            ("s3." in lower && ".amazonaws.com/" in lower) ||
+            (("token=" in lower || "sig=" in lower || "signature=" in lower) && "b-cdn.net/" in lower)
     }
+
+    fun isSharedMultiTenantCdnHost(host: String?): Boolean {
+        val h = host?.lowercase(Locale.US)?.trim().orEmpty()
+        if (h.isEmpty()) return false
+        return SHARED_CDN_SUFFIXES.any { suffix -> h == suffix.removePrefix(".") || h.endsWith(suffix) }
+    }
+
+    fun extractOrigin(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return runCatching {
+            val uri = java.net.URI(url.trim())
+            val scheme = uri.scheme?.lowercase(Locale.US)?.takeIf { it == "http" || it == "https" } ?: return@runCatching null
+            val host = uri.host?.lowercase(Locale.US)?.takeIf { it.isNotBlank() } ?: return@runCatching null
+            val port = uri.port
+            if (port > 0 && port != 80 && port != 443) "$scheme://$host:$port" else "$scheme://$host"
+        }.getOrNull()
+    }
+
+    /**
+     * Produces a sanitized header map safe to send after an HTTP redirect to [targetUrl]:
+     * strips stale cross-origin Referer/Origin on signed cloud storage / GoogleVideo targets
+     * and aligns User-Agent for GoogleVideo redirects.
+     */
+    fun sanitizeRedirectHeaders(request: Request, targetUrl: String): Request {
+        val isGoogleVideo = isGoogleVideoUrl(targetUrl)
+        val isSignedCloud = isSignedCloudUrl(targetUrl)
+        val targetHost = runCatching { java.net.URI(targetUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        val refHost = request.header("Referer")?.let {
+            runCatching { java.net.URI(it).host?.lowercase(Locale.US) }.getOrNull()
+        }.orEmpty()
+        val crossOriginToSigned = (isGoogleVideo || isSignedCloud) && refHost.isNotEmpty() && refHost != targetHost
+        val needsIdentity = request.header("Accept-Encoding")?.let { !it.equals("identity", ignoreCase = true) } == true
+        if (!crossOriginToSigned && !isGoogleVideo && !needsIdentity) {
+            return request
+        }
+        return request.newBuilder().apply {
+            if (isGoogleVideo || crossOriginToSigned) {
+                removeHeader("Referer")
+                removeHeader("Origin")
+            }
+            if (isGoogleVideo) {
+                header("User-Agent", resolveGoogleVideoUserAgent(targetUrl))
+            }
+            header("Accept-Encoding", "identity")
+        }.build()
+    }
+
+    /**
+     * Redacts Telegram bot tokens, Bearer tokens, Authorization values, API keys, and
+     * sensitive query parameters so logs, crash reports, and error banners never expose secrets.
+     */
+    fun redactSecrets(raw: String?): String {
+        if (raw.isNullOrEmpty()) return ""
+        return raw
+            .replace(TELEGRAM_BOT_TOKEN_REGEX, "bot***")
+            .replace(BEARER_TOKEN_REGEX, "$1***")
+            .replace(SENSITIVE_QUERY_REGEX, "$1=***")
+            .replace(SENSITIVE_HEADER_VALUE_REGEX, "$1: ***")
+    }
+
+    fun redactUrl(url: String?): String {
+        if (url.isNullOrBlank()) return ""
+        val redacted = redactSecrets(url.trim())
+        return runCatching {
+            val uri = java.net.URI(redacted)
+            val scheme = uri.scheme ?: return@runCatching redacted.take(120)
+            val host = uri.host ?: return@runCatching redacted.take(120)
+            val path = uri.rawPath.orEmpty().take(96)
+            val hasQuery = !uri.rawQuery.isNullOrEmpty()
+            "$scheme://$host$path${if (hasQuery) "?..." else ""}"
+        }.getOrElse { redacted.substringBefore('?').take(120) }
+    }
+
+    private val SHARED_CDN_SUFFIXES = listOf(
+        ".workers.dev",
+        ".pages.dev",
+        ".r2.dev",
+        ".r2.cloudflarestorage.com",
+        ".cloudfront.net",
+        ".akamaized.net",
+        ".fastly.net",
+        ".b-cdn.net",
+        ".jsdelivr.net",
+        ".googleusercontent.com",
+        ".storage.googleapis.com",
+        ".amazonaws.com",
+        ".digitaloceanspaces.com",
+        ".backblazeb2.com",
+        ".wasabisys.com",
+        ".googlevideo.com"
+    )
+
+    private val TELEGRAM_BOT_TOKEN_REGEX = Regex("""\bbot\d{5,}:[A-Za-z0-9_-]{20,}\b""")
+    private val BEARER_TOKEN_REGEX = Regex("""(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*""")
+    private val SENSITIVE_QUERY_REGEX = Regex(
+        """(?i)([?&](?:token|api_?key|apikey|access_token|auth|authorization|signature|sig|x-amz-signature|x-goog-signature|password|pass|secret|key|cookie|session)=)[^&\s"']+"""
+    )
+    private val SENSITIVE_HEADER_VALUE_REGEX = Regex(
+        """(?i)(Authorization|Cookie|Set-Cookie|X-Api-Key|X-Auth-Token)\s*:\s*[^\r\n]+"""
+    )
 
     fun resolveGoogleVideoUserAgent(url: String): String {
         val client = runCatching {

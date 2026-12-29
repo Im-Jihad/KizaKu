@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.network
 
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -66,6 +67,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         RegexOption.IGNORE_CASE
     )
 
+    private const val MAX_RETRY_AFTER_MS = 3_000L
+    private const val MAX_HEADER_FALLBACK_PROBES = 3
+
     private val hostStrategyCache = ConcurrentHashMap<String, HeaderStrategy>()
 
     fun clearHostCache() {
@@ -73,7 +77,23 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     }
 
     fun clearHost(host: String) {
-        hostStrategyCache.remove(host.lowercase(Locale.US))
+        val target = host.lowercase(Locale.US)
+        hostStrategyCache.keys.removeAll { it == target || it.startsWith("$target|") }
+    }
+
+    private fun strategyCacheKey(hostLower: String, req: Request): String {
+        val refOrigin = KestrelHeaderSanitizer.extractOrigin(req.header("Referer"))
+            ?: KestrelHeaderSanitizer.extractOrigin(req.header("Origin"))
+            ?: "none"
+        return "$hostLower|$refOrigin"
+    }
+
+    private fun parseRetryAfterMs(response: Response): Long {
+        val raw = response.header("Retry-After")?.trim()?.takeIf { it.isNotEmpty() } ?: return 1_200L
+        raw.toLongOrNull()?.let { sec ->
+            return (sec * 1_000L).coerceIn(500L, MAX_RETRY_AFTER_MS)
+        }
+        return 1_500L
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -109,12 +129,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         }
 
         val originalReq = rewriteKnownViewerUrls(strippedReq)
-        val queryLower = originalReq.url.encodedQuery.orEmpty().lowercase(Locale.US)
         val urlStr = originalReq.url.toString()
         val pathOnly = urlStr.substringBefore('?').substringBefore('#').lowercase(Locale.US)
-        val isSignedCloud = hostLower.contains("r2.cloudflarestorage.com") ||
-            hostLower.contains("pixeldrain.") && "/api/file/" in pathOnly ||
-            queryLower.contains("x-amz-signature=")
+        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(urlStr) ||
+            (hostLower.contains("pixeldrain.") && "/api/file/" in pathOnly)
 
         val isApiLike = originalReq.header("Accept").orEmpty().let { a ->
             a.contains("application/json", ignoreCase = true) ||
@@ -125,8 +143,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             pathOnly.endsWith(".json")
 
         val canProbeHeaders = !isApiLike && (isExplicitMediaRequest || hasRange || isSignedCloud || isRealMediaExt)
+        val cacheKey = strategyCacheKey(hostLower, originalReq)
+        val isMultiTenantCdn = KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(hostLower)
 
-        val cachedStrategy = if (canProbeHeaders) hostStrategyCache[hostLower] else null
+        val cachedStrategy = if (canProbeHeaders && !isSignedCloud) hostStrategyCache[cacheKey] else null
         val startStrategy = when {
             isSignedCloud -> HeaderStrategy.UA_ONLY
             cachedStrategy != null -> cachedStrategy
@@ -175,22 +195,51 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     ("cloudflare" in serverHeader && "enable javascript" in pl)
             }.getOrDefault(false)
 
-        // Probe fallback header strategies on CDN hotlink 403/401/400.
+        // Controlled single retry with Retry-After backoff on HTTP 429 rate limits (never probe headers on 429!).
+        if (response.code == 429 && isExplicitMediaRequest && !chain.call().isCanceled()) {
+            val waitMs = parseRetryAfterMs(response)
+            KestrelCrashAndLogcatManager.logDiagnostic(
+                component = "MediaHTTP",
+                provider = hostLower,
+                operation = "fetch",
+                status = "HTTP_429_BACKOFF",
+                details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)} waitMs=$waitMs"
+            )
+            response.close()
+            try {
+                Thread.sleep(waitMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            if (!chain.call().isCanceled()) {
+                response = proceedWithProbeFlag(chain, initialReq, markProbe = true)
+            }
+        }
+
+        // Probe fallback header strategies on CDN hotlink 403/401/400 (bounded to avoid 429 storms).
         if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
-            !chain.call().isCanceled()
+            !isSignedCloud && !chain.call().isCanceled()
         ) {
             if (cachedStrategy != null) {
-                hostStrategyCache.remove(hostLower, cachedStrategy)
+                hostStrategyCache.remove(cacheKey, cachedStrategy)
             }
-            val fallbacks = listOf(
-                HeaderStrategy.NO_ORIGIN,
-                HeaderStrategy.REFERER_ONLY,
-                HeaderStrategy.UA_ONLY,
-                HeaderStrategy.REFERER_ORIGIN,
-                HeaderStrategy.STREAM_ORIGIN,
-                HeaderStrategy.ORIGINAL
-            ).filter { it != startStrategy }
+            val hadReferer = !originalReq.header("Referer").isNullOrBlank()
+            val candidateOrder = if (hadReferer) {
+                listOf(
+                    HeaderStrategy.REFERER_ONLY,
+                    HeaderStrategy.REFERER_ORIGIN,
+                    HeaderStrategy.NO_ORIGIN,
+                    HeaderStrategy.UA_ONLY
+                )
+            } else {
+                listOf(
+                    HeaderStrategy.STREAM_ORIGIN,
+                    HeaderStrategy.UA_ONLY,
+                    HeaderStrategy.ORIGINAL
+                )
+            }
+            val fallbacks = candidateOrder.filter { it != startStrategy }.take(MAX_HEADER_FALLBACK_PROBES)
 
             for (strategy in fallbacks) {
                 if (chain.call().isCanceled()) break
@@ -202,19 +251,38 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     val ct = candidateResp.header("Content-Type").orEmpty().lowercase(Locale.US)
                     val isHtmlPage = ct.contains("text/html") || ct.contains("application/xhtml")
                     response.close()
-                    // Never poison hostStrategyCache if the server returned an HTML block/landing page!
-                    if (!isHtmlPage) {
-                        hostStrategyCache[hostLower] = strategy
+                    // Never poison cache with an HTML error page or strip Referer globally on shared CDNs.
+                    if (!isHtmlPage && !(isMultiTenantCdn && strategy == HeaderStrategy.UA_ONLY)) {
+                        hostStrategyCache[cacheKey] = strategy
                     }
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "MediaHTTP",
+                        provider = hostLower,
+                        operation = "headerFallback",
+                        status = "RECOVERED_${strategy.name}",
+                        details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)} ct=$ct"
+                    )
                     response = candidateResp
                     break
                 } else {
+                    val failCode = candidateResp.code
                     candidateResp.close()
+                    // Stop probing immediately if server rate-limits us.
+                    if (failCode == 429) {
+                        KestrelCrashAndLogcatManager.logDiagnostic(
+                            component = "MediaHTTP",
+                            provider = hostLower,
+                            operation = "headerFallback",
+                            status = "ABORTED_HTTP_429",
+                            details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)}"
+                        )
+                        break
+                    }
                 }
             }
         }
 
-        // Real Cloudflare challenge on a stream host: solve once through the shared delegate.
+        // Report real Cloudflare/WAF challenges explicitly instead of silently looping or treating HTML as video.
         if ((isExplicitCfChallenge || isHtmlTurnstileChallenge) &&
             (response.code == 403 || response.code == 503) &&
             canProbeHeaders &&
@@ -223,6 +291,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         ) {
             val cfDelegate = KestrelGlobalInterceptors.cloudflareDelegate
             if (cfDelegate != null) {
+                val prevCode = response.code
                 response.close()
                 val retryWithCf = originalReq.newBuilder()
                     .removeHeader(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM)
@@ -234,11 +303,43 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                         }
                     )
                 }.getOrNull()
-                response = cfResp ?: proceedWithProbeFlag(chain, originalReq, markProbe = true)
+                if (cfResp != null) {
+                    response = cfResp
+                } else {
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "MediaHTTP",
+                        provider = hostLower,
+                        operation = "cfChallenge",
+                        status = "UNAVAILABLE_HTTP_$prevCode",
+                        details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)}"
+                    )
+                    return response.newBuilder()
+                        .code(prevCode)
+                        .message("Challenge page returned instead of playable stream")
+                        .removeHeader("Content-Encoding")
+                        .removeHeader("Content-Range")
+                        .header("Content-Type", "text/plain; charset=utf-8")
+                        .body(
+                            "Server returned HTTP $prevCode challenge page instead of a playable stream."
+                                .toResponseBody(TEXT_PLAIN_MIME)
+                        )
+                        .build()
+                }
             }
         }
 
-        if (!response.isSuccessful) return response
+        if (!response.isSuccessful) {
+            if (isExplicitMediaRequest) {
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "MediaHTTP",
+                    provider = hostLower,
+                    operation = "fetch",
+                    status = "HTTP_${response.code}",
+                    details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)} ct=${response.header("Content-Type").orEmpty()}"
+                )
+            }
+            return response
+        }
         val body = response.body ?: return response
         if (body.contentLength() == 0L) return response
 
@@ -321,9 +422,16 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             val sample = buffered.clone().readByteArray(available.toLong())
 
             // Never feed an HTTP 200 HTML block/error/challenge page into ExoPlayer regardless of
-            // declared Content-Type (text/html, octet-stream, text/plain, blank, or spoofed video/*).
+            // declared Content-Type (text/html, octet-stream, text/plain, blank, mpegurl, or spoofed video/*).
             val isHtmlPayload = looksLikeHtmlDocument(sample)
             if (isHtmlPayload && isExplicitMediaRequest) {
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "MediaHTTP",
+                    provider = hostLower,
+                    operation = "sniff",
+                    status = "HTML_INSTEAD_OF_MEDIA",
+                    details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)} declaredCt=$rawContentType"
+                )
                 response.close()
                 return response.newBuilder()
                     .code(502)
@@ -332,7 +440,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     .removeHeader("Content-Range")
                     .header("Content-Type", "text/plain; charset=utf-8")
                     .body(
-                        "Server returned an HTML page instead of a playable stream (hotlink block, expired link, or challenge). Try Next Server."
+                        "Server returned an HTML page instead of a playable stream (declared Content-Type: ${rawContentType.ifBlank { "none" }}). Try another server."
                             .toResponseBody(TEXT_PLAIN_MIME)
                     )
                     .build()
@@ -577,12 +685,24 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     }
 
     private fun looksLikeHtmlDocument(bytes: ByteArray): Boolean {
-        val head = String(bytes, 0, minOf(bytes.size, 256), Charsets.UTF_8).trimStart().lowercase(Locale.US)
+        val len = minOf(bytes.size, 1024)
+        var start = 0
+        if (len >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            start = 3
+        }
+        val head = String(bytes, start, len - start, Charsets.UTF_8).trimStart().lowercase(Locale.US)
         return head.startsWith("<!doctype html") ||
             head.startsWith("<html") ||
             head.startsWith("<head") ||
             head.startsWith("<body") ||
-            head.startsWith("<script")
+            head.startsWith("<script") ||
+            head.startsWith("<meta") ||
+            head.startsWith("<title") ||
+            head.startsWith("<div") ||
+            head.startsWith("<style") ||
+            head.startsWith("<center") ||
+            head.startsWith("<!--") ||
+            (head.startsWith("<?xml") && "<error>" in head)
     }
 
     private fun hasDuplicateExtM3uHeader(bytes: ByteArray, firstOffset: Int): Boolean {
@@ -604,7 +724,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         ) {
             i = 3
         }
-        val limit = minOf(bytes.size - 7, 512)
+        val limit = minOf(bytes.size - 7, MAX_PREFIX_SCAN)
         if (limit < i) return -1
         for (pos in i..limit) {
             if (bytes[pos] == '#'.code.toByte() &&

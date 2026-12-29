@@ -136,9 +136,11 @@ internal object CloudStreamMappers {
                     ?: resolveUrl(response.posterUrl, baseUrl)
             )
         }
-        val trailers = response.trailers.mapIndexed { idx, t ->
+        val trailers = response.trailers.mapIndexedNotNull { idx, t ->
+            val tUrl = t.extractorUrl.trim()
+            if (tUrl.isBlank()) return@mapIndexedNotNull null
             TrailerInfo(
-                url = t.extractorUrl,
+                url = tUrl,
                 title = if (response.trailers.size > 1) "Trailer ${idx + 1}" else "Trailer",
                 thumbnailUrl = resolveUrl(response.backgroundPosterUrl ?: response.posterUrl, baseUrl)
             )
@@ -236,6 +238,7 @@ internal object CloudStreamMappers {
         val qualityLabel = Qualities.entries.firstOrNull { it.value == link.quality }?.let {
             if (it == Qualities.Unknown) "Auto" else "${it.value}p"
         } ?: if (link.quality > 0) "${link.quality}p" else "Auto"
+        val safeHeaders = KestrelHeaderSanitizer.sanitizeMap(patched.headers)
         return StreamSource(
             id = stableId("$providerId:${patched.url}:$extractorName"),
             providerId = providerId,
@@ -245,8 +248,8 @@ internal object CloudStreamMappers {
             qualityLabel = qualityLabel,
             qualityScore = link.quality,
             format = format,
-            headers = patched.headers,
-            referer = patched.referer
+            headers = safeHeaders,
+            referer = patched.referer?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -292,14 +295,24 @@ internal object CloudStreamMappers {
     private fun inferFormatFromUrl(url: String): StreamFormat {
         val lower = url.lowercase()
         val pathOnly = lower.substringBefore('?').substringBefore('#')
+        val queryOnly = lower.substringAfter('?', "").substringBefore('#')
+        val isHlsQuery = "format=hls" in queryOnly ||
+            "type=hls" in queryOnly ||
+            "mime=hls" in queryOnly ||
+            "format=m3u8" in queryOnly ||
+            "type=m3u8" in queryOnly ||
+            "mpegurl" in queryOnly
+        val isDashQuery = "format=dash" in queryOnly ||
+            "type=dash" in queryOnly ||
+            "dash+xml" in queryOnly
         return when {
-            ".m3u8" in pathOnly || ".m3u" in pathOnly || "/hls/" in pathOnly || "m3u8" in lower ||
-                "master.txt" in pathOnly || "playlist.txt" in pathOnly ||
+            pathOnly.endsWith(".m3u8") || pathOnly.endsWith(".m3u") ||
+                "/hls/" in pathOnly || "master.txt" in pathOnly || "playlist.txt" in pathOnly ||
                 "/hls_variant/" in pathOnly || "/hls_playlist/" in pathOnly ||
-                "format=hls" in lower || "type=hls" in lower || "mime=hls" in lower -> StreamFormat.HLS
-            ".mpd" in pathOnly || "/dash/" in pathOnly || "format=dash" in lower -> StreamFormat.DASH
+                isHlsQuery -> StreamFormat.HLS
+            pathOnly.endsWith(".mpd") || "/dash/" in pathOnly || isDashQuery -> StreamFormat.DASH
             pathOnly.endsWith(".mp4") || pathOnly.endsWith(".m4v") -> StreamFormat.MP4
-            // Leave .mkv / .webm as OTHER so container sniffing & player labels stay accurate.
+            // Leave .mkv / .webm / extension-less URLs as OTHER so container sniffing stays accurate.
             else -> StreamFormat.OTHER
         }
     }

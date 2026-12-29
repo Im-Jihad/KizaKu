@@ -181,6 +181,9 @@ class Cs3PluginLoader @Inject constructor(
                     }
 
                     val beforeApis = APIHolder.allProviders.toSet()
+                    // Match CloudStream PluginManager lifecycle: register plugin entry BEFORE load()
+                    // so plugins inspecting PluginManager.plugins during load() see themselves.
+                    PluginManager.plugins[file.absolutePath] = instance
                     // Pass applicationContext during background load() so plugins cannot retain
                     // the Activity before UI is mounted; CfWebViewDialog still uses live CommonActivity.activity.
                     val appContext: Context = context.applicationContext ?: context
@@ -203,9 +206,18 @@ class Cs3PluginLoader @Inject constructor(
                             loadErr.message?.contains("dialog", ignoreCase = true) == true ||
                             loadErr.message?.contains("Activity", ignoreCase = true) == true
                         if (matchingApis.isEmpty() && !isUiWindowErr) {
+                            PluginManager.plugins.remove(file.absolutePath)
                             throw loadErr
                         }
                         Log.w(TAG, "Ignored non-fatal plugin load() warning for ${plugin.displayName}: ${loadErr.message}")
+                        KestrelCrashAndLogcatManager.logDiagnostic(
+                            component = "CS3Loader",
+                            provider = plugin.displayName,
+                            operation = "plugin.load",
+                            status = "NON_FATAL_WARNING",
+                            details = "providers=${matchingApis.size} warning=${loadErr.message.orEmpty()}",
+                            error = loadErr
+                        )
                     }
 
                     val adapters = matchingApis.mapIndexed { idx, api ->
@@ -222,7 +234,6 @@ class Cs3PluginLoader @Inject constructor(
                     }
 
                     adapters.forEach { adapterRegistry.register(it) }
-                    PluginManager.plugins[file.absolutePath] = instance
                     loadedByPluginId[plugin.id] = LoadedPluginRecord(
                         pluginId = plugin.id,
                         filePath = file.absolutePath,
@@ -239,10 +250,24 @@ class Cs3PluginLoader @Inject constructor(
 
                     sandbox.markHealthy(plugin.id)
                     Log.i(TAG, "Loaded ${plugin.displayName} (${adapters.size} MainAPI provider(s), hasSettings=$hasSettings)")
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "CS3Loader",
+                        provider = plugin.displayName,
+                        operation = "loadPlugin",
+                        status = if (adapters.isNotEmpty()) "OK" else "NO_MAIN_API",
+                        details = "providers=${adapters.size} hasSettings=$hasSettings"
+                    )
                     adapters
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to load ${plugin.displayName}", err)
-                    KestrelCrashAndLogcatManager.log(TAG, "E", "Failed to load plugin ${plugin.displayName}", err)
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "CS3Loader",
+                        provider = plugin.displayName,
+                        operation = "loadPlugin",
+                        status = "FAILED",
+                        details = err.message.orEmpty(),
+                        error = err
+                    )
                     sandbox.markError(plugin.id, err.message ?: "Load failed")
                     unloadInternal(plugin.id)
                 }

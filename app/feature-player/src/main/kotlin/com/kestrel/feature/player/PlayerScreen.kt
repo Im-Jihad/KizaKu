@@ -850,7 +850,7 @@ fun PlayerScreen(
         isBuffering = true
         val mimeType = when (effectiveFallbackMode) {
             1, 3 -> MimeTypes.APPLICATION_M3U8
-            2 -> MimeTypes.VIDEO_MP4
+            2 -> null
             4 -> null
             else -> inferStreamMime(src)
         }
@@ -984,6 +984,7 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             private var midStreamReconnects = 0
             private var lastListenerSourceId = ""
+            private var lastLoggedTracksKey = ""
 
             override fun onRenderedFirstFrame() {
                 firstFrameRenderedForSource = true
@@ -1154,6 +1155,31 @@ fun PlayerScreen(
                         }
                     }
                 }
+                if (lastLoggedTracksKey != sourceKey && tracks.groups.isNotEmpty()) {
+                    lastLoggedTracksKey = sourceKey
+                    val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                    val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                    val audioSelected = audioGroups.any { it.isSelected }
+                    val audioSummary = audioGroups.joinToString(",") { g ->
+                        (0 until g.length).joinToString("/") { idx ->
+                            val fmt = g.getTrackFormat(idx)
+                            "${fmt.sampleMimeType ?: "?"}:${fmt.language ?: "und"}:sup=${g.isTrackSupported(idx, true)}:sel=${g.isTrackSelected(idx)}"
+                        }
+                    }.ifBlank { "none" }
+                    val videoSummary = videoGroups.joinToString(",") { g ->
+                        (0 until g.length).take(3).joinToString("/") { idx ->
+                            val fmt = g.getTrackFormat(idx)
+                            "${fmt.sampleMimeType ?: "?"}:${fmt.width}x${fmt.height}:sup=${g.isTrackSupported(idx, true)}"
+                        }
+                    }.ifBlank { "none" }
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "PlayerTracks",
+                        provider = latestSession.selectedSource.providerName,
+                        operation = "onTracksChanged",
+                        status = if (audioGroups.isEmpty() || !audioSelected) "WARN_NO_AUDIO" else "OK",
+                        details = "video=[$videoSummary] audio=[$audioSummary] selectedAudio=$audioSelected volume=${exoPlayer.volume}"
+                    )
+                }
             }
 
             private fun formatPlaybackError(error: PlaybackException): String {
@@ -1161,7 +1187,11 @@ fun PlayerScreen(
                 val httpErr = causeChain.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 if (httpErr != null) {
                     val statusMsg = httpErr.responseMessage?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-                    return "HTTP ${httpErr.responseCode}$statusMsg (${error.errorCodeName})"
+                    return if (httpErr.responseCode == 429) {
+                        "HTTP 429 Rate limited by server. Wait briefly or switch servers (${error.errorCodeName})"
+                    } else {
+                        KestrelHeaderSanitizer.redactSecrets("HTTP ${httpErr.responseCode}$statusMsg (${error.errorCodeName})")
+                    }
                 }
                 if (causeChain.any { it is UnrecognizedInputFormatException }) {
                     return "Unsupported stream format (${error.errorCodeName})"
@@ -1172,15 +1202,16 @@ fun PlayerScreen(
                 val baseMsg = error.localizedMessage?.takeIf {
                     it.isNotBlank() && !it.equals("Source error", ignoreCase = true)
                 }
-                return baseMsg ?: specificCause ?: error.errorCodeName
+                return KestrelHeaderSanitizer.redactSecrets(baseMsg ?: specificCause ?: error.errorCodeName)
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                Log.e("KestrelPlayer", "PlaybackException: ${error.errorCodeName} -> ${formatPlaybackError(error)}", error)
+                val formattedErr = formatPlaybackError(error)
+                Log.e("KestrelPlayer", "PlaybackException: ${error.errorCodeName} -> $formattedErr", error)
                 KestrelCrashAndLogcatManager.log(
                     "Player",
                     "E",
-                    "${latestSession.selectedSource.providerName}/${latestSession.selectedSource.extractorName} ${error.errorCodeName}: ${formatPlaybackError(error)}",
+                    "${latestSession.selectedSource.providerName}/${latestSession.selectedSource.extractorName} ${error.errorCodeName}: $formattedErr",
                     error
                 )
                 val curSession = latestSession
@@ -1199,13 +1230,19 @@ fun PlayerScreen(
                     error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
                     isTransientHttpBlip
                 val isLiveStream = exoPlayer.isCurrentMediaItemLive || curSession.details.type == MediaType.LIVE
-                val maxReconnects = if (isLiveStream) 3 else 2
+                val maxReconnects = when {
+                    httpStatusCode == 429 -> 1
+                    isLiveStream -> 3
+                    else -> 2
+                }
                 if (latestHasReachedReady && isTransientNetworkDrop && midStreamReconnects < maxReconnects) {
                     midStreamReconnects++
                     Log.w("KestrelPlayer", "Transient mid-stream drop (#$midStreamReconnects, live=$isLiveStream, http=$httpStatusCode); rebuilding media source")
                     playerError = null
                     isBuffering = true
-                    DisguisedHlsMediaInterceptor.clearHostCache()
+                    if (httpStatusCode != 429) {
+                        DisguisedHlsMediaInterceptor.clearHostCache()
+                    }
                     val curSrc = curSession.selectedSource
                     val resumeAt = if (isLiveStream || error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                         0L
@@ -5772,17 +5809,21 @@ private fun extractVideoTracks(tracks: Tracks): List<TrackOption> {
 }
 
 private fun inferStreamMime(src: StreamSource): String? {
-    val lower = src.url.lowercase()
+    val lower = src.url.lowercase(Locale.US)
+    val pathOnly = lower.substringBefore('?').substringBefore('#')
+    val queryOnly = lower.substringAfter('?', "").substringBefore('#')
+    val isHlsQuery = "format=hls" in queryOnly || "type=hls" in queryOnly ||
+        "mime=hls" in queryOnly || "format=m3u8" in queryOnly ||
+        "type=m3u8" in queryOnly || "mpegurl" in queryOnly
+    val isDashQuery = "format=dash" in queryOnly || "type=dash" in queryOnly || "dash+xml" in queryOnly
     return when {
         src.format == StreamFormat.HLS ||
-            ".m3u8" in lower || ".m3u" in lower || "/hls/" in lower || "m3u8" in lower ||
-            "master.txt" in lower || "playlist.txt" in lower ||
-            "format=hls" in lower || "type=hls" in lower || "mime=hls" in lower ->
+            pathOnly.endsWith(".m3u8") || pathOnly.endsWith(".m3u") ||
+            "/hls/" in pathOnly || "master.txt" in pathOnly || "playlist.txt" in pathOnly ||
+            isHlsQuery ->
             MimeTypes.APPLICATION_M3U8
-        src.format == StreamFormat.DASH || ".mpd" in lower || "/dash/" in lower ->
+        src.format == StreamFormat.DASH || pathOnly.endsWith(".mpd") || "/dash/" in pathOnly || isDashQuery ->
             MimeTypes.APPLICATION_MPD
-        ".mkv" in lower || ".webm" in lower ->
-            MimeTypes.VIDEO_MATROSKA
         else -> null
     }
 }

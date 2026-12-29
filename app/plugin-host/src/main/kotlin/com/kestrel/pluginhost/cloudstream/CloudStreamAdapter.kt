@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost.cloudstream
 
+import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.network.VideoInterceptorRegistry
 import com.kestrel.core.perf.BackgroundThreadPriority
@@ -128,7 +129,7 @@ class CloudStreamAdapter(
                                     firstError is SSLHandshakeException ||
                                     firstError is NotImplementedError ||
                                     firstError?.message?.let { msg ->
-                                        "HTTP 403" in msg || "HTTP 404" in msg || "Unable to resolve host" in msg
+                                        "HTTP 403" in msg || "HTTP 404" in msg || "HTTP 429" in msg || "Unable to resolve host" in msg
                                     } == true
                                 if (response == null && !isFatal) {
                                     delay(200L)
@@ -221,10 +222,28 @@ class CloudStreamAdapter(
                         } else {
                             emptyList()
                         }
+                    } catch (_: AbstractMethodError) {
+                        if (page == 1) {
+                            try {
+                                api.search(query)
+                            } catch (_: Throwable) {
+                                emptyList()
+                            }
+                        } else {
+                            emptyList()
+                        }
                     }
-                    paged.orEmpty().map {
+                    val mapped = paged.orEmpty().map {
                         CloudStreamMappers.mapSearchResponse(it, providerId, name, api.mainUrl)
                     }
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "CS3Adapter",
+                        provider = name,
+                        operation = "search",
+                        status = if (mapped.isNotEmpty()) "OK" else "EMPTY",
+                        details = "page=$page count=${mapped.size}"
+                    )
+                    mapped
                 }
             }.getOrThrow()
         }
@@ -285,6 +304,11 @@ class CloudStreamAdapter(
             }
         }
 
+        val startMs = System.currentTimeMillis()
+        var droppedCount = 0
+        var blockedCount = 0
+        var loadLinksReturned: Boolean? = null
+
         val result = ProviderCompatGuard.executeGuarded(
             providerId = providerId,
             providerName = name,
@@ -300,7 +324,7 @@ class CloudStreamAdapter(
             ) {
                 BackgroundThreadPriority.runWithElevatedPriority {
                     try {
-                        api.loadLinks(
+                        loadLinksReturned = api.loadLinks(
                             data = data,
                             isCasting = false,
                             subtitleCallback = { sub ->
@@ -317,16 +341,35 @@ class CloudStreamAdapter(
                                     }
                                 }.onFailure { err ->
                                     android.util.Log.w("CloudStreamAdapter", "Dropped malformed subtitle from $name: ${err.message}")
+                                    KestrelCrashAndLogcatManager.logDiagnostic(
+                                        component = "CS3Adapter",
+                                        provider = name,
+                                        operation = "subtitleCallback",
+                                        status = "DROPPED",
+                                        details = err.message.orEmpty(),
+                                        error = err
+                                    )
                                 }
                             },
                             callback = { link ->
                                 runCatching {
                                     val mapped = CloudStreamMappers.mapExtractorLink(link, providerId, name)
-                                    if (mapped.url.isBlank()) return@runCatching
+                                    if (mapped.url.isBlank()) {
+                                        droppedCount++
+                                        return@runCatching
+                                    }
                                     if (com.kestrel.core.network.KizakuLiveProviderPatcher.applyToStream(
                                             mapped.url, name, mapped.extractorName, mapped.headers, mapped.referer
                                         ).blocked
                                     ) {
+                                        blockedCount++
+                                        KestrelCrashAndLogcatManager.logDiagnostic(
+                                            component = "CS3Adapter",
+                                            provider = name,
+                                            operation = "loadLinks.callback",
+                                            status = "BLOCKED_BY_PATCH",
+                                            details = "extractor=${mapped.extractorName} url=${KestrelHeaderSanitizer.redactUrl(mapped.url)}"
+                                        )
                                         return@runCatching
                                     }
                                     if (!seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) return@runCatching
@@ -383,7 +426,16 @@ class CloudStreamAdapter(
                                         emitPaired(mapped)
                                     }
                                 }.onFailure { err ->
+                                    droppedCount++
                                     android.util.Log.w("CloudStreamAdapter", "Dropped malformed stream from $name: ${err.message}")
+                                    KestrelCrashAndLogcatManager.logDiagnostic(
+                                        component = "CS3Adapter",
+                                        provider = name,
+                                        operation = "loadLinks.callback",
+                                        status = "DROPPED",
+                                        details = err.message.orEmpty(),
+                                        error = err
+                                    )
                                 }
                             }
                         )
@@ -392,6 +444,13 @@ class CloudStreamAdapter(
                     }
                     val pairedStreams = SmartTubeAudioResolver.attachCompanionAudio(collectedStreams.toList())
                     pairedStreams.forEach { emitPaired(it) }
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "CS3Adapter",
+                        provider = name,
+                        operation = "loadLinks",
+                        status = if (pairedStreams.isNotEmpty()) "OK" else "NO_SERVERS",
+                        details = "returned=$loadLinksReturned raw=${collectedStreams.size} emitted=${pairedStreams.size} audio=${collectedAudio.size} subs=${collectedSubtitles.size} dropped=$droppedCount blocked=$blockedCount ms=${System.currentTimeMillis() - startMs}"
+                    )
                     ResolvedLinks(
                         streams = pairedStreams.sortedByDescending { it.qualityScore },
                         subtitles = collectedSubtitles.toList()
@@ -404,6 +463,14 @@ class CloudStreamAdapter(
         return if (result.isFailure && collectedStreams.isNotEmpty()) {
             val pairedStreams = SmartTubeAudioResolver.attachCompanionAudio(collectedStreams.toList())
             pairedStreams.forEach { emitPaired(it) }
+            KestrelCrashAndLogcatManager.logDiagnostic(
+                component = "CS3Adapter",
+                provider = name,
+                operation = "loadLinks",
+                status = "PARTIAL_OK",
+                details = "emitted=${pairedStreams.size} audio=${collectedAudio.size} dropped=$droppedCount blocked=$blockedCount ms=${System.currentTimeMillis() - startMs} err=${result.exceptionOrNull()?.message.orEmpty()}",
+                error = result.exceptionOrNull()
+            )
             Result.success(
                 ResolvedLinks(
                     streams = pairedStreams.sortedByDescending { it.qualityScore },
@@ -411,6 +478,16 @@ class CloudStreamAdapter(
                 )
             )
         } else {
+            if (result.isFailure) {
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "CS3Adapter",
+                    provider = name,
+                    operation = "loadLinks",
+                    status = "FAILED",
+                    details = "raw=${collectedStreams.size} dropped=$droppedCount blocked=$blockedCount ms=${System.currentTimeMillis() - startMs}",
+                    error = result.exceptionOrNull()
+                )
+            }
             result
         }
     }

@@ -69,6 +69,7 @@ import coil3.compose.AsyncImage
 import com.kestrel.core.debrid.DebridManager
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.tvFocusable
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import com.kestrel.core.preferences.KizakuExtrasStore
 import com.kestrel.data.telegram.TelegramBotMovieSearch
 import com.kestrel.data.telegram.TelegramChannelSnapshot
@@ -110,6 +111,8 @@ fun TelegramBotSearchDialog(
     // Bot API Search state
     var botToken by remember(saved.telegramBotToken) { mutableStateOf(saved.telegramBotToken) }
     var chatId by remember(saved.telegramChatId) { mutableStateOf(saved.telegramChatId) }
+    var apiBaseUrl by remember(saved.telegramApiBaseUrl) { mutableStateOf(saved.telegramApiBaseUrl) }
+    var streamProxyUrl by remember(saved.telegramStreamProxyUrl) { mutableStateOf(saved.telegramStreamProxyUrl) }
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var showConfig by remember { mutableStateOf(saved.telegramBotToken.isBlank() || saved.telegramChatId.isBlank()) }
     var isVerifyingBot by remember { mutableStateOf(false) }
@@ -152,23 +155,28 @@ fun TelegramBotSearchDialog(
         scope.launch {
             isVerifyingBot = true
             botVerifyLabel = null
-            val info = tgClient.validateBotToken(botToken)
+            val info = tgClient.validateBotToken(botToken, apiBaseUrl)
             botVerifyLabel = if (info.valid) {
-                KizakuExtrasStore.saveTelegramBot(context, botToken, chatId)
+                KizakuExtrasStore.saveTelegramBot(context, botToken, chatId, apiBaseUrl, streamProxyUrl)
                 "Verified @${info.username.ifBlank { info.firstName }}"
             } else {
-                info.error ?: "Invalid Bot API token"
+                KestrelHeaderSanitizer.redactSecrets(info.error ?: "Invalid Bot API token")
             }
             isVerifyingBot = false
         }
     }
 
     fun runBotSearch() {
-        KizakuExtrasStore.saveTelegramBot(context, botToken, chatId)
+        KizakuExtrasStore.saveTelegramBot(context, botToken, chatId, apiBaseUrl, streamProxyUrl)
         scope.launch {
             isSearching = true
             statusMessage = null
-            tgClient.fetchBotInboxUpdates(botToken = botToken, chatIdFilter = chatId, query = query)
+            tgClient.fetchBotInboxUpdates(
+                botToken = botToken,
+                chatIdFilter = chatId,
+                query = query,
+                customApiBaseUrl = apiBaseUrl
+            )
                 .onSuccess { list ->
                     botResults = list
                     statusMessage = if (list.isEmpty()) {
@@ -176,7 +184,7 @@ fun TelegramBotSearchDialog(
                     } else null
                 }
                 .onFailure { err ->
-                    statusMessage = err.message ?: "Telegram bot search failed."
+                    statusMessage = KestrelHeaderSanitizer.redactSecrets(err.message ?: "Telegram bot search failed.")
                 }
             isSearching = false
         }
@@ -189,10 +197,18 @@ fun TelegramBotSearchDialog(
             var playUrl = item.streamOrMagnetUrl.trim()
 
             if (playUrl.isBlank() && item.fileId.isNotBlank()) {
-                val fileRes = tgClient.resolveBotFileDownloadUrl(botToken, item.fileId)
+                val fileRes = tgClient.resolveBotFileDownloadUrl(
+                    botToken = botToken,
+                    fileId = item.fileId,
+                    knownFileSizeBytes = item.fileSizeBytes,
+                    customApiBaseUrl = apiBaseUrl,
+                    streamProxyUrl = streamProxyUrl
+                )
                 val resolvedUrl = fileRes.getOrNull()
                 if (resolvedUrl.isNullOrBlank()) {
-                    statusMessage = fileRes.exceptionOrNull()?.message ?: "Could not resolve Telegram video file."
+                    statusMessage = KestrelHeaderSanitizer.redactSecrets(
+                        fileRes.exceptionOrNull()?.message ?: "Could not resolve Telegram video file."
+                    )
                     isResolvingPlay = false
                     return@launch
                 }
@@ -225,11 +241,15 @@ fun TelegramBotSearchDialog(
                 return@launch
             }
 
+            val pathOnly = lower.substringBefore('?').substringBefore('#')
             val format = when {
-                ".m3u8" in lower -> StreamFormat.HLS
-                ".mpd" in lower -> StreamFormat.DASH
-                ".mp4" in lower || ".m4v" in lower -> StreamFormat.MP4
+                pathOnly.endsWith(".m3u8") || pathOnly.endsWith(".m3u") -> StreamFormat.HLS
+                pathOnly.endsWith(".mpd") -> StreamFormat.DASH
+                pathOnly.endsWith(".mp4") || pathOnly.endsWith(".m4v") -> StreamFormat.MP4
                 else -> StreamFormat.OTHER
+            }
+            val safeReferenceUrl = item.streamOrMagnetUrl.ifBlank {
+                if (item.fileId.isNotBlank()) "telegram://file/${item.fileId}" else KestrelHeaderSanitizer.redactUrl(playUrl)
             }
             val source = StreamSource(
                 id = "tg_${item.messageId}_${playUrl.hashCode()}",
@@ -246,10 +266,10 @@ fun TelegramBotSearchDialog(
                 providerId = "telegram_media",
                 providerName = "Telegram",
                 title = item.title,
-                url = item.streamOrMagnetUrl.ifBlank { playUrl },
+                url = safeReferenceUrl,
                 posterUrl = item.thumbnailUrl.takeIf { it.isNotBlank() },
                 type = MediaType.MOVIE,
-                playDataUrl = item.streamOrMagnetUrl.ifBlank { playUrl }
+                playDataUrl = safeReferenceUrl
             )
             playbackSessionManager.startSession(
                 PlaybackSession(
@@ -531,6 +551,34 @@ fun TelegramBotSearchDialog(
                                 }
                             }
                         }
+                        OutlinedTextField(
+                            value = apiBaseUrl,
+                            onValueChange = { apiBaseUrl = it },
+                            label = { Text("Local Bot API Server URL (optional, >20 MB)") },
+                            placeholder = { Text("https://api.telegram.org") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.borderSubtle,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary
+                            )
+                        )
+                        OutlinedTextField(
+                            value = streamProxyUrl,
+                            onValueChange = { streamProxyUrl = it },
+                            label = { Text("HTTP Range Stream Proxy URL (optional, for --local)") },
+                            placeholder = { Text("http://127.0.0.1:8082/stream") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.borderSubtle,
+                                focusedTextColor = colors.textPrimary,
+                                unfocusedTextColor = colors.textPrimary
+                            )
+                        )
                     }
                 }
             }
@@ -586,6 +634,12 @@ fun TelegramBotSearchDialog(
                                 Text(item.quality, color = colors.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 if (item.sizeLabel.isNotBlank()) {
                                     Text(item.sizeLabel, color = colors.textSecondary, fontSize = 10.sp)
+                                }
+                                if (item.streamOrMagnetUrl.isBlank() &&
+                                    item.fileSizeBytes > TelegramBotMovieSearch.BOT_API_MAX_FILE_BYTES &&
+                                    apiBaseUrl.isBlank()
+                                ) {
+                                    Text("Requires local Bot API (>20 MB)", color = Color(0xFFF59E0B), fontSize = 10.sp)
                                 }
                                 if (item.durationLabel.isNotBlank()) {
                                     Text(item.durationLabel, color = colors.textSecondary, fontSize = 10.sp)

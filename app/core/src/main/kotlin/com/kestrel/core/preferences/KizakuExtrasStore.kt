@@ -14,6 +14,8 @@ data class KizakuExtrasState(
     val debridAccountLabel: String = "",
     val telegramBotToken: String = "",
     val telegramChatId: String = "",
+    val telegramApiBaseUrl: String = "",
+    val telegramStreamProxyUrl: String = "",
     val jellyfin12Url: String = "",
     val jellyfin12Username: String = "",
     val jellyfin12UserId: String = "",
@@ -85,11 +87,25 @@ object KizakuExtrasStore {
         reload()
     }
 
-    fun saveTelegramBot(context: Context, botToken: String, chatId: String) {
+    fun saveTelegramBot(
+        context: Context,
+        botToken: String,
+        chatId: String,
+        apiBaseUrl: String = "",
+        streamProxyUrl: String = ""
+    ) {
         ensureInit(context)
         prefs?.edit()
             ?.putString("tg_bot_token", botToken.trim())
             ?.putString("tg_chat_id", chatId.trim())
+            ?.apply {
+                if (apiBaseUrl.isNotBlank() || prefs?.contains("tg_api_base_url") == true) {
+                    putString("tg_api_base_url", apiBaseUrl.trim())
+                }
+                if (streamProxyUrl.isNotBlank() || prefs?.contains("tg_stream_proxy_url") == true) {
+                    putString("tg_stream_proxy_url", streamProxyUrl.trim())
+                }
+            }
             ?.apply()
         reload()
     }
@@ -151,6 +167,8 @@ object KizakuExtrasStore {
             debridAccountLabel = sp.getString("debrid_label", "").orEmpty(),
             telegramBotToken = sp.getString("tg_bot_token", "").orEmpty(),
             telegramChatId = sp.getString("tg_chat_id", "").orEmpty(),
+            telegramApiBaseUrl = sp.getString("tg_api_base_url", "").orEmpty(),
+            telegramStreamProxyUrl = sp.getString("tg_stream_proxy_url", "").orEmpty(),
             jellyfin12Url = sp.getString("jf12_url", "").orEmpty(),
             jellyfin12Username = sp.getString("jf12_user", "").orEmpty(),
             jellyfin12UserId = sp.getString("jf12_uid", "").orEmpty(),

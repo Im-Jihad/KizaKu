@@ -13,6 +13,7 @@ import android.os.Process
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -110,13 +111,33 @@ object KestrelCrashAndLogcatManager {
         }
     }
 
+    fun logDiagnostic(
+        component: String,
+        provider: String,
+        operation: String,
+        status: String,
+        details: String = "",
+        error: Throwable? = null
+    ) {
+        val level = if (error != null || status.contains("FAIL", true) || status.contains("ERROR", true)) "W" else "I"
+        val cleanDetails = KestrelHeaderSanitizer.redactSecrets(details)
+        val msg = buildString {
+            append('[').append(provider.ifBlank { "unknown" }).append("] ")
+            append(operation).append(" -> ").append(status)
+            if (cleanDetails.isNotBlank()) append(" | ").append(cleanDetails)
+        }
+        log(component, level, msg, error)
+    }
+
     fun log(tag: String, level: String, message: String, error: Throwable? = null) {
         if (!keepLocalLogs && level != "E" && level != "W") return
         val ts = synchronized(lock) { timeFmt.format(Date()) }
+        val safeMessage = KestrelHeaderSanitizer.redactSecrets(message)
+        val safeErrorMsg = error?.message?.let(KestrelHeaderSanitizer::redactSecrets)
         val line = buildString {
-            append(ts).append(" [").append(level).append('/').append(tag).append("] ").append(message)
+            append(ts).append(" [").append(level).append('/').append(tag).append("] ").append(safeMessage)
             if (error != null) {
-                append(" :: ").append(error.javaClass.simpleName).append(": ").append(error.message)
+                append(" :: ").append(error.javaClass.simpleName).append(": ").append(safeErrorMsg)
             }
         }
         synchronized(lock) {
