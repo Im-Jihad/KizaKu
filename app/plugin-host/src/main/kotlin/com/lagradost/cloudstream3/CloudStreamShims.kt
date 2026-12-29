@@ -130,10 +130,13 @@ open class CloudStreamApp : Application() {
                 val reqBuilder = okhttp3.Request.Builder()
                     .method(httpMethod, requestBody)
                     .url(url)
-                    .header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                var hasUa = false
                 for ((headerName, headerValueList) in headers) {
                     val cleanName = KestrelHeaderSanitizer.sanitizeName(headerName)
                     if (cleanName.isEmpty()) continue
+                    if (cleanName.equals("user-agent", ignoreCase = true) && headerValueList.any { it.isNotBlank() }) {
+                        hasUa = true
+                    }
                     if (headerValueList.size > 1) {
                         reqBuilder.removeHeader(cleanName)
                         for (headerValue in headerValueList) {
@@ -148,6 +151,9 @@ open class CloudStreamApp : Application() {
                             reqBuilder.header(cleanName, cleanVal)
                         }
                     }
+                }
+                if (!hasUa) {
+                    reqBuilder.header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
                 }
                 client.newCall(reqBuilder.build()).execute().use { response ->
                     if (response.code == 429) {

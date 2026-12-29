@@ -161,14 +161,14 @@ object SmartTubeAudioResolver {
         val cached = companionHeadersFor(audioUrl)
         val merged = if (cached != null && rawHeaders.isEmpty()) cached else rawHeaders
         val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(audioUrl)
-        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(audioUrl)
+        val isStrictSigned = KestrelHeaderSanitizer.isStrictlyHeaderlessSignedUrl(audioUrl)
         val (ua, cleaned) = KestrelHeaderSanitizer.preparePlaybackHeaders(
             url = audioUrl,
             rawHeaders = merged,
-            referer = if (isGoogleVideo || isSignedCloud) null else referer
+            referer = if (isGoogleVideo || isStrictSigned) null else referer
         )
         return LinkedHashMap<String, String>(cleaned).apply {
-            if (isGoogleVideo || isSignedCloud) {
+            if (isGoogleVideo || isStrictSigned) {
                 keys.removeAll { it.equals("referer", ignoreCase = true) || it.equals("origin", ignoreCase = true) }
             }
             if (keys.none { it.equals("user-agent", ignoreCase = true) } && ua.isNotBlank()) {

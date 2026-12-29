@@ -12,9 +12,11 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.Headers
 import okhttp3.Headers.Companion.toHeaders
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -90,45 +92,58 @@ class CloudflareKiller : Interceptor {
                     if (!isCloudflareChallenge(response)) {
                         return@runBlocking response
                     }
+                    val fallbackResp = snapshotErrorResponse(response)
                     response.close()
                     savedCookies.remove(host)
                     bypassCloudflare(chain, request, forceWebView = true)?.let {
                         Log.d(TAG, "Refreshed cloudflare clearance for ${request.url}")
                         return@runBlocking it
                     }
-                    return@runBlocking chain.proceed(request)
+                    return@runBlocking fallbackResp
                 }
 
                 val response = chain.proceed(request)
                 if (!isCloudflareChallenge(response)) {
                     return@runBlocking response
                 }
+                val fallbackResp = snapshotErrorResponse(response)
                 response.close()
                 bypassCloudflare(chain, request, forceWebView = false)?.let {
                     Log.d(TAG, "Succeeded bypassing cloudflare: ${request.url}")
                     return@runBlocking it
                 }
                 Log.d(TAG, "Failed cloudflare at: ${request.url}")
-                chain.proceed(request)
+                fallbackResp
             }
         } finally {
             inFlight.remove(urlKey)
         }
     }
 
+    private fun snapshotErrorResponse(response: Response): Response {
+        val ct = response.header("Content-Type")?.takeIf { it.isNotBlank() } ?: "text/plain; charset=utf-8"
+        val mediaType = runCatching { ct.toMediaType() }.getOrElse { "text/plain; charset=utf-8".toMediaType() }
+        val previewBytes = runCatching { response.peekBody(65_536L).bytes() }.getOrDefault(ByteArray(0))
+        return response.newBuilder()
+            .removeHeader("Content-Encoding")
+            .header("Content-Type", ct)
+            .header("Content-Length", previewBytes.size.toString())
+            .body(previewBytes.toResponseBody(mediaType))
+            .build()
+    }
+
     private fun isCloudflareChallenge(response: Response): Boolean {
         if (response.code !in ERROR_CODES) return false
-        val server = response.header("Server")?.lowercase().orEmpty()
         val cfMitigated = response.header("cf-mitigated")?.lowercase().orEmpty()
         if ("challenge" in cfMitigated) return true
+        // Only inspect HTML challenge interstitials; never launch WebView on empty-body
+        // origin/CDN errors (e.g. HTTP 403/521/522/524) or plain API rate limits.
+        val ct = response.header("Content-Type")?.lowercase().orEmpty()
+        if (ct.isNotBlank() && !ct.contains("text/html") && !ct.contains("application/xhtml")) {
+            return false
+        }
         val peek = runCatching { response.peekBody(12_288L).string() }.getOrDefault("")
-        // For HTTP 429, only treat it as a Cloudflare challenge when challenge HTML is actually returned.
-        if (response.code == 429) {
-            return KestrelCookieJar.isCloudflareOrWafHtml(peek)
-        }
-        if (server in CLOUDFLARE_SERVERS) {
-            return peek.isBlank() || KestrelCookieJar.isCloudflareOrWafHtml(peek)
-        }
+        if (peek.isBlank()) return false
         return KestrelCookieJar.isCloudflareOrWafHtml(peek)
     }
 
@@ -159,8 +174,11 @@ class CloudflareKiller : Interceptor {
             mergedCookies.putAll(parseCookieMap(existing))
         }
         val builder = request.newBuilder()
-        KestrelCookieJar.getUserAgentForHost(reqUrl)?.let { ua ->
-            builder.header("User-Agent", ua)
+        val hasClearance = mergedCookies.keys.any { it.equals("cf_clearance", ignoreCase = true) }
+        val explicitUa = request.header("User-Agent")?.takeIf { it.isNotBlank() }
+        val solvedUa = KestrelCookieJar.getUserAgentForHost(reqUrl)
+        if (solvedUa != null && (explicitUa == null || hasClearance)) {
+            builder.header("User-Agent", solvedUa)
         }
         if (mergedCookies.isNotEmpty()) {
             builder.header("Cookie", mergedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" })

@@ -194,6 +194,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
@@ -734,8 +735,7 @@ fun PlayerScreen(
                 .build()
 
             val extractorsFactory = DefaultExtractorsFactory()
-                .setConstantBitrateSeekingEnabled(true)
-                .setConstantBitrateSeekingAlwaysEnabled(true)
+                .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
                 .apply {
                     if (isBackupFfmpeg) {
                         setTsExtractorFlags(
@@ -1280,7 +1280,15 @@ fun PlayerScreen(
                     when (latestFormatFallbackMode) {
                         0 -> {
                             DisguisedHlsMediaInterceptor.clearHostCache()
-                            formatFallbackMode = if (isDeclaredHls) 3 else 1
+                            // Try auto container sniffing first for non-HLS streams (MP4/MKV/WebM),
+                            // and try header-stripped HLS directly for declared HLS streams.
+                            formatFallbackMode = if (isDeclaredHls) 3 else 2
+                            playerError = null
+                            isBuffering = true
+                            return
+                        }
+                        2 -> {
+                            formatFallbackMode = if (isDeclaredHls) 4 else 1
                             playerError = null
                             isBuffering = true
                             return
@@ -1292,13 +1300,7 @@ fun PlayerScreen(
                             return
                         }
                         3 -> {
-                            formatFallbackMode = 2
-                            playerError = null
-                            isBuffering = true
-                            return
-                        }
-                        2 -> {
-                            formatFallbackMode = 4
+                            formatFallbackMode = if (isDeclaredHls) 2 else 4
                             playerError = null
                             isBuffering = true
                             return
@@ -1333,8 +1335,9 @@ fun PlayerScreen(
                 val isCapsOrDecoder = KestrelDecoderCompat.isCapabilitiesOrDecoderError(error)
                 val isLocalOrSingle = KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url) ||
                     curSession.links.streams.size <= 1
-                if (httpStatusCode == 403 && cf403RetriedUrlRef[0] != curSession.selectedSource.url) {
-                    // Reset Cloudflare cooldowns and retry this server once before failing over.
+                val isGoogleVideoError = KestrelHeaderSanitizer.isGoogleVideoUrl(curSession.selectedSource.url)
+                if (httpStatusCode == 403 && !isGoogleVideoError && cf403RetriedUrlRef[0] != curSession.selectedSource.url) {
+                    // Reset Cloudflare cooldowns and retry non-GoogleVideo 403s once before failing over.
                     cf403RetriedUrlRef[0] = curSession.selectedSource.url
                     com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareResetDelegate?.invoke()
                     DisguisedHlsMediaInterceptor.clearHostCache()

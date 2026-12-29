@@ -137,24 +137,17 @@ class KestrelApplication : HikariApp() {
                     this@KestrelApplication,
                     KestrelCookieJar
                 )
-                // CloudStream-style single-pass Cloudflare delegate:
-                // NEVER double-execute a second network request or a second WebView solver
-                // on non-Cloudflare HTTP 403/503 responses (CDN hotlink blocks, API errors,
-                // media probes, or rate limits). Only fall back to CloudflareInterceptor
-                // when autoBypass actually detected a real Cloudflare/WAF challenge and
-                // could not solve it (e.g. JA3/TLS fingerprint sites needing WebView fetch).
+                // Single-pass Cloudflare delegate: avoid chaining a second WebView solver and
+                // duplicate HTTP request after KestrelCloudflareAutoBypass already attempted the
+                // challenge (prevents 12s+20s stalls and HTTP 429 cascades across all providers).
                 KestrelGlobalInterceptors.cloudflareDelegate = okhttp3.Interceptor { chain ->
-                    val response = autoBypass.intercept(chain)
-                    val shouldFallbackToLegacyCf =
-                        (response.code == 403 || response.code == 503) &&
-                            KestrelCloudflareAutoBypass.lastAttemptedChallengeFailed() &&
-                            KestrelGlobalInterceptors.isMediaHeaderProbe.get() != true
-                    if (shouldFallbackToLegacyCf) {
-                        response.close()
-                        cfInterceptor.intercept(chain)
-                    } else {
-                        response
+                    val req = chain.request()
+                    if (req.header(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM) == "1" ||
+                        KestrelGlobalInterceptors.isMediaHeaderProbe.get() == true
+                    ) {
+                        return@Interceptor chain.proceed(req)
                     }
+                    autoBypass.intercept(chain)
                 }
                 KestrelGlobalInterceptors.cloudflareResetDelegate = {
                     autoBypass.clearHostCooldowns()

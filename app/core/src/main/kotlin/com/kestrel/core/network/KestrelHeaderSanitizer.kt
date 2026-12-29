@@ -123,14 +123,19 @@ object KestrelHeaderSanitizer {
             cleanHeaders["Referer"] = cleanRef
         }
         if (isGoogleVideoUrl(url)) {
-            // Spoofed Origin/Referer causes HTTP 403 on googlevideo.com DASH/HLS segments.
+            // Referer/Origin from unrelated web pages causes HTTP 403 on googlevideo.com segments.
+            // Preserve any valid plugin-supplied User-Agent so it matches the signed client token.
+            val existingYtUaKey = cleanHeaders.keys.firstOrNull { it.equals("User-Agent", ignoreCase = true) }
+            val suppliedYtUa = existingYtUaKey?.let { cleanHeaders[it] }
+                ?.let(::sanitizeValue)
+                ?.takeIf { it.length >= 4 && it.contains('/') }
             cleanHeaders.keys.removeAll {
                 it.equals("Referer", true) ||
                     it.equals("Origin", true) ||
                     it.equals("User-Agent", true) ||
                     it.equals("Range", true)
             }
-            val ytUa = resolveGoogleVideoUserAgent(url)
+            val ytUa = suppliedYtUa ?: resolveGoogleVideoUserAgent(url)
             cleanHeaders["User-Agent"] = ytUa
             return ytUa to cleanHeaders
         }
@@ -180,6 +185,26 @@ object KestrelHeaderSanitizer {
             (("token=" in lower || "sig=" in lower || "signature=" in lower) && "b-cdn.net/" in lower)
     }
 
+    /**
+     * Subset of signed URLs that strictly reject third-party Referer/Origin headers (API/presigned
+     * object storage endpoints and GoogleVideo). Excludes token-gated CDNs like `b-cdn.net` and
+     * public `.r2.dev` buckets, which may legitimately require the plugin's Referer/Origin.
+     */
+    fun isStrictlyHeaderlessSignedUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase(Locale.US)
+        return isGoogleVideoUrl(lower) ||
+            "r2.cloudflarestorage.com" in lower ||
+            ("pixeldrain." in lower && "/api/file/" in lower) ||
+            "x-amz-signature=" in lower ||
+            "x-amz-credential=" in lower ||
+            "x-amz-security-token=" in lower ||
+            "x-goog-signature=" in lower ||
+            "x-goog-credential=" in lower ||
+            "storage.googleapis.com/" in lower ||
+            ("s3." in lower && ".amazonaws.com/" in lower)
+    }
+
     fun isSharedMultiTenantCdnHost(host: String?): Boolean {
         val h = host?.lowercase(Locale.US)?.trim().orEmpty()
         if (h.isEmpty()) return false
@@ -204,22 +229,25 @@ object KestrelHeaderSanitizer {
      */
     fun sanitizeRedirectHeaders(request: Request, targetUrl: String): Request {
         val isGoogleVideo = isGoogleVideoUrl(targetUrl)
-        val isSignedCloud = isSignedCloudUrl(targetUrl)
+        val isStrictSigned = isStrictlyHeaderlessSignedUrl(targetUrl)
         val targetHost = runCatching { java.net.URI(targetUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
         val refHost = request.header("Referer")?.let {
             runCatching { java.net.URI(it).host?.lowercase(Locale.US) }.getOrNull()
         }.orEmpty()
-        val crossOriginToSigned = (isGoogleVideo || isSignedCloud) && refHost.isNotEmpty() && refHost != targetHost
+        val crossOriginToStrictSigned = isStrictSigned && refHost.isNotEmpty() && refHost != targetHost
+        val existingUa = request.header("User-Agent")?.let(::sanitizeValue)?.takeIf { it.length >= 4 && it.contains('/') }
+        val needsGoogleVideoUa = isGoogleVideo && existingUa == null
         val needsIdentity = request.header("Accept-Encoding")?.let { !it.equals("identity", ignoreCase = true) } == true
-        if (!crossOriginToSigned && !isGoogleVideo && !needsIdentity) {
+        val needsStripGoogleRef = isGoogleVideo && (request.header("Referer") != null || request.header("Origin") != null)
+        if (!crossOriginToStrictSigned && !needsStripGoogleRef && !needsGoogleVideoUa && !needsIdentity) {
             return request
         }
         return request.newBuilder().apply {
-            if (isGoogleVideo || crossOriginToSigned) {
+            if (isGoogleVideo || crossOriginToStrictSigned) {
                 removeHeader("Referer")
                 removeHeader("Origin")
             }
-            if (isGoogleVideo) {
+            if (needsGoogleVideoUa) {
                 header("User-Agent", resolveGoogleVideoUserAgent(targetUrl))
             }
             header("Accept-Encoding", "identity")
@@ -290,8 +318,9 @@ object KestrelHeaderSanitizer {
             client.startsWith("IOS") -> YT_IOS_UA
             client.startsWith("ANDROID_VR") -> YT_ANDROID_VR_UA
             client.startsWith("ANDROID") -> YT_ANDROID_UA
-            client.startsWith("TVHTML5") || client == "TV" -> YT_TV_UA
+            client.startsWith("TVHTML5") || client.startsWith("TV_") || client == "TV" -> YT_TV_UA
             client == "MWEB" -> CHROME_MOBILE_UA
+            client.startsWith("WEB") -> CHROME_DESKTOP_UA
             else -> CHROME_DESKTOP_UA
         }
     }

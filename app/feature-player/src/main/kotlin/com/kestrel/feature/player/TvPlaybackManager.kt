@@ -38,6 +38,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.network.KestrelHeaderSanitizer
@@ -209,7 +210,7 @@ class TvPlaybackManager(
         }
 
         val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
+            .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(kestrelFastLoadErrorPolicy())
@@ -457,11 +458,12 @@ class TvPlaybackManager(
             }
         }
         val isGoogleVideo = KestrelHeaderSanitizer.isGoogleVideoUrl(source.url)
-        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(source.url)
+        val isStrictSigned = KestrelHeaderSanitizer.isStrictlyHeaderlessSignedUrl(source.url)
         val userAgent = rawHeaders.entries
             .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
             ?.value
-            ?.takeIf { it.isNotBlank() }
+            ?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
+            ?.takeIf { it.length >= 4 && it.contains('/') }
             ?: if (isGoogleVideo) KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url) else defaultUserAgent
         val requestHeaders = rawHeaders.filterKeys { k ->
             val lk = k.lowercase()
@@ -474,7 +476,7 @@ class TvPlaybackManager(
                 "content-length", "transfer-encoding", "range", "accept-encoding"
             ) &&
                 !isInvalidRefOrOrigin &&
-                !(isSignedCloud && (lk == "referer" || lk == "origin"))
+                !((isGoogleVideo || isStrictSigned) && (lk == "referer" || lk == "origin"))
         }
 
         dataSourceFactory.updateRequestConfig(userAgent, requestHeaders, source.id, source.url)

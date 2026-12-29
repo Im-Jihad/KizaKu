@@ -131,8 +131,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val originalReq = rewriteKnownViewerUrls(strippedReq)
         val urlStr = originalReq.url.toString()
         val pathOnly = urlStr.substringBefore('?').substringBefore('#').lowercase(Locale.US)
-        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(urlStr) ||
+        val isStrictSigned = KestrelHeaderSanitizer.isStrictlyHeaderlessSignedUrl(urlStr) ||
             (hostLower.contains("pixeldrain.") && "/api/file/" in pathOnly)
+        val isSignedCloud = KestrelHeaderSanitizer.isSignedCloudUrl(urlStr) || isStrictSigned
 
         val isApiLike = originalReq.header("Accept").orEmpty().let { a ->
             a.contains("application/json", ignoreCase = true) ||
@@ -146,9 +147,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val cacheKey = strategyCacheKey(hostLower, originalReq)
         val isMultiTenantCdn = KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(hostLower)
 
-        val cachedStrategy = if (canProbeHeaders && !isSignedCloud) hostStrategyCache[cacheKey] else null
+        val cachedStrategy = if (canProbeHeaders && !isStrictSigned) hostStrategyCache[cacheKey] else null
         val startStrategy = when {
-            isSignedCloud -> HeaderStrategy.UA_ONLY
+            isStrictSigned -> HeaderStrategy.UA_ONLY
             cachedStrategy != null -> cachedStrategy
             else -> HeaderStrategy.ORIGINAL
         }
@@ -219,7 +220,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         // Probe fallback header strategies on CDN hotlink 403/401/400 (bounded to avoid 429 storms).
         if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
-            !isSignedCloud && !chain.call().isCanceled()
+            !isStrictSigned && !chain.call().isCanceled()
         ) {
             if (cachedStrategy != null) {
                 hostStrategyCache.remove(cacheKey, cachedStrategy)
@@ -362,15 +363,13 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             pathOnly.endsWith(".webm") ||
             pathOnly.endsWith(".m4s") ||
             pathOnly.endsWith(".m4v")
-        // Never blindly trust Content-Type or .mp4/.mkv extensions on HTTP 200 player requests:
-        // GDFlix/Workers/Drive mirrors frequently serve HTML error/challenge pages as octet-stream
-        // or video/mp4, causing ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED.
+        // Only peek ambiguous/disguised/text/octet-stream responses or missing Content-Type
+        // for HTML block pages; clean declared video/* streams pass through with zero stalling peek.
         val shouldGuardForHtmlOnBinary = isExplicitMediaRequest && !isSignedCloud && (
             rawContentType.isBlank() ||
                 rawContentType.contains("octet-stream") ||
-                rawContentType.startsWith("video/") ||
                 rawContentType.startsWith("text/") ||
-                isStandardSegmentExt
+                DISGUISED_EXT_HINT.containsMatchIn(urlStr)
             )
         if (rawContentType.startsWith("video/") && !isVideoMp2tDeclared && !shouldGuardForHtmlOnBinary) {
             return response
@@ -600,6 +599,8 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val solvedUa = KestrelCookieJar.getUserAgentForHost(urlStr) ?: return false
         val explicitUa = req.header("User-Agent")?.trim().orEmpty()
         if (explicitUa.isBlank()) return true
+        // Preserve explicit plugin User-Agent unless this host actually has a matching cf_clearance cookie.
+        if (!KestrelCookieJar.hasCfClearanceCookie(urlStr)) return false
         if (!explicitUa.contains("Mozilla/", ignoreCase = true)) return false
         return explicitUa != solvedUa
     }
@@ -615,12 +616,16 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             ?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
             ?.takeIf { it.isNotBlank() }
         val isCustomAppUa = explicitUa != null && !explicitUa.contains("Mozilla/", ignoreCase = true)
+        val hasClearance = !isCustomAppUa && KestrelCookieJar.hasCfClearanceCookie(urlStr)
         val solvedUa = if (isCustomAppUa) null else KestrelCookieJar.getUserAgentForHost(urlStr)?.let {
             KestrelHeaderSanitizer.sanitizeValue(it).takeIf { s -> s.isNotBlank() }
         }
-        val effectiveUa = solvedUa
-            ?: explicitUa
-            ?: KestrelHeaderSanitizer.sanitizeValue(KestrelCookieJar.getEffectiveUserAgent(urlStr))
+        val effectiveUa = when {
+            hasClearance && solvedUa != null -> solvedUa
+            explicitUa != null -> explicitUa
+            solvedUa != null -> solvedUa
+            else -> KestrelHeaderSanitizer.sanitizeValue(KestrelCookieJar.getEffectiveUserAgent(urlStr))
+        }
         val existingRef = baseReq.header("Referer")
             ?.let { KestrelHeaderSanitizer.sanitizeValue(it) }
             ?.takeIf { it.isNotBlank() }

@@ -14,6 +14,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -81,6 +83,11 @@ object ProviderCompatGuard {
 
     private val _isProbing = MutableStateFlow(false)
     val isProbing: StateFlow<Boolean> = _isProbing.asStateFlow()
+
+    private class GuardedProviderContext(val activeIds: Set<String>) : CoroutineContext.Element {
+        override val key: CoroutineContext.Key<GuardedProviderContext> get() = Key
+        companion object Key : CoroutineContext.Key<GuardedProviderContext>
+    }
 
     // Exact provider ID / normalized key mapping prevents cross-provider logo mixing.
     private val EXACT_LOGO_BY_ID = mapOf(
@@ -424,6 +431,17 @@ object ProviderCompatGuard {
         timeoutMs: Long = defaultTimeoutFor(providerName, ecosystem),
         block: suspend () -> T
     ): Result<T> {
+        val activeIds = coroutineContext[GuardedProviderContext]?.activeIds.orEmpty()
+        // Prevent double failure counting / double cooldown when repository & adapter both guard the same call.
+        if (providerId in activeIds) {
+            return try {
+                Result.success(block())
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
         val now = System.currentTimeMillis()
         val existing = healthMap[providerId]
         if (existing != null && existing.state == SourceHealthState.OFFLINE && now < existing.cooldownUntilMs) {
@@ -432,7 +450,9 @@ object ProviderCompatGuard {
 
         val start = System.currentTimeMillis()
         return try {
-            val value = withTimeout(timeoutMs) { block() }
+            val value = withContext(GuardedProviderContext(activeIds + providerId)) {
+                withTimeout(timeoutMs) { block() }
+            }
             val elapsed = System.currentTimeMillis() - start
             recordSuccess(providerId, providerName, ecosystem, language, iconUrl, elapsed, null, existing?.probeUrl)
             Result.success(value)
@@ -469,11 +489,12 @@ object ProviderCompatGuard {
         } catch (t: Throwable) {
             val msg = humanizeProviderError(providerName, t.message ?: t.javaClass.simpleName)
             val elapsed = System.currentTimeMillis() - start
-            val isOffline = msg.contains("offline", true) || msg.contains("404") || msg.contains("502")
+            // Never lock out an entire provider globally over a single title/episode 404 or 502;
+            // only treat hard unreachable DNS/connection errors in probeSingle as OFFLINE.
             recordFailure(
                 providerId, providerName, ecosystem, language, iconUrl, elapsed,
                 error = msg,
-                state = if (isOffline) SourceHealthState.OFFLINE else SourceHealthState.DEGRADED,
+                state = SourceHealthState.DEGRADED,
                 httpCode = null,
                 probeUrl = existing?.probeUrl
             )
@@ -540,7 +561,7 @@ object ProviderCompatGuard {
             state = state,
             lastLatencyMs = latencyMs,
             successCount = (prev?.successCount ?: 0) + 1,
-            failureCount = prev?.failureCount ?: 0,
+            failureCount = 0,
             lastError = null,
             cooldownUntilMs = 0L,
             lastHttpCode = httpCode ?: prev?.lastHttpCode,
@@ -564,8 +585,10 @@ object ProviderCompatGuard {
     ) {
         val prev = healthMap[id]
         val fails = (prev?.failureCount ?: 0) + 1
-        val cooldown = if (fails >= 3 || state == SourceHealthState.OFFLINE) {
-            System.currentTimeMillis() + 45_000L
+        // Require repeated consecutive failures before placing a provider on a brief cooldown,
+        // so one bad mirror or episode never disables a whole provider across all titles.
+        val cooldown = if (fails >= 4 && state == SourceHealthState.OFFLINE) {
+            System.currentTimeMillis() + 20_000L
         } else 0L
         healthMap[id] = ProviderHealthEntry(
             providerId = id,

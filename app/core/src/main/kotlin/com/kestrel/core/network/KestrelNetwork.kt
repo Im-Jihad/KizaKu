@@ -67,6 +67,32 @@ object KestrelCookieJar : CookieJar {
         }
     }
 
+    fun hasCfClearanceCookie(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val cmCookie = runCatching {
+            CookieManager.getInstance().getCookie(url)
+        }.getOrNull()
+        if (!cmCookie.isNullOrBlank() && cmCookie.contains("cf_clearance=", ignoreCase = true)) {
+            return true
+        }
+        val httpUrl = url.toHttpUrlOrNull() ?: return false
+        val host = httpUrl.host.lowercase()
+        val now = System.currentTimeMillis()
+        for ((domainKey, list) in store) {
+            if (host == domainKey || host.endsWith(".$domainKey")) {
+                val matched = synchronized(list) {
+                    list.any {
+                        it.expiresAt >= now &&
+                            it.name.equals("cf_clearance", ignoreCase = true) &&
+                            it.matches(httpUrl)
+                    }
+                }
+                if (matched) return true
+            }
+        }
+        return false
+    }
+
     fun getUserAgentForHost(url: String?): String? {
         if (url.isNullOrBlank()) return null
         val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return null
@@ -74,10 +100,14 @@ object KestrelCookieJar : CookieJar {
         if (host.startsWith("www.") && host.length > 4) {
             hostUserAgents[host.removePrefix("www.")]?.let { return it }
         }
-        val parts = host.split('.')
-        if (parts.size >= 3) {
-            val parent = parts.takeLast(2).joinToString(".")
-            hostUserAgents[parent]?.let { return it }
+        // Only fall back to parent domain for non-shared hosts with > 2 labels,
+        // so unrelated tenants on workers.dev/pages.dev/r2.dev/b-cdn.net never pollute each other.
+        if (!KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(host)) {
+            val parts = host.split('.')
+            if (parts.size == 3 && parts[1].length > 3) {
+                val parent = parts.takeLast(2).joinToString(".")
+                hostUserAgents[parent]?.let { return it }
+            }
         }
         return null
     }
@@ -327,8 +357,8 @@ object KestrelDohDns : Dns {
     private data class CacheEntry(val addresses: List<InetAddress>, val expiresAtMs: Long)
 
     private const val CACHE_TTL_MS = 5 * 60_000L
-    private const val NEGATIVE_CACHE_TTL_MS = 60_000L
-    private const val ENDPOINT_COOLDOWN_MS = 2 * 60_000L
+    private const val NEGATIVE_CACHE_TTL_MS = 8_000L
+    private const val ENDPOINT_COOLDOWN_MS = 30_000L
     private const val MAX_CACHE_ENTRIES = 512
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
