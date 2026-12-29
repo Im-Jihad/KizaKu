@@ -168,10 +168,12 @@ fun TelegramBotSearchDialog(
         scope.launch {
             isSearching = true
             statusMessage = null
-            tgClient.searchViaBot(botToken, chatId, query)
+            tgClient.fetchBotInboxUpdates(botToken = botToken, chatIdFilter = chatId, query = query)
                 .onSuccess { list ->
                     botResults = list
-                    statusMessage = if (list.isEmpty()) "No matching media returned from bot updates." else null
+                    statusMessage = if (list.isEmpty()) {
+                        "No matching videos in your bot's recent updates (getUpdates). Forward or post videos to the bot/channel first — Telegram Bot API cannot search old channel history."
+                    } else null
                 }
                 .onFailure { err ->
                     statusMessage = err.message ?: "Telegram bot search failed."

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelFadeImage
+import java.util.Locale
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.KizakuMintPalette
@@ -543,7 +544,7 @@ private fun CompactSplitHome(
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC131E17)))))
                         Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
                             Text(left.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            left.rating?.let { Text("★ $it", color = Color(0xFFDCE9DF), fontSize = 11.sp) }
+                            left.rating?.takeIf { it > 0.0 }?.let { r -> Text("★ ${formatSageRating(r)}", color = Color(0xFFDCE9DF), fontSize = 11.sp, maxLines = 1, softWrap = false) }
                         }
                     }
                     Column(modifier = Modifier.weight(1.25f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -636,13 +637,13 @@ private fun SageEditorialHeroCard(
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.accentSoft).padding(horizontal = 8.dp, vertical = 3.dp)
                 ) { Text("✦ FEATURED", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = c.ink) }
-                item.rating?.let { r ->
+                item.rating?.takeIf { it > 0.0 }?.let { r ->
                     Row(
                         modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.card.copy(alpha = 0.9f)).padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Outlined.Star, null, tint = c.accent, modifier = Modifier.size(11.dp))
-                        Text(" $r", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = c.ink)
+                        Text(" ${formatSageRating(r)}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = c.ink, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -692,7 +693,7 @@ private fun SagePosterCard(c: SageHomeColors, m: MediaSummary, widthDp: Float, o
                 .background(c.card)
         ) {
             SageImage(m.posterUrl ?: m.backdropUrl, m.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            m.rating?.let { r ->
+            m.rating?.takeIf { it > 0.0 }?.let { r ->
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -700,7 +701,7 @@ private fun SagePosterCard(c: SageHomeColors, m: MediaSummary, widthDp: Float, o
                         .clip(RoundedCornerShape(10.dp))
                         .background(c.accentSoft.copy(alpha = 0.92f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) { Text("★ $r", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = c.ink) }
+                ) { Text("★ ${formatSageRating(r)}", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = c.ink, maxLines = 1, softWrap = false) }
             }
         }
         Text(m.title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -799,3 +800,6 @@ private fun SagePagerDots(c: SageHomeColors, current: Int, count: Int) {
         }
     }
 }
+
+private fun formatSageRating(rating: Double): String =
+    String.format(Locale.US, "%.1f", rating.coerceIn(0.0, 10.0))

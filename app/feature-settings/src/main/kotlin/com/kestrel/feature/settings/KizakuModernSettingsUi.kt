@@ -64,9 +64,14 @@ import com.kestrel.core.designsystem.KizakuMintPalette
 /**
  * Propagates the live light/dark polarity to every nested Settings card, row,
  * divider, banner, and top bar button so light text can NEVER render on pale cards.
- * Defaults directly to `KestrelTheme.colors.isLightTheme` whenever provided.
+ * Nullable default falls back directly to `KestrelTheme.colors.isLightTheme` when
+ * rendered outside an explicit `CompositionLocalProvider(LocalKizakuSettingsIsLight)`.
  */
-internal val LocalKizakuSettingsIsLight = compositionLocalOf { false }
+internal val LocalKizakuSettingsIsLight = compositionLocalOf<Boolean?> { null }
+
+@Composable
+internal fun rememberSettingsIsLight(): Boolean =
+    LocalKizakuSettingsIsLight.current ?: KestrelTheme.colors.isLightTheme
 
 internal data class ModernSettingsSearchItem<T>(
     val key: String,
@@ -101,7 +106,7 @@ internal fun ModernSettingsTopBar(
     title: String,
     onBack: () -> Unit,
     onSearch: (() -> Unit)? = null,
-    isLight: Boolean = KestrelTheme.colors.isLightTheme
+    isLight: Boolean = rememberSettingsIsLight()
 ) {
     val bg = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
@@ -148,7 +153,7 @@ internal fun ModernThemeBannerCard(
     subtitle: String,
     onClick: () -> Unit,
     onToggleDarkMode: () -> Unit,
-    isLight: Boolean = KestrelTheme.colors.isLightTheme,
+    isLight: Boolean = rememberSettingsIsLight(),
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -242,7 +247,7 @@ internal fun ModernWaveformBannerCard(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    isLight: Boolean = KestrelTheme.colors.isLightTheme
+    isLight: Boolean = rememberSettingsIsLight()
 ) {
     val bg = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
@@ -286,7 +291,7 @@ internal fun ModernPastelTileCard(
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    isLight: Boolean = KestrelTheme.colors.isLightTheme,
+    isLight: Boolean = rememberSettingsIsLight(),
     modifier: Modifier = Modifier
 ) {
     val bg = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
@@ -344,7 +349,7 @@ internal fun ModernPastelTileCard(
 
 @Composable
 internal fun ModernSettingsGroupCard(
-    isLight: Boolean = KestrelTheme.colors.isLightTheme,
+    isLight: Boolean = rememberSettingsIsLight(),
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -365,11 +370,12 @@ internal fun ModernSettingsRow(
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    isLight: Boolean = KestrelTheme.colors.isLightTheme
+    isLight: Boolean = rememberSettingsIsLight()
 ) {
     val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
     val subInk = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
     val accent = if (isLight) KizakuMintPalette.ForestAccent else KizakuMintPalette.DarkAccent
+    val badgeBg = if (isLight) KizakuMintPalette.SageHighlight else KizakuMintPalette.DarkCardStrong
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -379,7 +385,15 @@ internal fun ModernSettingsRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, null, tint = accent, modifier = Modifier.size(22.dp))
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(badgeBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(20.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
             Text(subtitle, fontSize = 11.5.sp, color = subInk)
@@ -395,7 +409,7 @@ internal fun <T> ModernSettingsSearchScreen(
     onQueryChange: (String) -> Unit,
     onSelect: (ModernSettingsSearchItem<T>) -> Unit,
     onBack: () -> Unit,
-    isLight: Boolean = KestrelTheme.colors.isLightTheme
+    isLight: Boolean = rememberSettingsIsLight()
 ) {
     val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
     val card = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard

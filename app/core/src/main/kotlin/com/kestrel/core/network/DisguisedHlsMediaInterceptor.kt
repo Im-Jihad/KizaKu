@@ -81,7 +81,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val isPluginOwned = VideoInterceptorRegistry.isPluginOwnedRequest(rawIncoming)
         val strippedReq = VideoInterceptorRegistry.stripInternalHeader(rawIncoming)
         if (isPluginOwned) {
-            return chain.proceed(strippedReq)
+            val cleanPluginReq = strippedReq.newBuilder()
+                .removeHeader(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM)
+                .build()
+            return chain.proceed(cleanPluginReq)
         }
 
         val urlStrRaw = strippedReq.url.toString()
@@ -253,16 +256,25 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         val isMpegUrlDeclared = rawContentType.contains("mpegurl")
         val isVideoMp2tDeclared = rawContentType.contains("mp2t")
-        if (rawContentType.startsWith("video/") && !isVideoMp2tDeclared) {
-            return response
-        }
-
         val isStandardSegmentExt = pathOnly.endsWith(".mp4") ||
             pathOnly.endsWith(".mkv") ||
             pathOnly.endsWith(".webm") ||
             pathOnly.endsWith(".m4s") ||
             pathOnly.endsWith(".m4v")
-        if (isStandardSegmentExt && (rawContentType.isBlank() || rawContentType.startsWith("video/") || rawContentType.contains("octet-stream"))) {
+        // Never blindly trust Content-Type or .mp4/.mkv extensions on HTTP 200 player requests:
+        // GDFlix/Workers/Drive mirrors frequently serve HTML error/challenge pages as octet-stream
+        // or video/mp4, causing ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED.
+        val shouldGuardForHtmlOnBinary = isExplicitMediaRequest && !isSignedCloud && (
+            rawContentType.isBlank() ||
+                rawContentType.contains("octet-stream") ||
+                rawContentType.startsWith("video/") ||
+                rawContentType.startsWith("text/") ||
+                isStandardSegmentExt
+            )
+        if (rawContentType.startsWith("video/") && !isVideoMp2tDeclared && !shouldGuardForHtmlOnBinary) {
+            return response
+        }
+        if (isStandardSegmentExt && !shouldGuardForHtmlOnBinary && (rawContentType.isBlank() || rawContentType.startsWith("video/") || rawContentType.contains("octet-stream"))) {
             return response
         }
         if ((pathOnly.endsWith(".ts") || pathOnly.endsWith(".aac")) && isVideoMp2tDeclared) {
@@ -279,7 +291,8 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 rawContentType.contains("octet-stream") ||
                 rawContentType.contains("javascript") ||
                 DISGUISED_EXT_HINT.containsMatchIn(urlStr) ||
-                (isHtmlDeclared && isExplicitMediaRequest)
+                (isHtmlDeclared && isExplicitMediaRequest) ||
+                shouldGuardForHtmlOnBinary
 
         if (!mightBeDisguisedMedia) return response
 
@@ -307,8 +320,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
             val sample = buffered.clone().readByteArray(available.toLong())
 
-            // Never feed an HTTP 200 HTML block/error page into ExoPlayer on explicit media requests.
-            if (isHtmlDeclared && looksLikeHtmlDocument(sample) && isExplicitMediaRequest) {
+            // Never feed an HTTP 200 HTML block/error/challenge page into ExoPlayer regardless of
+            // declared Content-Type (text/html, octet-stream, text/plain, blank, or spoofed video/*).
+            val isHtmlPayload = looksLikeHtmlDocument(sample)
+            if (isHtmlPayload && isExplicitMediaRequest) {
                 response.close()
                 return response.newBuilder()
                     .code(502)
@@ -323,7 +338,11 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     .build()
             }
 
-            if (isHtmlDeclared && looksLikeHtmlDocument(sample)) {
+            if (isHtmlDeclared && isHtmlPayload) {
+                return response
+            }
+
+            if (isStandardSegmentExt && rawContentType.startsWith("video/") && !isVideoMp2tDeclared) {
                 return response
             }
 

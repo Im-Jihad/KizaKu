@@ -328,16 +328,17 @@ object KestrelFastPlaybackHelper {
 
     fun inferMimeType(source: StreamSource): String? {
         val lower = source.url.lowercase(Locale.US)
+        val pathOnly = lower.substringBefore('?').substringBefore('#')
         return when {
             source.format == StreamFormat.HLS ||
-                ".m3u8" in lower || ".m3u" in lower || "/hls/" in lower || "m3u8" in lower ||
-                "master.txt" in lower || "playlist.txt" in lower ||
+                ".m3u8" in pathOnly || ".m3u" in pathOnly || "/hls/" in pathOnly || "m3u8" in lower ||
+                "master.txt" in pathOnly || "playlist.txt" in pathOnly ||
                 "format=hls" in lower || "type=hls" in lower || "mime=hls" in lower -> MimeTypes.APPLICATION_M3U8
             source.format == StreamFormat.DASH ||
-                ".mpd" in lower || "/dash/" in lower -> MimeTypes.APPLICATION_MPD
-            ".mp4" in lower || ".m4v" in lower -> MimeTypes.VIDEO_MP4
-            ".mkv" in lower -> MimeTypes.VIDEO_MATROSKA
-            ".webm" in lower -> MimeTypes.VIDEO_WEBM
+                ".mpd" in pathOnly || "/dash/" in pathOnly -> MimeTypes.APPLICATION_MPD
+            pathOnly.endsWith(".mp4") || pathOnly.endsWith(".m4v") -> MimeTypes.VIDEO_MP4
+            pathOnly.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
+            pathOnly.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
             else -> null
         }
     }
@@ -467,9 +468,25 @@ object KestrelFastPlaybackHelper {
                         MediaItem.Builder().setUri(audioUri).setMimeType(MimeTypes.APPLICATION_MPD).build()
                     )
 
-                else -> ProgressiveMediaSource.Factory(audioDsFactory, extractorsFactory)
-                    .setLoadErrorHandlingPolicy(errorPolicy)
-                    .createMediaSource(MediaItem.fromUri(audioUri))
+                else -> {
+                    // Do not force constant-bitrate seeking on fragmented MP4/WebM/Opus audio streams
+                    // (e.g. YouTube/SmartTube itag=140/251).
+                    val audioExtractors = DefaultExtractorsFactory()
+                    val audioMime = when {
+                        "mime=audio%2fwebm" in audioLower || "mime=audio/webm" in audioLower ||
+                            "itag=249" in audioLower || "itag=250" in audioLower || "itag=251" in audioLower -> MimeTypes.AUDIO_WEBM
+                        "mime=audio%2fmp4" in audioLower || "mime=audio/mp4" in audioLower ||
+                            "itag=139" in audioLower || "itag=140" in audioLower || "itag=141" in audioLower -> MimeTypes.AUDIO_MP4
+                        else -> null
+                    }
+                    val audioItem = MediaItem.Builder()
+                        .setUri(audioUri)
+                        .apply { if (audioMime != null) setMimeType(audioMime) }
+                        .build()
+                    ProgressiveMediaSource.Factory(audioDsFactory, audioExtractors)
+                        .setLoadErrorHandlingPolicy(errorPolicy)
+                        .createMediaSource(audioItem)
+                }
             }
             MergingMediaSource(
                 /* adjustPeriodTimeOffsets = */ true,

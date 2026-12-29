@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -34,48 +36,48 @@ import com.kestrel.core.designsystem.KizakuMintPalette
 
 /**
  * Theme-aware backward-compatible aliases for SettingsScreen.kt and AnisuSettingsHubScreen.kt.
- * Uses a single `KestrelTheme.colors.isLightTheme` source of truth so card background and ink
+ * Uses a single `rememberSettingsIsLight()` source of truth (reading `LocalKizakuSettingsIsLight` first, then `KestrelTheme.colors.isLightTheme`) so card background and ink
  * contrast can never diverge in System Dark, Black/AMOLED, Purple, or Light Mint themes.
  */
 internal object ModernSettingsPalette {
     val Background: Color
-        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+        @Composable get() = if (rememberSettingsIsLight()) {
             KizakuMintPalette.LightCanvas
         } else {
             KizakuMintPalette.DarkCanvas
         }
     val CardSurface: Color
-        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+        @Composable get() = if (rememberSettingsIsLight()) {
             KizakuMintPalette.LightCard
         } else {
             KizakuMintPalette.DarkCard
         }
     val SearchSurface: Color
-        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+        @Composable get() = if (rememberSettingsIsLight()) {
             KizakuMintPalette.LightCardStrong
         } else {
             KizakuMintPalette.DarkCardStrong
         }
     val Divider: Color
-        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+        @Composable get() = if (rememberSettingsIsLight()) {
             KizakuMintPalette.BorderLight
         } else {
             Color(0xFF26332C)
         }
     val InkPrimary: Color
-        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+        @Composable get() = if (rememberSettingsIsLight()) {
             KizakuMintPalette.InkPrimary
         } else {
             KizakuMintPalette.DarkInkPrimary
         }
     val InkSecondary: Color
-        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+        @Composable get() = if (rememberSettingsIsLight()) {
             KizakuMintPalette.InkSecondary
         } else {
             KizakuMintPalette.DarkInkSecondary
         }
     val Chevron: Color
-        @Composable get() = if (KestrelTheme.colors.isLightTheme) {
+        @Composable get() = if (rememberSettingsIsLight()) {
             KizakuMintPalette.InkMuted
         } else {
             Color(0xFF7D9085)
@@ -102,7 +104,7 @@ internal fun ModernSettingsLargeTitle(
     title: String,
     modifier: Modifier = Modifier
 ) {
-    val palette = rememberKizakuMintSurfaceColors()
+    val palette = rememberKizakuMintSurfaceColors(isLight = rememberSettingsIsLight())
     Text(
         text = title,
         color = palette.inkPrimary,
@@ -120,7 +122,7 @@ internal fun ModernSettingsTopBar(
     onSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val isLight = KestrelTheme.colors.isLightTheme
+    val isLight = rememberSettingsIsLight()
     Box(modifier = modifier) {
         ModernSettingsTopBar(
             title = "",
@@ -136,7 +138,7 @@ internal fun ModernThemeBannerCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isLight = KestrelTheme.colors.isLightTheme
+    val isLight = rememberSettingsIsLight()
     ModernThemeBannerCard(
         title = "Theme",
         subtitle = "Colors, dark mode & appearance",
@@ -154,7 +156,7 @@ internal fun ModernSettingsRow(
     title: String,
     subtitle: String? = null,
     showDivider: Boolean = false,
-    isLight: Boolean = KestrelTheme.colors.isLightTheme,
+    isLight: Boolean = rememberSettingsIsLight(),
     onClick: () -> Unit
 ) {
     val palette = rememberKizakuMintSurfaceColors(isLight = isLight)
@@ -167,12 +169,20 @@ internal fun ModernSettingsRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(iconTint.copy(alpha = if (isLight) 0.14f else 0.22f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -220,7 +230,7 @@ internal fun <T> ModernSettingsSearchScreen(
     onSelect: (ModernSettingsSearchItem<T>) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isLight = KestrelTheme.colors.isLightTheme
+    val isLight = rememberSettingsIsLight()
     val palette = rememberKizakuMintSurfaceColors(isLight = isLight)
     var query by remember { mutableStateOf("") }
     val orderedItems = remember(query, items, recentKeys) {

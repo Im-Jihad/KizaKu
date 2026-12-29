@@ -165,11 +165,39 @@ class TelegramBotMovieSearch @Inject constructor(
                 resp.body?.string().orEmpty()
             }
             if (!html.contains("tgme_widget_message_wrap")) {
+                // Telegram disables t.me/s/ web previews for some public channels while keeping
+                // the public profile page https://t.me/<handle> reachable. Fetch profile metadata
+                // so we distinguish "preview disabled" from truly private/non-existent handles.
+                val profileReq = Request.Builder()
+                    .url("https://t.me/$handle")
+                    .header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                    .header("Accept", "text/html,application/xhtml+xml")
+                    .build()
+                val profileHtml = runCatching {
+                    okHttpClient.newCall(profileReq).execute().use { r ->
+                        if (r.isSuccessful) r.body?.string().orEmpty() else ""
+                    }
+                }.getOrDefault("")
+                val profileTitle = Regex("""<div class="tgme_page_title"[^>]*>.*?<span[^>]*>(.*?)</span>""", RegexOption.DOT_MATCHES_ALL)
+                    .find(profileHtml)?.groupValues?.getOrNull(1)?.let(::cleanHtmlText).orEmpty()
+                val profileExtra = Regex("""<div class="tgme_page_extra"[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
+                    .find(profileHtml)?.groupValues?.getOrNull(1)?.let(::cleanHtmlText).orEmpty()
+                val profileDesc = Regex("""<div class="tgme_page_description"[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
+                    .find(profileHtml)?.groupValues?.getOrNull(1)?.let(::cleanHtmlText).orEmpty()
+                val profileAvatar = avatarRegex.find(profileHtml)?.groupValues?.getOrNull(1).orEmpty()
+                val hasPublicProfile = profileTitle.isNotBlank() || profileExtra.isNotBlank()
                 return@runCatching TelegramChannelSnapshot(
                     handle = handle,
-                    title = "@$handle",
+                    title = profileTitle.ifBlank { "@$handle" },
+                    subscribersLabel = profileExtra,
+                    description = profileDesc,
+                    avatarUrl = profileAvatar,
                     isPrivateOrUnavailable = true,
-                    message = "Channel is private, invite-only, or has no public web preview posts."
+                    message = if (hasPublicProfile) {
+                        "Public channel found, but Telegram disabled web preview posts (t.me/s/$handle). Add your Bot as Admin and forward/post videos, or open it in Telegram."
+                    } else {
+                        "Channel is private, invite-only, or has no public web preview posts."
+                    }
                 )
             }
 
@@ -326,11 +354,15 @@ class TelegramBotMovieSearch @Inject constructor(
             val msg = upd.optJSONObject("message") ?: upd.optJSONObject("channel_post") ?: continue
             val chatId = msg.optJSONObject("chat")?.optString("id").orEmpty()
             val chatUsername = msg.optJSONObject("chat")?.optString("username").orEmpty()
-            val normalizedTarget = targetChatId.removePrefix("@").lowercase(Locale.US)
-            if (targetChatId.isNotBlank() &&
-                chatId != targetChatId &&
-                chatUsername.lowercase(Locale.US) != normalizedTarget
-            ) {
+            val cleanTarget = targetChatId.trim()
+            val normalizedTarget = cleanTarget.removePrefix("@").lowercase(Locale.US)
+            val normalizedChatId = chatId.removePrefix("-100").removePrefix("-")
+            val normalizedTargetId = cleanTarget.removePrefix("-100").removePrefix("-")
+            val chatMatches = cleanTarget.isBlank() ||
+                chatId == cleanTarget ||
+                (normalizedTargetId.isNotBlank() && normalizedTargetId.all(Char::isDigit) && normalizedChatId == normalizedTargetId) ||
+                chatUsername.lowercase(Locale.US) == normalizedTarget
+            if (!chatMatches) {
                 continue
             }
             val videoObj = msg.optJSONObject("video")
@@ -347,7 +379,11 @@ class TelegramBotMovieSearch @Inject constructor(
                 .ifBlank { docObj?.optString("file_name").orEmpty() }
             val matchUrl = urlRegex.find(text)?.value.orEmpty()
             if (matchUrl.isBlank() && mediaFileId.isBlank()) continue
-            if (lowerQ.length > 2 && text.isNotBlank() && !text.lowercase(Locale.US).contains(lowerQ)) continue
+            if (lowerQ.length > 2) {
+                val tokens = lowerQ.replace(Regex("[._\\-]+"), " ").split(Regex("\\s+")).filter { it.length >= 2 }
+                val normText = text.lowercase(Locale.US).replace(Regex("[._\\-]+"), " ")
+                if (tokens.isNotEmpty() && normText.isNotBlank() && tokens.any { it !in normText }) continue
+            }
             val title = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(120) ?: query
             val quality = qualityRegex.find(text)?.value?.uppercase(Locale.US)
                 ?: if (videoObj != null) {

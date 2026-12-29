@@ -224,7 +224,9 @@ internal object CloudStreamMappers {
         val format = when {
             patched.forceMime == "hls" -> StreamFormat.HLS
             patched.forceMime == "dash" -> StreamFormat.DASH
-            patched.forceMime == "mp4" || patched.forceMime == "mkv" -> StreamFormat.MP4
+            patched.forceMime == "mp4" -> StreamFormat.MP4
+            // Keep MKV/WebM as OTHER so ExoPlayer auto-sniffs Matroska instead of forcing MP4.
+            patched.forceMime == "mkv" -> StreamFormat.OTHER
             link.type == ExtractorLinkType.M3U8 -> StreamFormat.HLS
             link.type == ExtractorLinkType.DASH -> StreamFormat.DASH
             inferred != StreamFormat.OTHER -> inferred
@@ -289,13 +291,15 @@ internal object CloudStreamMappers {
 
     private fun inferFormatFromUrl(url: String): StreamFormat {
         val lower = url.lowercase()
+        val pathOnly = lower.substringBefore('?').substringBefore('#')
         return when {
-            ".m3u8" in lower || ".m3u" in lower || "/hls/" in lower || "m3u8" in lower ||
-                "master.txt" in lower || "playlist.txt" in lower ||
-                "/hls_variant/" in lower || "/hls_playlist/" in lower ||
+            ".m3u8" in pathOnly || ".m3u" in pathOnly || "/hls/" in pathOnly || "m3u8" in lower ||
+                "master.txt" in pathOnly || "playlist.txt" in pathOnly ||
+                "/hls_variant/" in pathOnly || "/hls_playlist/" in pathOnly ||
                 "format=hls" in lower || "type=hls" in lower || "mime=hls" in lower -> StreamFormat.HLS
-            ".mpd" in lower || "/dash/" in lower || "format=dash" in lower -> StreamFormat.DASH
-            ".mp4" in lower || ".mkv" in lower || ".webm" in lower -> StreamFormat.MP4
+            ".mpd" in pathOnly || "/dash/" in pathOnly || "format=dash" in lower -> StreamFormat.DASH
+            pathOnly.endsWith(".mp4") || pathOnly.endsWith(".m4v") -> StreamFormat.MP4
+            // Leave .mkv / .webm as OTHER so container sniffing & player labels stay accurate.
             else -> StreamFormat.OTHER
         }
     }
