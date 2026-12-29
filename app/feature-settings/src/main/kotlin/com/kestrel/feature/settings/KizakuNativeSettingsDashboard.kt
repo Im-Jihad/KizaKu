@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.KizakuIllustrationKind
 import com.kestrel.core.designsystem.KizakuMintIllustration
 import com.kestrel.core.designsystem.KizakuMintPalette
@@ -88,7 +89,7 @@ fun KizakuNativeSettingsDashboard(
     onOpenSearch: () -> Unit,
     onBack: () -> Unit
 ) {
-    val isLight = appearance.themeMode != AppThemeMode.BLACK && appearance.themeMode != AppThemeMode.PURPLE
+    val isLight = KestrelTheme.colors.isLightTheme
     val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
 
     var showHotfixSheet by remember { mutableStateOf(false) }
@@ -283,7 +284,7 @@ fun KizakuNativeAppearanceGrid(
     onOpenSearch: () -> Unit,
     onBack: () -> Unit
 ) {
-    val isLight = appearance.themeMode != AppThemeMode.BLACK && appearance.themeMode != AppThemeMode.PURPLE
+    val isLight = KestrelTheme.colors.isLightTheme
     val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
 
     LazyColumn(
@@ -410,6 +411,7 @@ fun KizakuNavBarCustomizationPage(
     onApply: (Int, Float, Float, Float, Float, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onBack: () -> Unit
 ) {
+    val palette = rememberKizakuMintSurfaceColors()
     var shapeIdx by rememberSaveable { mutableIntStateOf(initialShapeIndex) }
     var roundness by rememberSaveable { mutableFloatStateOf(initialRoundness) }
     var opacity by rememberSaveable { mutableFloatStateOf(initialOpacity) }
@@ -430,71 +432,112 @@ fun KizakuNavBarCustomizationPage(
     fun emit() = onApply(shapeIdx, roundness, opacity, barSize, bottomDp, indicatorLine, bigBoxSlide, frostedSheen, hideOnScroll)
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(KizakuMintPalette.LightCanvas).statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 80.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { ModernSettingsTopBar("Navigation bar", onBack = onBack, isLight = true) }
         item {
-            ModernSettingsGroupCard(isLight = true) {
-                Text("AURA GLASS BAR PREVIEW", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkSecondary, modifier = Modifier.padding(horizontal = 16.dp))
-                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            ModernSettingsTopBar("Navigation bar", onBack = onBack, isLight = palette.isLight)
+        }
+        item {
+            KizakuIllustratedHeroBanner(
+                title = "Dock & Navigation",
+                subtitle = "Shape, glass opacity, spacing & scroll behavior",
+                kind = KizakuIllustrationKind.NAV_BAR_PREVIEW,
+                palette = palette
+            )
+        }
+        item {
+            ModernSettingsGroupCard(isLight = palette.isLight) {
+                Text(
+                    "AURA GLASS BAR PREVIEW",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val dockBg = if (palette.isLight) {
+                        Color.White.copy(alpha = opacity.coerceIn(0.25f, 0.96f))
+                    } else {
+                        palette.cardStrong.copy(alpha = opacity.coerceIn(0.35f, 0.96f))
+                    }
                     Row(
                         modifier = Modifier
-                            .shadow(10.dp, RoundedCornerShape(previewRadius), ambientColor = KizakuMintPalette.ForestAccent.copy(alpha = 0.2f))
+                            .shadow(10.dp, RoundedCornerShape(previewRadius), ambientColor = palette.accent.copy(alpha = 0.2f))
                             .clip(RoundedCornerShape(previewRadius))
-                            .background(Color.White.copy(alpha = opacity.coerceIn(0.25f, 0.96f)))
-                            .border(1.dp, KizakuMintPalette.BorderLight, RoundedCornerShape(previewRadius))
+                            .background(dockBg)
+                            .border(1.dp, palette.divider, RoundedCornerShape(previewRadius))
                             .padding(horizontal = 16.dp, vertical = (10f * barSize).dp),
                         horizontalArrangement = Arrangement.spacedBy(22.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.clip(RoundedCornerShape(previewRadius)).background(KizakuMintPalette.SageHighlight).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            Icon(Icons.Outlined.Home, null, tint = KizakuMintPalette.InkPrimary, modifier = Modifier.size(20.dp))
-                        }
-                        Icon(Icons.Outlined.Search, null, tint = KizakuMintPalette.InkSecondary, modifier = Modifier.size(20.dp))
-                        Icon(Icons.Outlined.PlayCircle, null, tint = KizakuMintPalette.InkSecondary, modifier = Modifier.size(20.dp))
-                        Icon(Icons.Outlined.Settings, null, tint = KizakuMintPalette.InkSecondary, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-        item {
-            ModernSettingsGroupCard(isLight = true) {
-                Text("AURA GLASS BAR SHAPE", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkSecondary, modifier = Modifier.padding(horizontal = 16.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(shapes.indices.toList()) { idx ->
-                        val active = idx == shapeIdx
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(if (active) KizakuMintPalette.ForestAccent else KizakuMintPalette.LightCardStrong)
-                                .clickable { shapeIdx = idx; emit() }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) { Text(shapes[idx], color = if (active) Color.White else KizakuMintPalette.InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+                                .clip(RoundedCornerShape(previewRadius))
+                                .background(palette.badgeBg)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Outlined.Home, null, tint = palette.inkPrimary, modifier = Modifier.size(20.dp))
+                        }
+                        Icon(Icons.Outlined.Search, null, tint = palette.inkSecondary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.PlayCircle, null, tint = palette.inkSecondary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Settings, null, tint = palette.inkSecondary, modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
         item {
-            ModernSettingsGroupCard(isLight = true) {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bar Dimensions", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
-                    MintSlider("Roundness", roundness, 0f..1f, "${(roundness * 100).toInt()}%") { roundness = it; emit() }
-                    MintSlider("Glass Opacity", opacity, 0.25f..1f, "${(opacity * 100).toInt()}%") { opacity = it; emit() }
-                    MintSlider("Navigation Bar Size", barSize, 0.8f..1.25f, "${(barSize * 100).toInt()}%") { barSize = it; emit() }
-                    MintSlider("Bottom Edge Distance", bottomDp, 0f..32f, "${bottomDp.toInt()} dp") { bottomDp = it; emit() }
+            ModernSettingsGroupCard(isLight = palette.isLight) {
+                Text(
+                    "AURA GLASS BAR SHAPE",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(shapes.indices.toList()) { idx ->
+                        KizakuMintChoicePill(
+                            label = shapes[idx],
+                            selected = idx == shapeIdx,
+                            palette = palette,
+                            onClick = { shapeIdx = idx; emit() }
+                        )
+                    }
                 }
             }
         }
         item {
-            ModernSettingsGroupCard(isLight = true) {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Behavior & Effects", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
-                    MintToggle("Hikari bottom indicator line", "Crisp bottom indicator bar inside dock", indicatorLine) { indicatorLine = it; emit() }
-                    MintToggle("Big Box sliding effect", "Elastic rounded-rectangle sliding highlight", bigBoxSlide) { bigBoxSlide = it; emit() }
-                    MintToggle("Frosted blur sheen", "Translucent reflection behind floating bar", frostedSheen) { frostedSheen = it; emit() }
-                    MintToggle("Hide on scroll down", "Slide floating nav bar away while scrolling", hideOnScroll) { hideOnScroll = it; emit() }
+            ModernSettingsGroupCard(isLight = palette.isLight) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bar Dimensions", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = palette.inkPrimary)
+                    MintSlider("Roundness", roundness, 0f..1f, "${(roundness * 100).toInt()}%", palette) { roundness = it; emit() }
+                    MintSlider("Glass Opacity", opacity, 0.25f..1f, "${(opacity * 100).toInt()}%", palette) { opacity = it; emit() }
+                    MintSlider("Navigation Bar Size", barSize, 0.8f..1.25f, "${(barSize * 100).toInt()}%", palette) { barSize = it; emit() }
+                    MintSlider("Bottom Edge Distance", bottomDp, 0f..32f, "${bottomDp.toInt()} dp", palette) { bottomDp = it; emit() }
+                }
+            }
+        }
+        item {
+            ModernSettingsGroupCard(isLight = palette.isLight) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Behavior & Effects", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = palette.inkPrimary)
+                    MintToggle("Hikari bottom indicator line", "Crisp bottom indicator bar inside dock", indicatorLine, palette) { indicatorLine = it; emit() }
+                    MintToggle("Big Box sliding effect", "Elastic rounded-rectangle sliding highlight", bigBoxSlide, palette) { bigBoxSlide = it; emit() }
+                    MintToggle("Frosted blur sheen", "Translucent reflection behind floating bar", frostedSheen, palette) { frostedSheen = it; emit() }
+                    MintToggle("Hide on scroll down", "Slide floating nav bar away while scrolling", hideOnScroll, palette) { hideOnScroll = it; emit() }
                 }
             }
         }
@@ -507,31 +550,40 @@ private fun TwoCol(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun MintSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, readout: String, onChange: (Float) -> Unit) {
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkPrimary)
-            Text(readout, fontSize = 12.sp, color = KizakuMintPalette.ForestAccent, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(KizakuMintPalette.SageHighlight).padding(horizontal = 8.dp, vertical = 2.dp))
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = KizakuMintPalette.ForestAccent,
-                activeTrackColor = KizakuMintPalette.ForestAccent,
-                inactiveTrackColor = KizakuMintPalette.BorderLight
-            )
-        )
-    }
+private fun MintSlider(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    readout: String,
+    palette: KizakuMintSurfaceColors = rememberKizakuMintSurfaceColors(),
+    onChange: (Float) -> Unit
+) {
+    KizakuMintSliderRow(
+        title = title,
+        valueLabel = readout,
+        value = value,
+        valueRange = range,
+        palette = palette,
+        onValueChange = onChange
+    )
 }
 
 @Composable
-private fun MintToggle(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+private fun MintToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    palette: KizakuMintSurfaceColors = rememberKizakuMintSurfaceColors(),
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkPrimary)
-            Text(subtitle, fontSize = 11.5.sp, color = KizakuMintPalette.InkSecondary)
+            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.inkPrimary)
+            Text(subtitle, fontSize = 11.5.sp, color = palette.inkSecondary)
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }

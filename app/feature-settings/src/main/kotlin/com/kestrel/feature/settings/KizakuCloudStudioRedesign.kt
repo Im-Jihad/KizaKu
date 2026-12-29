@@ -4,6 +4,7 @@ package com.kestrel.feature.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,16 +43,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.debrid.DebridManager
 import com.kestrel.core.debrid.DebridProvider
-import com.kestrel.core.designsystem.KizakuMintPalette
+import com.kestrel.core.designsystem.KizakuIllustrationKind
 import com.kestrel.core.preferences.KizakuExtrasStore
 import com.kestrel.data.integrations.KizakuIntegrationsClient
 import com.kestrel.data.telegram.TelegramBotMovieSearch
@@ -59,9 +60,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Redesigned `KizaKu Studio & Cloud` page.
- * - WWE Wrestling Studio button restored under Kizaku Tools & Studios.
- * - Clear Telegram public-channel, BotFather, and 20 MB limit instructions.
- * - ZERO hardcoded Telegram Bot Tokens or Chat IDs (always masked & user-entered).
+ * - Theme-aware sage/mint surface palette (works in Light Mint, Dark Forest & AMOLED).
+ * - Non-clipping StudioPillButton with concise `QR Transfer` label.
+ * - ZERO hardcoded Telegram Bot Tokens or Chat IDs (user-entered & masked).
  */
 @Composable
 fun KizakuCloudStudioRedesign(
@@ -73,6 +74,7 @@ fun KizakuCloudStudioRedesign(
     onOpenMiruTime: () -> Unit,
     onBack: () -> Unit
 ) {
+    val palette = rememberKizakuMintSurfaceColors()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val studio = LocalKizakuStudioLauncher.current
@@ -92,45 +94,56 @@ fun KizakuCloudStudioRedesign(
     var jfStatus by remember { mutableStateOf("") }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(KizakuMintPalette.LightCanvas).statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            ModernSettingsTopBar("KizaKu Studio & Cloud", onBack = onBack, isLight = true)
-            Text(
-                "Debrid, Telegram Hub, Jellyfin 12, WWE Studio, QR Transfer & MiruTime",
-                fontSize = 13.sp,
-                color = KizakuMintPalette.InkSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp)
+            ModernSettingsTopBar("KizaKu Studio & Cloud", onBack = onBack, isLight = palette.isLight)
+        }
+
+        item {
+            KizakuIllustratedHeroBanner(
+                title = "Cloud & Integrations",
+                subtitle = "Debrid, Telegram Hub, Jellyfin 12, WWE Studio & QR Transfer",
+                kind = KizakuIllustrationKind.CLOUD_DEBRID,
+                palette = palette
             )
         }
 
-        // 1. Tools & Studios (WWE Wrestling Studio restored)
+        // 1. Tools & Studios
         item {
-            ModernSettingsGroupCard(isLight = true) {
-                Text(
-                    "Kizaku Tools & Studios",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = KizakuMintPalette.InkPrimary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            KizakuMintGroupCard(palette = palette) {
+                Column(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item {
-                        StudioPillButton(Icons.Outlined.Cloud, "KizaKu Cloud", primary = true, onClick = onOpenKizakuCloud)
-                    }
-                    item {
-                        StudioPillButton(Icons.Outlined.SportsMma, "WWE Wrestling Studio", primary = true, onClick = studio.openWrestling)
-                    }
-                    item {
-                        StudioPillButton(Icons.Outlined.QrCode2, "QR Phone-to-TV Transfer", primary = false, onClick = onOpenQrTransfer)
-                    }
-                    item {
-                        StudioPillButton(Icons.Outlined.Storage, "MiruTime Repos", primary = false, onClick = onOpenMiruTime)
+                    Text(
+                        "Kizaku Tools & Studios",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.inkPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            StudioPillButton(Icons.Outlined.Cloud, "KizaKu Cloud", primary = true, palette = palette, onClick = onOpenKizakuCloud)
+                        }
+                        item {
+                            StudioPillButton(Icons.Outlined.SportsMma, "WWE Studio", primary = true, palette = palette, onClick = studio.openWrestling)
+                        }
+                        item {
+                            StudioPillButton(Icons.Outlined.QrCode2, "QR Transfer", primary = false, palette = palette, onClick = onOpenQrTransfer)
+                        }
+                        item {
+                            StudioPillButton(Icons.Outlined.Storage, "MiruTime Repos", primary = false, palette = palette, onClick = onOpenMiruTime)
+                        }
                     }
                 }
             }
@@ -138,21 +151,21 @@ fun KizakuCloudStudioRedesign(
 
         // 2. Debrid Cloud Streaming
         item {
-            ModernSettingsGroupCard(isLight = true) {
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            KizakuMintGroupCard(palette = palette) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Debrid Cloud Streaming", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
+                    Text("Debrid Cloud Streaming", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.inkPrimary)
                     Text(
                         "Real-Debrid • AllDebrid • Premiumize • TorBox instant cached magnet playback",
                         fontSize = 12.sp,
-                        color = KizakuMintPalette.InkSecondary
+                        color = palette.inkSecondary
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(DebridProvider.entries) { p ->
                             val active = p == selectedProvider
-                            StudioPillButton(Icons.Outlined.Bolt, p.displayName, primary = active) {
+                            StudioPillButton(Icons.Outlined.Bolt, p.displayName, primary = active, palette = palette) {
                                 selectedProvider = p
                                 debridKey = state.debridKeys[p].orEmpty()
                             }
@@ -181,30 +194,30 @@ fun KizakuCloudStudioRedesign(
                                     }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = KizakuMintPalette.ForestAccent, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Icon(Icons.Outlined.CheckCircle, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Verify & Save")
+                        Text("Verify & Save", maxLines = 1, softWrap = false)
                     }
-                    if (debridStatus.isNotBlank()) Text(debridStatus, fontSize = 12.sp, color = KizakuMintPalette.InkSecondary)
+                    if (debridStatus.isNotBlank()) Text(debridStatus, fontSize = 12.sp, color = palette.inkSecondary)
                 }
             }
         }
 
         // 3. Telegram Bot Movie Search (NO hardcoded credentials)
         item {
-            ModernSettingsGroupCard(isLight = true) {
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            KizakuMintGroupCard(palette = palette) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.SmartToy, null, tint = KizakuMintPalette.ForestAccent, modifier = Modifier.size(20.dp))
-                        Text("Telegram Bot Movie Search", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
+                        Icon(Icons.Outlined.SmartToy, null, tint = palette.accent, modifier = Modifier.size(20.dp))
+                        Text("Telegram Bot Movie Search", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.inkPrimary)
                     }
-                    Text("Used by the Telegram button inside Search (Phone & TV)", fontSize = 12.sp, color = KizakuMintPalette.InkSecondary)
+                    Text("Used by the Telegram button inside Search (Phone & TV)", fontSize = 12.sp, color = palette.inkSecondary)
                     OutlinedTextField(
                         value = tgToken,
                         onValueChange = { tgToken = it },
@@ -236,14 +249,14 @@ fun KizakuCloudStudioRedesign(
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = KizakuMintPalette.ForestAccent, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Icon(Icons.Outlined.Save, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Verify & Save Bot Config")
+                        Text("Verify & Save Bot Config", maxLines = 1, softWrap = false)
                     }
-                    if (tgStatus.isNotBlank()) Text(tgStatus, fontSize = 12.sp, color = KizakuMintPalette.InkSecondary)
+                    if (tgStatus.isNotBlank()) Text(tgStatus, fontSize = 12.sp, color = palette.inkSecondary)
                     Text(
                         text = "How Telegram works in KizaKu:\n" +
                             "• Public channels (e.g. @channelname or t.me/channelname) work WITHOUT any Bot Token.\n" +
@@ -251,7 +264,7 @@ fun KizakuCloudStudioRedesign(
                             "• Telegram's hosted Bot API only streams direct files ≤ 20 MB; larger videos open in Telegram or require a self-hosted telegram-bot-api / WebStream proxy URL.",
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
-                        color = KizakuMintPalette.InkSecondary
+                        color = palette.inkSecondary
                     )
                 }
             }
@@ -259,13 +272,13 @@ fun KizakuCloudStudioRedesign(
 
         // 4. Jellyfin 12 Direct Auth
         item {
-            ModernSettingsGroupCard(isLight = true) {
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            KizakuMintGroupCard(palette = palette) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Jellyfin 12 Direct Auth", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
-                    Text("Authenticate directly to a Jellyfin 12 server", fontSize = 12.sp, color = KizakuMintPalette.InkSecondary)
+                    Text("Jellyfin 12 Direct Auth", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.inkPrimary)
+                    Text("Authenticate directly to a Jellyfin 12 server", fontSize = 12.sp, color = palette.inkSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = jfUrl,
@@ -315,14 +328,14 @@ fun KizakuCloudStudioRedesign(
                                     }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = KizakuMintPalette.ForestAccent, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Icon(Icons.Outlined.Key, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Authenticate")
+                        Text("Authenticate", maxLines = 1, softWrap = false)
                     }
-                    if (jfStatus.isNotBlank()) Text(jfStatus, fontSize = 12.sp, color = KizakuMintPalette.InkSecondary)
+                    if (jfStatus.isNotBlank()) Text(jfStatus, fontSize = 12.sp, color = palette.inkSecondary)
                 }
             }
         }
@@ -334,18 +347,29 @@ private fun StudioPillButton(
     icon: ImageVector,
     label: String,
     primary: Boolean,
+    palette: KizakuMintSurfaceColors = rememberKizakuMintSurfaceColors(),
     onClick: () -> Unit
 ) {
+    val bg = if (primary) palette.accent else palette.cardStrong
+    val fg = if (primary) palette.onAccent else palette.inkPrimary
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (primary) KizakuMintPalette.ForestAccent else KizakuMintPalette.LightCardStrong)
+            .background(bg)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(icon, null, tint = if (primary) Color.White else KizakuMintPalette.InkPrimary, modifier = Modifier.size(16.dp))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (primary) Color.White else KizakuMintPalette.InkPrimary)
+        Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

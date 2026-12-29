@@ -1128,8 +1128,21 @@ private fun MusicSearchTab(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(selectedName.take(10), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = tokens.accent)
-                        Icon(Icons.Rounded.KeyboardArrowDown, null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = shortMusicProviderLabel(selectedName),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tokens.accent,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = tokens.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         providers.forEach { (id, label) ->
@@ -1639,5 +1652,22 @@ private fun MornyeMoodGenreGrid(onPickMood: (String) -> Unit) {
                 }
             }
         }
+    }
+}
+
+private fun shortMusicProviderLabel(fullName: String): String {
+    val stripped = fullName
+        .substringBefore("(")
+        .trim()
+        .ifBlank { fullName.trim() }
+    return when {
+        stripped.equals("YouTube Music", ignoreCase = true) -> "YT Music"
+        stripped.contains("JioSaavn", ignoreCase = true) -> "JioSaavn"
+        stripped.contains("Mornye", ignoreCase = true) -> "Mornye"
+        stripped.contains("SoundCloud", ignoreCase = true) -> "SoundCloud"
+        stripped.contains("Spotify", ignoreCase = true) -> "Spotify"
+        stripped.contains("Radio", ignoreCase = true) -> "Radio"
+        stripped.length > 12 -> stripped.take(12).trimEnd()
+        else -> stripped
     }
 }

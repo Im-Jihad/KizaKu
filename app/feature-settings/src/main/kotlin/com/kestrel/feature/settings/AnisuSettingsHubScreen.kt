@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import com.kestrel.core.designsystem.KizakuIllustrationKind
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import androidx.compose.foundation.layout.fillMaxSize
@@ -3223,106 +3224,169 @@ private fun PlaybackSettingsContent(
     onOpenServerSearch: () -> Unit,
     onOpenWatchParty: () -> Unit
 ) {
+    val palette = rememberKizakuMintSurfaceColors()
     val pb = settings.playback
     val custom = settingsState.appCustomize
     val srv = settingsState.settings
     val context = LocalContext.current
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 116.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            SettingsSectionLabel("PLAYER STUDIO & ROOMS")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
-                        icon = Icons.Outlined.Tune,
-                        title = "Cinema Console",
-                        subtitle = "Gestures, captions, SuperScale FX & decoder",
-                        accent = accent,
-                        onClick = onOpenCinemaConsole
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        title = "Reading Studio",
-                        subtitle = "Manga & Novel flow, Touch Grid, prose & TTS",
-                        accent = accent,
-                        onClick = onOpenReadingStudio
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.DashboardCustomize,
-                        title = "Icon Lab & Player UI",
-                        subtitle = "Customize overlay buttons, vector icons & HUD scale",
-                        accent = accent,
-                        onClick = onOpenPlayerCustomizer
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.SmartDisplay,
-                        title = "Playback HUD Studio",
-                        subtitle = "HUD presets, JSON player skins, swipe gauges & smart skip",
-                        accent = accent,
-                        onClick = onOpenPlaybackHudStudio
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.Storage,
-                        title = "Server Search & Timeouts",
-                        subtitle = if (srv.searchAllInstalled) "Searching all active extensions" else "Origin provider priority",
-                        accent = accent,
-                        onClick = onOpenServerSearch
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.Group,
-                        title = "Watch Party",
-                        subtitle = "Watch together in real-time with synced playback & chat",
-                        accent = accent,
-                        onClick = onOpenWatchParty
-                    )
-                }
+            ModernSettingsTopBar(
+                title = "Playback & Player",
+                onBack = onBack,
+                isLight = palette.isLight
+            )
+        }
+
+        item {
+            KizakuIllustratedHeroBanner(
+                title = "Cinema & Player Engine",
+                subtitle = "${playerCustomization.defaultPlaybackQuality.displayName} • ${settingsState.defaultPlaybackSpeed}x • Auto-fallback active",
+                kind = KizakuIllustrationKind.PLAYBACK_WAVEFORM,
+                palette = palette,
+                badgeText = if (pb.fasterStart) "FAST START" else "STANDARD"
+            )
+        }
+
+        // 2-Column Illustrated Studio Grid
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                KizakuIllustratedActionTile(
+                    title = "Cinema Console",
+                    subtitle = "Gestures, SuperScale FX & decoder",
+                    kind = KizakuIllustrationKind.PLAYER_ART,
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenCinemaConsole
+                )
+                KizakuIllustratedActionTile(
+                    title = "HUD Studio",
+                    subtitle = "Player styles & swipe gauges",
+                    kind = KizakuIllustrationKind.DOCK_FORGE,
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenPlaybackHudStudio
+                )
             }
         }
 
         item {
-            SettingsSectionLabel("STARTING PLAYBACK")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsToggleRow("Auto source", "Skip source list and start using quality priority", pb.autoSource, accent) { v ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                KizakuIllustratedActionTile(
+                    title = "Server Search",
+                    subtitle = if (srv.searchAllInstalled) "All active repos" else "Origin priority",
+                    kind = KizakuIllustrationKind.EXTENSIONS_BADGES,
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenServerSearch
+                )
+                KizakuIllustratedActionTile(
+                    title = "Reading Studio",
+                    subtitle = "Manga, Novel flow & TTS",
+                    kind = KizakuIllustrationKind.LYRICS_LINES,
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenReadingStudio
+                )
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                KizakuIllustratedActionTile(
+                    title = "Icon Lab",
+                    subtitle = "Overlay buttons & HUD scale",
+                    kind = KizakuIllustrationKind.LAYOUT_GRID,
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenPlayerCustomizer
+                )
+                KizakuIllustratedActionTile(
+                    title = "Watch Party",
+                    subtitle = "Synced playback & live chat",
+                    kind = KizakuIllustrationKind.ACCOUNTS_BADGES,
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenWatchParty
+                )
+            }
+        }
+
+        item { KizakuMintSectionHeader("Starting Playback", palette) }
+        item {
+            KizakuMintGroupCard(palette = palette) {
+                KizakuMintSwitchRow(
+                    title = "Auto source",
+                    subtitle = "Skip source list and start using quality priority",
+                    checked = pb.autoSource,
+                    illustrationKind = KizakuIllustrationKind.CHROMA_WAVE,
+                    palette = palette,
+                    onCheckedChange = { v ->
                         onUpdate { it.copy(playback = it.playback.copy(autoSource = v)) }
                     }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Faster start", "Resolve best sources in parallel and play fastest", pb.fasterStart, accent) { v ->
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Faster start",
+                    subtitle = "Resolve best sources in parallel and play fastest",
+                    checked = pb.fasterStart,
+                    palette = palette,
+                    onCheckedChange = { v ->
                         onUpdate { it.copy(playback = it.playback.copy(fasterStart = v)) }
                     }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Always show server list", "Show all resolved mirrors before playback", srv.alwaysShowServerList, accent) { v ->
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Always show server list",
+                    subtitle = "Show all resolved mirrors before playback",
+                    checked = srv.alwaysShowServerList,
+                    palette = palette,
+                    onCheckedChange = { v ->
                         settingsViewModel.setAlwaysShowServerList(v)
                     }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Ask where to play", "Prompt internal player vs external player", srv.askWhereToPlay, accent) { v ->
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Ask where to play",
+                    subtitle = "Prompt internal player vs external player",
+                    checked = srv.askWhereToPlay,
+                    palette = palette,
+                    onCheckedChange = { v ->
                         settingsViewModel.setAskWhereToPlay(v)
                     }
-                }
+                )
             }
         }
 
+        item { KizakuMintSectionHeader("Quality, Speed & Audio", palette) }
         item {
-            SettingsSectionLabel("QUALITY, SPEED & AUDIO")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Default quality", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            KizakuMintGroupCard(palette = palette) {
+                KizakuMintCardHeaderWithArt(
+                    title = "Playback Preferences",
+                    subtitle = "Default resolution, speed, orientation & audio language",
+                    kind = KizakuIllustrationKind.EQUALIZER_BARS,
+                    palette = palette
+                )
+                KizakuMintDivider(palette)
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Default quality", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         DefaultPlaybackQuality.entries.forEach { q ->
-                            AuraChoicePill(
+                            KizakuMintChoicePill(
                                 label = q.displayName,
                                 selected = playerCustomization.defaultPlaybackQuality == q,
-                                accent = accent,
-                                onAccent = onAccent,
+                                palette = palette,
                                 onClick = {
                                     settingsViewModel.setDefaultPlaybackQuality(q)
                                     onUpdate { it.copy(playback = it.playback.copy(preferredQuality = q.displayName)) }
@@ -3331,40 +3395,37 @@ private fun PlaybackSettingsContent(
                         }
                     }
 
-                    Text("Default playback speed", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Default playback speed", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
-                            AuraChoicePill(
+                            KizakuMintChoicePill(
                                 label = "${spd}x",
                                 selected = settingsState.defaultPlaybackSpeed == spd,
-                                accent = accent,
-                                onAccent = onAccent,
+                                palette = palette,
                                 onClick = { settingsViewModel.setDefaultPlaybackSpeed(spd) }
                             )
                         }
                     }
 
-                    Text("Player orientation", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Player orientation", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PlayerOrientationMode.entries.forEach { orient ->
-                            AuraChoicePill(
+                            KizakuMintChoicePill(
                                 label = orient.displayName,
                                 selected = settingsState.playerOrientationMode == orient,
-                                accent = accent,
-                                onAccent = onAccent,
+                                palette = palette,
                                 onClick = { settingsViewModel.setPlayerOrientationMode(orient) }
                             )
                         }
                     }
 
-                    Text("Preferred audio language", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Preferred audio language", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PreferredAudioLanguage.entries.take(8).forEach { lang ->
-                            AuraChoicePill(
+                            KizakuMintChoicePill(
                                 label = lang.displayName,
                                 selected = playerCustomization.defaultAudioLanguage == lang,
-                                accent = accent,
-                                onAccent = onAccent,
+                                palette = palette,
                                 onClick = {
                                     settingsViewModel.setDefaultAudioLanguage(lang)
                                     onUpdate { it.copy(playback = it.playback.copy(preferredLanguage = lang.displayName)) }
@@ -3376,213 +3437,212 @@ private fun PlaybackSettingsContent(
             }
         }
 
+        item { KizakuMintSectionHeader("Controls, Automation & Decoder", palette) }
         item {
-            SettingsSectionLabel("CONTROLS, AUTOMATION & DECODER")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsToggleRow("Volume booster", "Allow boosting audio beyond 100%", playerCustomization.volumeBoosterEnabled, accent) { v ->
-                        settingsViewModel.setVolumeBoosterEnabled(v)
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Subtitles on by default", "Enable subtitle tracks automatically", playerCustomization.subtitlesOnByDefault, accent) { v ->
-                        settingsViewModel.setSubtitlesOnByDefault(v)
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Auto-play next episode", "Automatically start the next episode at credits", custom.tvAutoPlayNextEpisode, accent) { v ->
-                        settingsViewModel.setTvAutoPlayNextEpisode(v)
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Skip intro button", "Display quick skip button during intros", custom.tvSkipIntroButton, accent) { v ->
-                        settingsViewModel.setTvSkipIntroButton(v)
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Auto-skip intro", "Automatically jump past opening themes", custom.tvAutoSkipIntro, accent) { v ->
-                        settingsViewModel.setTvAutoSkipIntro(v)
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Swipe controls", "Left half brightness, right half volume", pb.swipeControls, accent) { v ->
-                        onUpdate { it.copy(playback = it.playback.copy(swipeControls = v)) }
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Swipe to seek", "Drag horizontally across video to scrub", pb.swipeToSeek, accent) { v ->
-                        onUpdate { it.copy(playback = it.playback.copy(swipeToSeek = v)) }
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    val pinchStore = remember(context) { InternalPlayerEngineStore.get(context) }
-                    val pinchZoomOn by pinchStore.pinchToZoomEnabled.collectAsStateWithLifecycle()
-                    SettingsToggleRow("Pinch to zoom", "Use two fingers to zoom & pan the video (1.0x–3.0x)", pinchZoomOn, accent) { v ->
-                        pinchStore.setPinchToZoomEnabled(v)
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Picture-in-Picture", "Continue watching in a floating window", pb.pictureInPictureEnabled, accent) { v ->
-                        KestrelPlayerPipRuntime.isPipEnabledByUser = v
-                        onUpdate { it.copy(playback = it.playback.copy(pictureInPictureEnabled = v)) }
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Tunnelled playback", "Hardware-assisted low-latency audio/video sync", custom.tvTunnelledPlayback, accent) { v ->
-                        settingsViewModel.setTvTunnelledPlayback(v)
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    val engineStore = remember(context) { InternalPlayerEngineStore.get(context) }
-                    val activeInternalEngine by engineStore.engine.collectAsStateWithLifecycle()
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Internal player engine", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            activeInternalEngine.description,
-                            color = KestrelTheme.colors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            InternalPlayerEngine.entries.forEach { eng ->
-                                AuraChoicePill(
-                                    label = eng.displayName,
-                                    selected = activeInternalEngine == eng,
-                                    accent = accent,
-                                    onAccent = onAccent,
-                                    onClick = { engineStore.setEngine(eng) }
-                                )
-                            }
+            KizakuMintGroupCard(palette = palette) {
+                KizakuMintCardHeaderWithArt(
+                    title = "Decoder & Gestures",
+                    subtitle = "Choose ExoPlayer, FFmpeg+, hardware tunneling & touch controls",
+                    kind = KizakuIllustrationKind.DEVICES_WIREFRAME,
+                    palette = palette
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Volume booster", "Allow boosting audio beyond 100%", playerCustomization.volumeBoosterEnabled, { v ->
+                    settingsViewModel.setVolumeBoosterEnabled(v)
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Subtitles on by default", "Enable subtitle tracks automatically", playerCustomization.subtitlesOnByDefault, { v ->
+                    settingsViewModel.setSubtitlesOnByDefault(v)
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Auto-play next episode", "Automatically start the next episode at credits", custom.tvAutoPlayNextEpisode, { v ->
+                    settingsViewModel.setTvAutoPlayNextEpisode(v)
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Skip intro button", "Display quick skip button during intros", custom.tvSkipIntroButton, { v ->
+                    settingsViewModel.setTvSkipIntroButton(v)
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Auto-skip intro", "Automatically jump past opening themes", custom.tvAutoSkipIntro, { v ->
+                    settingsViewModel.setTvAutoSkipIntro(v)
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Swipe controls", "Left half brightness, right half volume", pb.swipeControls, { v ->
+                    onUpdate { it.copy(playback = it.playback.copy(swipeControls = v)) }
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Swipe to seek", "Drag horizontally across video to scrub", pb.swipeToSeek, { v ->
+                    onUpdate { it.copy(playback = it.playback.copy(swipeToSeek = v)) }
+                }, palette)
+                KizakuMintDivider(palette)
+                val pinchStore = remember(context) { InternalPlayerEngineStore.get(context) }
+                val pinchZoomOn by pinchStore.pinchToZoomEnabled.collectAsStateWithLifecycle()
+                KizakuMintSwitchRow("Pinch to zoom", "Use two fingers to zoom & pan (1.0x–3.0x)", pinchZoomOn, { v ->
+                    pinchStore.setPinchToZoomEnabled(v)
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Picture-in-Picture", "Continue watching in a floating window", pb.pictureInPictureEnabled, { v ->
+                    KestrelPlayerPipRuntime.isPipEnabledByUser = v
+                    onUpdate { it.copy(playback = it.playback.copy(pictureInPictureEnabled = v)) }
+                }, palette)
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Tunnelled playback", "Hardware-assisted low-latency A/V sync", custom.tvTunnelledPlayback, { v ->
+                    settingsViewModel.setTvTunnelledPlayback(v)
+                }, palette)
+                KizakuMintDivider(palette)
+
+                val engineStore = remember(context) { InternalPlayerEngineStore.get(context) }
+                val activeInternalEngine by engineStore.engine.collectAsStateWithLifecycle()
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Internal player engine", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(activeInternalEngine.description, color = palette.inkSecondary, fontSize = 12.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        InternalPlayerEngine.entries.forEach { eng ->
+                            KizakuMintChoicePill(
+                                label = eng.displayName,
+                                selected = activeInternalEngine == eng,
+                                palette = palette,
+                                onClick = { engineStore.setEngine(eng) }
+                            )
                         }
                     }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    val cinemaStore = remember(context) { KestrelStudioConfigStore.get(context) }
-                    val cinemaCfg by cinemaStore.cinemaConfig.collectAsStateWithLifecycle()
-                    val installedPlayers = remember(context) {
-                        com.kestrel.core.preferences.KestrelExternalApps.queryInstalledVideoPlayers(context)
-                    }
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Preferred player", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            if (cinemaCfg.handoffExternalApp) {
-                                val label = cinemaCfg.preferredExternalPlayerLabel.ifBlank { "Ask every time" }
-                                "External player active: $label"
-                            } else {
-                                "Plays in KizaKu's built-in player"
-                            },
-                            color = KestrelTheme.colors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AuraChoicePill(
-                                label = "Built-in",
-                                selected = !cinemaCfg.handoffExternalApp,
-                                accent = accent,
-                                onAccent = onAccent,
-                                onClick = {
-                                    cinemaStore.updateCinema {
-                                        it.copy(
-                                            handoffExternalApp = false,
-                                            preferredExternalPlayerPackage = "",
-                                            preferredExternalPlayerLabel = ""
-                                        )
-                                    }
+                }
+                KizakuMintDivider(palette)
+
+                val cinemaStore = remember(context) { KestrelStudioConfigStore.get(context) }
+                val cinemaCfg by cinemaStore.cinemaConfig.collectAsStateWithLifecycle()
+                val installedPlayers = remember(context) {
+                    com.kestrel.core.preferences.KestrelExternalApps.queryInstalledVideoPlayers(context)
+                }
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Preferred player", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (cinemaCfg.handoffExternalApp) {
+                            "External player active: ${cinemaCfg.preferredExternalPlayerLabel.ifBlank { "Ask every time" }}"
+                        } else {
+                            "Plays in KizaKu's built-in player"
+                        },
+                        color = palette.inkSecondary,
+                        fontSize = 12.sp
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KizakuMintChoicePill(
+                            label = "Built-in",
+                            selected = !cinemaCfg.handoffExternalApp,
+                            palette = palette,
+                            onClick = {
+                                cinemaStore.updateCinema {
+                                    it.copy(
+                                        handoffExternalApp = false,
+                                        preferredExternalPlayerPackage = "",
+                                        preferredExternalPlayerLabel = ""
+                                    )
                                 }
-                            )
-                            AuraChoicePill(
-                                label = "External (Ask)",
-                                selected = cinemaCfg.handoffExternalApp && cinemaCfg.preferredExternalPlayerPackage.isBlank(),
-                                accent = accent,
-                                onAccent = onAccent,
+                            }
+                        )
+                        KizakuMintChoicePill(
+                            label = "External (Ask)",
+                            selected = cinemaCfg.handoffExternalApp && cinemaCfg.preferredExternalPlayerPackage.isBlank(),
+                            palette = palette,
+                            onClick = {
+                                cinemaStore.updateCinema {
+                                    it.copy(
+                                        handoffExternalApp = true,
+                                        preferredExternalPlayerPackage = "",
+                                        preferredExternalPlayerLabel = ""
+                                    )
+                                }
+                            }
+                        )
+                        installedPlayers.forEach { app ->
+                            KizakuMintChoicePill(
+                                label = app.label,
+                                selected = cinemaCfg.handoffExternalApp && cinemaCfg.preferredExternalPlayerPackage == app.packageName,
+                                palette = palette,
                                 onClick = {
                                     cinemaStore.updateCinema {
                                         it.copy(
                                             handoffExternalApp = true,
-                                            preferredExternalPlayerPackage = "",
-                                            preferredExternalPlayerLabel = ""
+                                            preferredExternalPlayerPackage = app.packageName,
+                                            preferredExternalPlayerLabel = app.label
                                         )
                                     }
                                 }
                             )
-                            installedPlayers.forEach { app ->
-                                AuraChoicePill(
-                                    label = app.label,
-                                    selected = cinemaCfg.handoffExternalApp && cinemaCfg.preferredExternalPlayerPackage == app.packageName,
-                                    accent = accent,
-                                    onAccent = onAccent,
-                                    onClick = {
-                                        cinemaStore.updateCinema {
-                                            it.copy(
-                                                handoffExternalApp = true,
-                                                preferredExternalPlayerPackage = app.packageName,
-                                                preferredExternalPlayerLabel = app.label
-                                            )
-                                        }
-                                    }
-                                )
-                            }
                         }
                     }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Decoder priority", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TvDecoderPriority.entries.forEach { dec ->
-                                AuraChoicePill(
-                                    label = dec.displayName,
-                                    selected = custom.tvDecoderPriority == dec,
-                                    accent = accent,
-                                    onAccent = onAccent,
-                                    onClick = { settingsViewModel.setTvDecoderPriority(dec) }
-                                )
-                            }
+                }
+                KizakuMintDivider(palette)
+
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Decoder priority", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TvDecoderPriority.entries.forEach { dec ->
+                            KizakuMintChoicePill(
+                                label = dec.displayName,
+                                selected = custom.tvDecoderPriority == dec,
+                                palette = palette,
+                                onClick = { settingsViewModel.setTvDecoderPriority(dec) }
+                            )
                         }
                     }
                 }
             }
         }
 
+        item { KizakuMintSectionHeader("Downloads & Privacy", palette) }
         item {
-            SettingsSectionLabel("DOWNLOADS & PRIVACY")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsToggleRow("Wi-Fi only downloads", "Never consume mobile data for episode downloads", pb.downloadsWifiOnly, accent) { v ->
-                        KestrelStudioConfigStore.get(context).setDownloadsWifiOnly(v)
-                        KestrelAtelierStore.updateDownloadExtras { it.copy(wifiOnly = v) }
-                        onUpdate { it.copy(playback = it.playback.copy(downloadsWifiOnly = v)) }
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Concurrent downloads", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(1, 2, 3, 4, 6).forEach { cap ->
-                                AuraChoicePill(
-                                    label = "$cap",
-                                    selected = pb.concurrentDownloads == cap,
-                                    accent = accent,
-                                    onAccent = onAccent,
-                                    onClick = {
-                                        KestrelSystemDeckStore.updateTransferVault { it.copy(parallelQueueCap = cap) }
-                                        onUpdate { it.copy(playback = it.playback.copy(concurrentDownloads = cap)) }
-                                    }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text("Download quality", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("Same as streaming", "1080p", "720p", "480p", "360p").forEach { dq ->
-                                AuraChoicePill(
-                                    label = dq,
-                                    selected = pb.downloadQuality.equals(dq, ignoreCase = true),
-                                    accent = accent,
-                                    onAccent = onAccent,
-                                    onClick = {
-                                        onUpdate { it.copy(playback = it.playback.copy(downloadQuality = dq)) }
-                                    }
-                                )
-                            }
+            KizakuMintGroupCard(palette = palette) {
+                KizakuMintCardHeaderWithArt(
+                    title = "Offline & Privacy",
+                    subtitle = "Wi-Fi guardrails, queue limits & incognito mode",
+                    kind = KizakuIllustrationKind.DOWNLOADS_STACK,
+                    palette = palette
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Wi-Fi only downloads", "Never consume mobile data for downloads", pb.downloadsWifiOnly, { v ->
+                    KestrelStudioConfigStore.get(context).setDownloadsWifiOnly(v)
+                    KestrelAtelierStore.updateDownloadExtras { it.copy(wifiOnly = v) }
+                    onUpdate { it.copy(playback = it.playback.copy(downloadsWifiOnly = v)) }
+                }, palette)
+                KizakuMintDivider(palette)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Concurrent downloads", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1, 2, 3, 4, 6).forEach { cap ->
+                            KizakuMintChoicePill(
+                                label = "$cap",
+                                selected = pb.concurrentDownloads == cap,
+                                palette = palette,
+                                onClick = {
+                                    KestrelSystemDeckStore.updateTransferVault { it.copy(parallelQueueCap = cap) }
+                                    onUpdate { it.copy(playback = it.playback.copy(concurrentDownloads = cap)) }
+                                }
+                            )
                         }
                     }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow("Incognito mode", "Do not record watch history or sync progress", pb.incognitoMode, accent) { v ->
-                        onUpdate { it.copy(playback = it.playback.copy(incognitoMode = v)) }
+                    Spacer(Modifier.height(4.dp))
+                    Text("Download quality", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Same as streaming", "1080p", "720p", "480p", "360p").forEach { dq ->
+                            KizakuMintChoicePill(
+                                label = dq,
+                                selected = pb.downloadQuality.equals(dq, ignoreCase = true),
+                                palette = palette,
+                                onClick = {
+                                    onUpdate { it.copy(playback = it.playback.copy(downloadQuality = dq)) }
+                                }
+                            )
+                        }
                     }
                 }
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow("Incognito mode", "Do not record watch history or sync progress", pb.incognitoMode, { v ->
+                    onUpdate { it.copy(playback = it.playback.copy(incognitoMode = v)) }
+                }, palette)
             }
         }
     }
-
-    AnisuFrostedTopBar(title = "Playback & Player", onBack = onBack, blurSettings = settings.frostedBlur)
 }
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -3594,104 +3654,124 @@ private fun ServerSearchSettingsContent(
     onBack: () -> Unit,
     settingsViewModel: SettingsViewModel
 ) {
+    val palette = rememberKizakuMintSurfaceColors()
     val srv = settingsState.settings
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.canvas)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            SettingsSectionLabel("MULTI-SERVER RESOLUTION")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsToggleRow(
-                        title = "Search all installed extensions",
-                        subtitle = if (srv.searchAllInstalled) {
-                            "Querying every active provider across all ecosystems"
-                        } else {
-                            "Off — only searching the current provider unless families below are enabled"
-                        },
-                        checked = srv.searchAllInstalled,
-                        accent = accent,
-                        onCheckedChange = settingsViewModel::setSearchAllInstalled
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow(
-                        title = "Search every CloudStream",
-                        subtitle = "Include all enabled CloudStream providers",
-                        checked = srv.searchAllInstalled || srv.searchEveryCloudStream,
-                        accent = accent,
-                        onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.CLOUDSTREAM, it) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow(
-                        title = "Search every Nuvio",
-                        subtitle = "Include all enabled Nuvio providers",
-                        checked = srv.searchAllInstalled || srv.searchEveryNuvio,
-                        accent = accent,
-                        onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.NUVIO, it) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow(
-                        title = "Search every Stremio",
-                        subtitle = "Include all enabled Stremio addons",
-                        checked = srv.searchAllInstalled || srv.searchEveryStremio,
-                        accent = accent,
-                        onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.STREMIO, it) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow(
-                        title = "Search every Vega / Zangetsu / SkyStream / Hikari",
-                        subtitle = "Include other JS script ecosystems when searching",
-                        checked = srv.searchAllInstalled || srv.searchEveryVega || srv.searchEveryZangetsu || srv.searchEverySkyStream || srv.searchEveryHikari,
-                        accent = accent,
-                        onCheckedChange = { enabled ->
-                            if (!srv.searchAllInstalled) {
-                                settingsViewModel.setSearchEvery(RepoType.VEGA, enabled)
-                                settingsViewModel.setSearchEvery(RepoType.ZANGETSU, enabled)
-                                settingsViewModel.setSearchEvery(RepoType.SKYSTREAM, enabled)
-                                settingsViewModel.setSearchEvery(RepoType.HIKARI, enabled)
-                            }
+            ModernSettingsTopBar(
+                title = "Server Search",
+                onBack = onBack,
+                isLight = palette.isLight
+            )
+        }
+        item {
+            KizakuIllustratedHeroBanner(
+                title = "Multi-Server Resolution",
+                subtitle = if (srv.searchAllInstalled) {
+                    "Searching every enabled extension across all ecosystems"
+                } else {
+                    "Prioritizing origin provider & selected families"
+                },
+                kind = KizakuIllustrationKind.NET_SHIELD,
+                palette = palette,
+                badgeText = "${srv.globalSearchTimeoutSec}s LIMIT"
+            )
+        }
+        item { KizakuMintSectionHeader("Provider Families", palette) }
+        item {
+            KizakuMintGroupCard(palette = palette) {
+                KizakuMintSwitchRow(
+                    title = "Search all installed extensions",
+                    subtitle = if (srv.searchAllInstalled) {
+                        "Querying every active provider across all ecosystems"
+                    } else {
+                        "Off — only searching the current provider unless families below are enabled"
+                    },
+                    checked = srv.searchAllInstalled,
+                    illustrationKind = KizakuIllustrationKind.EXTENSIONS_BADGES,
+                    palette = palette,
+                    onCheckedChange = settingsViewModel::setSearchAllInstalled
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Search every CloudStream",
+                    subtitle = "Include all enabled CloudStream providers",
+                    checked = srv.searchAllInstalled || srv.searchEveryCloudStream,
+                    palette = palette,
+                    onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.CLOUDSTREAM, it) }
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Search every Nuvio",
+                    subtitle = "Include all enabled Nuvio providers",
+                    checked = srv.searchAllInstalled || srv.searchEveryNuvio,
+                    palette = palette,
+                    onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.NUVIO, it) }
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Search every Stremio",
+                    subtitle = "Include all enabled Stremio addons",
+                    checked = srv.searchAllInstalled || srv.searchEveryStremio,
+                    palette = palette,
+                    onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.STREMIO, it) }
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Search every Vega / Zangetsu / SkyStream / Hikari",
+                    subtitle = "Include other JS script ecosystems when searching",
+                    checked = srv.searchAllInstalled || srv.searchEveryVega || srv.searchEveryZangetsu || srv.searchEverySkyStream || srv.searchEveryHikari,
+                    palette = palette,
+                    onCheckedChange = { enabled ->
+                        if (!srv.searchAllInstalled) {
+                            settingsViewModel.setSearchEvery(RepoType.VEGA, enabled)
+                            settingsViewModel.setSearchEvery(RepoType.ZANGETSU, enabled)
+                            settingsViewModel.setSearchEvery(RepoType.SKYSTREAM, enabled)
+                            settingsViewModel.setSearchEvery(RepoType.HIKARI, enabled)
                         }
+                    }
+                )
+                KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Use same timeout for all providers",
+                    subtitle = "Apply one global timeout limit across extensions",
+                    checked = srv.sameSearchTimeForAll,
+                    palette = palette,
+                    onCheckedChange = settingsViewModel::setSameSearchTimeForAll
+                )
+                KizakuMintDivider(palette)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KizakuMintSliderRow(
+                        title = "Global search timeout",
+                        subtitle = "Wait limit per provider while resolving streams",
+                        valueLabel = "${srv.globalSearchTimeoutSec}s",
+                        value = srv.globalSearchTimeoutSec.toFloat(),
+                        valueRange = 5f..45f,
+                        palette = palette,
+                        onValueChange = { v -> settingsViewModel.setGlobalSearchTimeoutSec(v.roundToInt()) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsToggleRow(
-                        title = "Use same timeout for all providers",
-                        subtitle = "Apply one global timeout limit across extensions",
-                        checked = srv.sameSearchTimeForAll,
-                        accent = accent,
-                        onCheckedChange = settingsViewModel::setSameSearchTimeForAll
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LabeledSliderRow(
-                            title = "Global search timeout",
-                            subtitle = "Wait limit per provider while resolving streams",
-                            valueLabel = "${srv.globalSearchTimeoutSec}s",
-                            value = srv.globalSearchTimeoutSec.toFloat(),
-                            valueRange = 5f..45f,
-                            accent = accent,
-                            onValueChange = { v -> settingsViewModel.setGlobalSearchTimeoutSec(v.roundToInt()) }
-                        )
-                        Text("Start mode", color = KestrelTheme.colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PlaybackStartMode.entries.forEach { mode ->
-                                AuraChoicePill(
-                                    label = mode.displayName,
-                                    selected = srv.playbackStartMode == mode,
-                                    accent = accent,
-                                    onAccent = onAccent,
-                                    onClick = { settingsViewModel.setPlaybackStartMode(mode) }
-                                )
-                            }
+                    Text("Start mode", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlaybackStartMode.entries.forEach { mode ->
+                            KizakuMintChoicePill(
+                                label = mode.displayName,
+                                selected = srv.playbackStartMode == mode,
+                                palette = palette,
+                                onClick = { settingsViewModel.setPlaybackStartMode(mode) }
+                            )
                         }
                     }
                 }
             }
         }
     }
-
-    AnisuFrostedTopBar(title = "Server Search", onBack = onBack, blurSettings = settings.frostedBlur)
 }
 
 /**

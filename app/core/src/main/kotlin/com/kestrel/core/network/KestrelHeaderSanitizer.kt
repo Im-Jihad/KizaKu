@@ -11,23 +11,28 @@ import java.util.Locale
  * (e.g. Cyrillic homoglyph `е` U+0435 inside `User-Agent: ... (KHTML, likе Gecko) ...`
  * which causes OkHttp `headersCheckValue()` to throw `IllegalArgumentException`).
  *
- * Also provides safe Request/Headers helpers and YouTube / `googlevideo.com` client
- * User-Agent alignment so SmartTube and adaptive streams never fail silently or 403.
+ * Also aligns YouTube / `googlevideo.com` client User-Agents with modern 2026 InnerTube
+ * clients (`VISIONOS 1.02`, `ANDROID_VR 1.65.10`, `IOS_PRODUCER 0.147.945`, `IOS 21.26.4`,
+ * `ANDROID 20.10.38`) so SmartTube and adaptive streams never fail silently or HTTP 403.
  */
 object KestrelHeaderSanitizer {
 
     const val CHROME_DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     const val CHROME_MOBILE_UA =
-        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+    const val YT_VISIONOS_UA =
+        "com.google.visionos.youtube/1.02 (Apple Vision Pro; U; visionOS 2.3)"
+    const val YT_IOS_PRODUCER_UA =
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
     const val YT_ANDROID_UA =
-        "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US; Pixel 8; Build/AP2A.240805.005) gzip"
+        "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US; Pixel 8; Build/AP2A.240805.005) gzip"
     const val YT_IOS_UA =
-        "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X; en_US)"
+        "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
     const val YT_ANDROID_VR_UA =
-        "com.google.android.apps.youtube.vr.oculus/1.57.29 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     const val YT_TV_UA =
-        "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+        "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 TV Safari/537.36"
 
     private val HOP_BY_HOP_STRIP = setOf(
         "host",
@@ -59,7 +64,6 @@ object KestrelHeaderSanitizer {
             when {
                 mapped != null -> sb.append(mapped)
                 ch == '\t' || ch.code in 0x20..0x7E -> sb.append(ch)
-                // Control chars, zero-width spaces, and remaining non-ASCII dropped cleanly.
             }
         }
         return sb.toString().replace(Regex("\\s{2,}"), " ").trim()
@@ -168,6 +172,8 @@ object KestrelHeaderSanitizer {
             Uri.parse(url).getQueryParameter("c")?.uppercase(Locale.US)
         }.getOrNull().orEmpty()
         return when {
+            client.startsWith("VISIONOS") -> YT_VISIONOS_UA
+            client.startsWith("IOS_PRODUCER") -> YT_IOS_PRODUCER_UA
             client.startsWith("IOS") -> YT_IOS_UA
             client.startsWith("ANDROID_VR") -> YT_ANDROID_VR_UA
             client.startsWith("ANDROID") -> YT_ANDROID_UA
@@ -178,7 +184,6 @@ object KestrelHeaderSanitizer {
     }
 
     private fun mapHomoglyph(ch: Char): Char? = when (ch) {
-        // Cyrillic lowercase homoglyphs (U+0435 Cyrillic 'е' caused "likе Gecko" OkHttp crash)
         '\u0430' -> 'a'
         '\u0435' -> 'e'
         '\u043E' -> 'o'
@@ -193,7 +198,6 @@ object KestrelHeaderSanitizer {
         '\u043A' -> 'k'
         '\u043C' -> 'm'
         '\u0442' -> 't'
-        // Cyrillic uppercase homoglyphs
         '\u0410' -> 'A'
         '\u0412' -> 'B'
         '\u0415' -> 'E'
@@ -206,7 +210,6 @@ object KestrelHeaderSanitizer {
         '\u0422' -> 'T'
         '\u0425' -> 'X'
         '\u0406' -> 'I'
-        // Greek homoglyphs
         '\u0391' -> 'A'
         '\u0392' -> 'B'
         '\u0395' -> 'E'
@@ -214,7 +217,6 @@ object KestrelHeaderSanitizer {
         '\u03A1' -> 'P'
         '\u03BF' -> 'o'
         '\u03B5' -> 'e'
-        // Typographic whitespace / dashes / quotes / BOM / zero-width
         '\u00A0', '\u2007', '\u202F' -> ' '
         '\u2013', '\u2014', '\u2212' -> '-'
         '\u2018', '\u2019' -> '\''

@@ -843,8 +843,9 @@ fun PlayerScreen(
             positionMs = effectiveResumePos
         }
         lastLoadedSourceKeyRef[0] = currentSourceKey
-        val hasVideoInterceptor = VideoInterceptorRegistry.hasInterceptor(src.id, src.url)
-        val effectiveFallbackMode = if (hasVideoInterceptor) 0 else formatFallbackMode
+        // Always honor formatFallbackMode (1 -> 3 -> 2 -> 4) even when a plugin registered a
+        // VideoInterceptor, so container mismatches from CloudStream plugins still recover!
+        val effectiveFallbackMode = formatFallbackMode
         playerError = null
         isBuffering = true
         val mimeType = when (effectiveFallbackMode) {
@@ -1234,13 +1235,7 @@ fun PlayerScreen(
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
                     generateSequence<Throwable>(error) { it.cause }.take(6).any { it is UnrecognizedInputFormatException }
-                val hasCustomInterceptor = VideoInterceptorRegistry.hasInterceptor(
-                    curSession.selectedSource.id,
-                    curSession.selectedSource.url
-                )
-                if (isFormatMismatch && !hasCustomInterceptor &&
-                    !KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url)
-                ) {
+                if (isFormatMismatch && !KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url)) {
                     val isDeclaredHls = inferStreamMime(curSession.selectedSource) == MimeTypes.APPLICATION_M3U8
                     if (latestFirstFormatError == null) {
                         firstFormatError = formatPlaybackError(error)
@@ -1254,27 +1249,41 @@ fun PlayerScreen(
                             return
                         }
                         1 -> {
-                            // Previously MISSING! Try forced HLS stripping Referer/Origin next.
                             formatFallbackMode = 3
                             playerError = null
                             isBuffering = true
                             return
                         }
                         3 -> {
-                            // Try forced Progressive MP4/MKV/TS sniffing.
                             formatFallbackMode = 2
                             playerError = null
                             isBuffering = true
                             return
                         }
                         2 -> {
-                            // Final fallback: clear MIME completely + strip Referer/Origin for auto-sniff.
                             formatFallbackMode = 4
                             playerError = null
                             isBuffering = true
                             return
                         }
                     }
+                }
+                val isHtmlInsteadOfStream = httpStatusCode == 502
+                if (isHtmlInsteadOfStream) {
+                    val resumeAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    val switched = if (isTvLayout) {
+                        viewModel.tryNextHealthyStreamSourceForTv(resumeAt, fromAutoFailover = true)
+                    } else {
+                        viewModel.tryNextStreamSource(resumeAt, fromAutoFailover = true)
+                    }
+                    if (switched != null) {
+                        playerError = null
+                        isBuffering = true
+                        return
+                    }
+                    isBuffering = false
+                    playerError = "Server returned an HTML block/error page instead of a playable stream. Try another server or Bypass Cloudflare."
+                    return
                 }
                 val isSubtitleCause = generateSequence<Throwable>(error) { it.cause }
                     .take(6)
@@ -2448,8 +2457,11 @@ fun PlayerScreen(
         if (useStylePlayer) {
             val audioOptions = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_AUDIO) }
             val subtitleOptions = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_TEXT) }
+            val videoOptions = remember(currentTracks) { extractVideoTracks(currentTracks) }
             val audioNames = remember(audioOptions) { uniqueTrackLabels(audioOptions) }
             val subtitleNames = remember(subtitleOptions) { uniqueTrackLabels(subtitleOptions) }
+            val videoNames = remember(videoOptions) { uniqueTrackLabels(videoOptions) }
+            val activeVideoLabel = videoNames.getOrNull(videoOptions.indexOfFirst { it.isSelected }) ?: "Auto"
             var isMuted by remember(exoPlayer, session.selectedSource.id) { mutableStateOf(false) }
 
             val seekTo: (Long) -> Unit = { target ->
@@ -2494,10 +2506,21 @@ fun PlayerScreen(
                 activeSkipSegment = activeSkipSegment,
                 upscaleSettings = upscaleState.settings,
                 onUpdateUpscaleSettings = { updated: VideoUpscaleSettings ->
+                    if (updated.upscaleEnabled || updated.anime4kMode != com.kestrel.feature.player.upscale.Anime4KShaderMode.OFF) {
+                        // Allow OpenGL ES 2.0 shader pipeline to mount immediately!
+                        forceSurfaceView = false
+                        glFallback = false
+                    }
                     upscaleStore.updateSettings { updated }
                 },
                 compareBeforeAfter = compareBeforeAfter,
-                onToggleCompare = { compareBeforeAfter = it },
+                onToggleCompare = { enable ->
+                    if (enable) {
+                        forceSurfaceView = false
+                        glFallback = false
+                    }
+                    compareBeforeAfter = enable
+                },
                 compareSplitFraction = compareSplitFraction,
                 onUpdateCompareSplit = { compareSplitFraction = it },
                 videoSurface = videoSurface,
@@ -2560,7 +2583,7 @@ fun PlayerScreen(
                 onSelectSubtitleTrack = { name ->
                     customSubtitleCues = emptyList()
                     customSubtitleLabel = null
-                    val option = subtitleOptions.getOrNull(subtitleNames.indexOf(name))
+                    val option = if (name.isBlank()) null else subtitleOptions.getOrNull(subtitleNames.indexOf(name))
                     val group = option?.let { currentTracks.groups.getOrNull(it.groupIndex) }
                     val builder = exoPlayer.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, option == null || group == null)
@@ -2568,6 +2591,28 @@ fun PlayerScreen(
                         builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
                     }
                     exoPlayer.trackSelectionParameters = builder.build()
+                },
+                onSelectVideoQuality = { label ->
+                    val option = videoOptions.getOrNull(videoNames.indexOf(label))
+                    val group = option?.let { currentTracks.groups.getOrNull(it.groupIndex) }
+                    if (option != null && group != null) {
+                        hasCustomVideoOverride = true
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .clearVideoSizeConstraints()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+                            .build()
+                    }
+                },
+                onResetVideoAuto = {
+                    hasCustomVideoOverride = false
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .clearVideoSizeConstraints()
+                        .build()
                 },
                 onOpenEpisodesSheet = { sheetMode = PlayerSheetMode.MORE },
                 onOpenSourcesSheet = { sheetMode = PlayerSheetMode.SOURCES },
@@ -2589,6 +2634,8 @@ fun PlayerScreen(
                 onHudSpinnerActiveChanged = { hostHandlesBufferingSpinner = it },
                 audioTracks = audioNames,
                 subtitleTracks = subtitleNames,
+                videoTracks = videoNames,
+                activeVideoLabel = activeVideoLabel,
                 internalEngineLabel = internalPlayerEngine.displayName,
                 isBackupEngineActive = internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG,
                 onToggleInternalEngine = switchInternalEngine,
@@ -2622,7 +2669,7 @@ fun PlayerScreen(
                 }
             )
 
-            // Watch Party and AI Dub are not part of the new landscape HUDs, so keep them reachable.
+            // Watch Party and AI Dub stay reachable without overlapping ANY open inspector/drawer
             if (isLandscapeLayout && controlsVisible && !isControlsLocked &&
                 sheetMode == PlayerSheetMode.NONE && !showWatchPartyDrawer && !adaptiveDrawerOpen
             ) {

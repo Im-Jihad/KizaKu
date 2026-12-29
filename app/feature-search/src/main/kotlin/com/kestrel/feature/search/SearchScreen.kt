@@ -1095,41 +1095,31 @@ private fun GenreDiscoveryCard(
     val tint = Color(genre.tintHex)
     Box(
         modifier = modifier
-            .height(106.dp)
+            .height(104.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        tint.copy(alpha = 0.85f),
-                        tint.copy(alpha = 0.45f)
+                        tint.copy(alpha = 0.92f),
+                        tint.copy(alpha = 0.58f)
                     )
                 )
             )
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = genre.name,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 14.dp, top = 12.dp)
-        )
-
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .offset(x = 8.dp, y = 10.dp)
-                .width(74.dp)
-                .aspectRatio(0.78f)
+                .width(68.dp)
+                .aspectRatio(0.76f)
                 .rotate(9f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black.copy(alpha = 0.35f))
+                .background(Color.Black.copy(alpha = 0.32f))
                 .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
         ) {
-            val req = rememberKestrelImageRequest(artworkUrl, emptyMap(), 148, 190)
+            val req = rememberKestrelImageRequest(artworkUrl, emptyMap(), 136, 178)
             if (req != null) {
                 AsyncImage(
                     model = req,
@@ -1139,5 +1129,19 @@ private fun GenreDiscoveryCard(
                 )
             }
         }
+
+        Text(
+            text = genre.name,
+            fontSize = 15.5.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(start = 14.dp, top = 12.dp, end = 66.dp)
+        )
     }
 }
