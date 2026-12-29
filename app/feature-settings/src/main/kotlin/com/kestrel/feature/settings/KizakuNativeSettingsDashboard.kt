@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.settings
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,34 +21,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.DashboardCustomize
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Subtitles
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -60,19 +48,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kestrel.core.designsystem.KizakuIllustrationKind
+import com.kestrel.core.designsystem.KizakuMintIllustration
 import com.kestrel.core.designsystem.KizakuMintPalette
 import com.kestrel.domain.model.AppAppearanceSettings
 import com.kestrel.domain.model.AppThemeMode
 
-/**
- * Main Native KizaKu Settings Dashboard matching Screenshots 1, 3, 4 & 5.
- * Every card opens its real, connected destination in KizaKu's native navigation.
- */
 @Composable
 fun KizakuNativeSettingsDashboard(
     appearance: AppAppearanceSettings,
@@ -96,7 +84,10 @@ fun KizakuNativeSettingsDashboard(
     val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(canvas).statusBarsPadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(canvas)
+            .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -112,43 +103,115 @@ fun KizakuNativeSettingsDashboard(
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Appearance", "Follows device, accent colors", Icons.Outlined.Palette, onOpenAppearance, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Home layout", "Grid, custom feed", Icons.Outlined.GridView, onOpenHomeLayout, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile(
+                    title = "Appearance",
+                    subtitle = "Follows device, accent colors",
+                    kind = KizakuIllustrationKind.APPEARANCE_PHONE,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenAppearance
+                )
+                IllustratedSettingsTile(
+                    title = "Home layout",
+                    subtitle = "Grid, custom feed",
+                    kind = KizakuIllustrationKind.LAYOUT_GRID,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenHomeLayout
+                )
             }
         }
         item {
-            ModernWaveformBannerCard("Playback & player", "No gaps, full screen player", onOpenPlaybackAndPlayer, isLight)
+            ModernWaveformBannerCard(
+                title = "Playback & player",
+                subtitle = "No gaps, full screen player",
+                onClick = onOpenPlaybackAndPlayer,
+                isLight = isLight
+            )
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Music equalizer", "Sound preset, custom bands", Icons.Outlined.GraphicEq, onOpenMusicEqualizer, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("AI Curator", "Smart mixes, recommendations", Icons.Outlined.AutoAwesome, onOpenAiCurator, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile(
+                    title = "Music equalizer",
+                    subtitle = "Sound preset, custom bands",
+                    kind = KizakuIllustrationKind.EQUALIZER_BARS,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenMusicEqualizer
+                )
+                IllustratedSettingsTile(
+                    title = "AI Curator",
+                    subtitle = "Smart mixes, recommendations",
+                    kind = KizakuIllustrationKind.AI_CURATOR_VINYL,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenAiCurator
+                )
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Integrations & accounts", "Connected services, MangaBaka", Icons.Outlined.Hub, onOpenIntegrations, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Debrid & KizaKu Cloud", "Cloud streaming, debrid link", Icons.Outlined.Cloud, onOpenDebridAndCloud, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile(
+                    title = "Integrations & accounts",
+                    subtitle = "Connected services, profiles",
+                    kind = KizakuIllustrationKind.ACCOUNTS_BADGES,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenIntegrations
+                )
+                IllustratedSettingsTile(
+                    title = "Debrid & KizaKu Cloud",
+                    subtitle = "Cloud, Telegram & WWE Hub",
+                    kind = KizakuIllustrationKind.CLOUD_DEBRID,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenDebridAndCloud
+                )
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Extensions & repos", "Add-ons, repositories", Icons.Outlined.Extension, onOpenExtensionsAndRepos, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Content & catalog", "Sources, regional filters", Icons.Outlined.Movie, onOpenContentAndCatalog, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile(
+                    title = "Extensions & repos",
+                    subtitle = "Add-ons, repositories",
+                    kind = KizakuIllustrationKind.EXTENSIONS_BADGES,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenExtensionsAndRepos
+                )
+                IllustratedSettingsTile(
+                    title = "Content & catalog",
+                    subtitle = "Sources, regional filters",
+                    kind = KizakuIllustrationKind.CONTENT_CATALOG,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenContentAndCatalog
+                )
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Downloads", "Offline media, storage", Icons.Outlined.Download, onOpenDownloads, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Net Shield", "Network protection, privacy", Icons.Outlined.Security, onOpenNetShield, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile(
+                    title = "Downloads",
+                    subtitle = "Offline media, storage",
+                    kind = KizakuIllustrationKind.DOWNLOADS_STACK,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenDownloads
+                )
+                IllustratedSettingsTile(
+                    title = "Net Shield",
+                    subtitle = "Network protection, privacy",
+                    kind = KizakuIllustrationKind.NET_SHIELD,
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenNetShield
+                )
             }
         }
     }
 }
 
-/**
- * Redesigned Native Appearance Grid matching Screenshot 1 (all 13 destinations).
- */
 @Composable
 fun KizakuNativeAppearanceGrid(
     appearance: AppAppearanceSettings,
@@ -173,7 +236,10 @@ fun KizakuNativeAppearanceGrid(
     val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(canvas).statusBarsPadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(canvas)
+            .statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -189,49 +255,98 @@ fun KizakuNativeAppearanceGrid(
         }
         item {
             TwoCol {
-                ModernPastelTileCard("App UI Style", "Design style & density", Icons.Outlined.Tune, onOpenAppUiStyle, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Navigation bar", "Bottom bar & gestures", Icons.Outlined.DashboardCustomize, onOpenNavBar, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile("App UI Style", "Design style & density", KizakuIllustrationKind.APP_UI_STYLE, isLight, Modifier.weight(1f), onOpenAppUiStyle)
+                IllustratedSettingsTile("Navigation bar", "Bottom bar & gestures", KizakuIllustrationKind.NAV_BAR_PREVIEW, isLight, Modifier.weight(1f), onOpenNavBar)
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Custom app logo", "Alternative app icon variations", Icons.Outlined.Star, onOpenCustomLogo, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Layout & mode", "Grid, list & viewing modes", Icons.Outlined.GridView, onOpenLayoutMode, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile("Custom app logo", "Alternative icon variations", KizakuIllustrationKind.CUSTOM_LOGO, isLight, Modifier.weight(1f), onOpenCustomLogo)
+                IllustratedSettingsTile("Layout & mode", "Grid, list & viewing modes", KizakuIllustrationKind.LAYOUT_GRID, isLight, Modifier.weight(1f), onOpenLayoutMode)
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Glass & motion", "Blurs, transitions & animations", Icons.Outlined.Layers, onOpenGlassMotion, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Chroma & Sky Studio", "Ambient glow & dynamic gradients", Icons.Outlined.AutoAwesome, onOpenChromaSky, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile("Glass & motion", "Blurs, transitions & animations", KizakuIllustrationKind.GLASS_MOTION, isLight, Modifier.weight(1f), onOpenGlassMotion)
+                IllustratedSettingsTile("Chroma & Sky Studio", "Ambient glow & gradients", KizakuIllustrationKind.CHROMA_WAVE, isLight, Modifier.weight(1f), onOpenChromaSky)
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Dock & Interface Forge", "Floating player & dock", Icons.Outlined.Settings, onOpenDockForge, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Poster Frame Tuner", "Artwork sizing & frame borders", Icons.Outlined.ViewCarousel, onOpenPosterFrameTuner, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile("Dock & Interface Forge", "Floating player & dock", KizakuIllustrationKind.DOCK_FORGE, isLight, Modifier.weight(1f), onOpenDockForge)
+                IllustratedSettingsTile("Poster Frame Tuner", "Artwork sizing & borders", KizakuIllustrationKind.POSTER_FRAMES, isLight, Modifier.weight(1f), onOpenPosterFrameTuner)
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Detail Stage Designer", "Track view & details presentation", Icons.Outlined.SmartDisplay, onOpenDetailStageDesigner, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Player Look", "Full screen & mini player", Icons.Outlined.PlayCircle, onOpenPlayerLook, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile("Detail Stage Designer", "Track view & details stage", KizakuIllustrationKind.DETAIL_STAGE, isLight, Modifier.weight(1f), onOpenDetailStageDesigner)
+                IllustratedSettingsTile("Player Look", "Full screen & mini player", KizakuIllustrationKind.PLAYER_ART, isLight, Modifier.weight(1f), onOpenPlayerLook)
             }
         }
         item {
             TwoCol {
-                ModernPastelTileCard("Subtitles", "Caption styling & font sizes", Icons.Outlined.Subtitles, onOpenSubtitles, isLight, Modifier.weight(1f))
-                ModernPastelTileCard("Language", "App localization & translation", Icons.Outlined.Language, onOpenLanguage, isLight, Modifier.weight(1f))
+                IllustratedSettingsTile("Subtitles", "Caption styling & font sizes", KizakuIllustrationKind.LYRICS_LINES, isLight, Modifier.weight(1f), onOpenSubtitles)
+                IllustratedSettingsTile("Language", "App localization & translation", KizakuIllustrationKind.LANGUAGE_GLOBE, isLight, Modifier.weight(1f), onOpenLanguage)
             }
         }
     }
 }
 
-/**
- * Navigation Bar Customization Page matching Screenshot 4.
- * Provides live Aura Glass Bar preview, shape selector, dimension sliders, and behavior toggles.
- */
 @Composable
-fun KizakuNavigationBarCustomizerPage(
+internal fun IllustratedSettingsTile(
+    title: String,
+    subtitle: String,
+    kind: KizakuIllustrationKind,
+    isLight: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val bg = if (isLight) KizakuMintPalette.LightCard else KizakuMintPalette.DarkCard
+    val ink = if (isLight) KizakuMintPalette.InkPrimary else KizakuMintPalette.DarkInkPrimary
+    val subInk = if (isLight) KizakuMintPalette.InkSecondary else KizakuMintPalette.DarkInkSecondary
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.965f else 1f, spring(stiffness = 500f), label = "ill_tile")
+
+    Box(
+        modifier = modifier
+            .height(142.dp)
+            .scale(scale)
+            .clip(RoundedCornerShape(26.dp))
+            .background(bg)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(14.dp)
+    ) {
+        KizakuMintIllustration(
+            kind = kind,
+            isLight = isLight,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .width(104.dp)
+                .height(74.dp)
+        )
+        Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+            Text(
+                text = title,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                color = subInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun KizakuNavBarCustomizationPage(
     initialShapeIndex: Int = 3,
     initialRoundness: Float = 0.75f,
     initialOpacity: Float = 0.50f,
@@ -241,17 +356,7 @@ fun KizakuNavigationBarCustomizerPage(
     initialBigBoxSlide: Boolean = true,
     initialFrostedSheen: Boolean = true,
     initialHideOnScroll: Boolean = true,
-    onApply: (
-        shapeIdx: Int,
-        roundness: Float,
-        opacity: Float,
-        size: Float,
-        bottomDp: Float,
-        indicatorLine: Boolean,
-        bigBoxSlide: Boolean,
-        frostedSheen: Boolean,
-        hideOnScroll: Boolean
-    ) -> Unit,
+    onApply: (Int, Float, Float, Float, Float, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onBack: () -> Unit
 ) {
     var shapeIdx by rememberSaveable { mutableIntStateOf(initialShapeIndex) }
@@ -263,7 +368,6 @@ fun KizakuNavigationBarCustomizerPage(
     var bigBoxSlide by rememberSaveable { mutableStateOf(initialBigBoxSlide) }
     var frostedSheen by rememberSaveable { mutableStateOf(initialFrostedSheen) }
     var hideOnScroll by rememberSaveable { mutableStateOf(initialHideOnScroll) }
-
     val shapes = listOf("Sharp", "Subtle", "Rounded", "Pill", "Full Pill")
     val previewRadius = when (shapeIdx) {
         0 -> 6.dp
@@ -272,7 +376,6 @@ fun KizakuNavigationBarCustomizerPage(
         3 -> (roundness * 32f).dp
         else -> 36.dp
     }
-
     fun emit() = onApply(shapeIdx, roundness, opacity, barSize, bottomDp, indicatorLine, bigBoxSlide, frostedSheen, hideOnScroll)
 
     LazyColumn(
@@ -283,7 +386,7 @@ fun KizakuNavigationBarCustomizerPage(
         item { ModernSettingsTopBar("Navigation bar", onBack = onBack, isLight = true) }
         item {
             ModernSettingsGroupCard(isLight = true) {
-                Text("AURA GLASS BAR PREVIEW", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkSecondary)
+                Text("AURA GLASS BAR PREVIEW", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkSecondary, modifier = Modifier.padding(horizontal = 16.dp))
                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     Row(
                         modifier = Modifier
@@ -307,8 +410,8 @@ fun KizakuNavigationBarCustomizerPage(
         }
         item {
             ModernSettingsGroupCard(isLight = true) {
-                Text("AURA GLASS BAR SHAPE", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkSecondary)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("AURA GLASS BAR SHAPE", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = KizakuMintPalette.InkSecondary, modifier = Modifier.padding(horizontal = 16.dp))
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(shapes.indices.toList()) { idx ->
                         val active = idx == shapeIdx
                         Box(
@@ -324,27 +427,31 @@ fun KizakuNavigationBarCustomizerPage(
         }
         item {
             ModernSettingsGroupCard(isLight = true) {
-                Text("Bar Dimensions", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
-                MintSlider("Roundness", roundness, 0f..1f, "${(roundness * 100).toInt()}%") { roundness = it; emit() }
-                MintSlider("Glass Opacity", opacity, 0.25f..1f, "${(opacity * 100).toInt()}%") { opacity = it; emit() }
-                MintSlider("Navigation Bar Size", barSize, 0.8f..1.25f, "${(barSize * 100).toInt()}%") { barSize = it; emit() }
-                MintSlider("Bottom Edge Distance", bottomDp, 0f..32f, "${bottomDp.toInt()} dp") { bottomDp = it; emit() }
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bar Dimensions", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
+                    MintSlider("Roundness", roundness, 0f..1f, "${(roundness * 100).toInt()}%") { roundness = it; emit() }
+                    MintSlider("Glass Opacity", opacity, 0.25f..1f, "${(opacity * 100).toInt()}%") { opacity = it; emit() }
+                    MintSlider("Navigation Bar Size", barSize, 0.8f..1.25f, "${(barSize * 100).toInt()}%") { barSize = it; emit() }
+                    MintSlider("Bottom Edge Distance", bottomDp, 0f..32f, "${bottomDp.toInt()} dp") { bottomDp = it; emit() }
+                }
             }
         }
         item {
             ModernSettingsGroupCard(isLight = true) {
-                Text("Behavior & Effects", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
-                MintToggle("Hikari bottom indicator line", "Crisp bottom indicator bar inside dock", indicatorLine) { indicatorLine = it; emit() }
-                MintToggle("Big Box sliding effect", "Elastic rounded-rectangle sliding highlight", bigBoxSlide) { bigBoxSlide = it; emit() }
-                MintToggle("Frosted blur sheen", "Translucent reflection behind floating bar", frostedSheen) { frostedSheen = it; emit() }
-                MintToggle("Hide on scroll down", "Slide floating nav bar away while scrolling", hideOnScroll) { hideOnScroll = it; emit() }
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Behavior & Effects", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KizakuMintPalette.InkPrimary)
+                    MintToggle("Hikari bottom indicator line", "Crisp bottom indicator bar inside dock", indicatorLine) { indicatorLine = it; emit() }
+                    MintToggle("Big Box sliding effect", "Elastic rounded-rectangle sliding highlight", bigBoxSlide) { bigBoxSlide = it; emit() }
+                    MintToggle("Frosted blur sheen", "Translucent reflection behind floating bar", frostedSheen) { frostedSheen = it; emit() }
+                    MintToggle("Hide on scroll down", "Slide floating nav bar away while scrolling", hideOnScroll) { hideOnScroll = it; emit() }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TwoCol(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun TwoCol(content: @Composable RowScope.() -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
@@ -360,7 +467,7 @@ private fun MintSlider(title: String, value: Float, range: ClosedFloatingPointRa
             onValueChange = onChange,
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = Color(0xFFF3EFE8),
+                thumbColor = KizakuMintPalette.ForestAccent,
                 activeTrackColor = KizakuMintPalette.ForestAccent,
                 inactiveTrackColor = KizakuMintPalette.BorderLight
             )

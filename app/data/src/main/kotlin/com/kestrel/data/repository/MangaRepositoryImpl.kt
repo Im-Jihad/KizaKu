@@ -1940,7 +1940,21 @@ class MangaRepositoryImpl @Inject constructor(
                     }
                     MangaPluginKind.ANIYOMI,
                     MangaPluginKind.TSUNDOKU -> {
-                        if (!extensionLoader.isExtensionLoaded(ext.id)) {
+                        val isMiruTimeLua = ext.packageName.startsWith("mirutime.", ignoreCase = true) ||
+                            ext.apkUrl.substringBefore('?').substringBefore('#').endsWith(".lua", ignoreCase = true) ||
+                            ext.localApkPath?.endsWith(".lua", ignoreCase = true) == true
+                        if (isMiruTimeLua) {
+                            // Never pass a MiruTime .lua script into Aniyomi's APK AndroidManifest loader.
+                            val localLua = ext.localApkPath?.let(::File)?.takeIf { it.exists() && it.length() > 8L }
+                            if (localLua == null) {
+                                runCatching { installMiruTimeLua(ext) }
+                                    .onFailure { lastError = it }
+                            } else if (lastError == null) {
+                                lastError = UnsupportedOperationException(
+                                    "${ext.name} is a MiruTime v2 Lua script (.lua). Downloaded safely — add a Lua runtime (org.luaj:luaj-jse) to plugin-host to execute MiruTime Lua sources."
+                                )
+                            }
+                        } else if (!extensionLoader.isExtensionLoaded(ext.id)) {
                             extensionLoader.loadExtension(ext)
                                 .onSuccess { loaded ->
                                     val synced = if (loaded.descriptors.isNotEmpty()) {

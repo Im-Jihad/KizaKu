@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,7 +89,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -182,6 +185,7 @@ fun MusicExperienceScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = rememberMusicMintTokens(settings)
+    MusicStatusBarController(hideStatusBar = settings.hideStatusBar, isLightSurface = !tokens.isDark)
     var selectedTab by rememberSaveable { mutableStateOf(MusicNavTab.HOME) }
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
     var showEditHome by rememberSaveable { mutableStateOf(false) }
@@ -217,9 +221,14 @@ fun MusicExperienceScreen(
                             recentlyPlayed = recentlyPlayed,
                             likedTracks = likedTracks,
                             featuredStations = featuredStations,
+                            currentTrack = currentTrack,
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
                             callbacks = callbacks,
                             onEditHome = { showEditHome = true },
-                            onOpenOnboarding = { showOnboarding = true }
+                            onOpenOnboarding = { showOnboarding = true },
+                            onOpenSearchTab = { selectedTab = MusicNavTab.SEARCH }
                         )
                         MusicNavTab.LIBRARY -> MusicLibraryTab(
                             settings = settings,
@@ -470,11 +479,17 @@ private fun MusicHomeTab(
     recentlyPlayed: List<MusicTrack>,
     likedTracks: List<MusicTrack>,
     featuredStations: List<RadioStation>,
+    currentTrack: MusicTrack?,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
     callbacks: MusicExperienceCallbacks,
     onEditHome: () -> Unit,
-    onOpenOnboarding: () -> Unit
+    onOpenOnboarding: () -> Unit,
+    onOpenSearchTab: () -> Unit
 ) {
     val tokens = LocalMusicMintTokens.current
+    val heroTrack = currentTrack ?: recentlyPlayed.firstOrNull() ?: likedTracks.firstOrNull()
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
             in 5..11 -> "Good morning"
@@ -510,6 +525,27 @@ private fun MusicHomeTab(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickActionPill(Icons.Outlined.BarChart, "Listening statistics", callbacks.onOpenStats)
                 QuickActionPill(Icons.Outlined.CloudQueue, "Equalizer", callbacks.onOpenEqualizer)
+            }
+        }
+
+        if (heroTrack != null) {
+            item(key = "mornye_hero") {
+                val isHeroCurrent = currentTrack?.videoId == heroTrack.videoId
+                MornyeMusicHomeHeroCard(
+                    track = heroTrack,
+                    isPlaying = isHeroCurrent && isPlaying,
+                    positionMs = if (isHeroCurrent) positionMs else 0L,
+                    durationMs = if (isHeroCurrent && durationMs > 0L) durationMs else heroTrack.durationSeconds * 1000L,
+                    onPlayClick = {
+                        if (isHeroCurrent) callbacks.onTogglePlayPause() else callbacks.onPlayTrack(heroTrack)
+                    }
+                )
+            }
+        }
+        item(key = "mornye_moods") {
+            MornyeMoodGenreGrid { mood ->
+                onOpenSearchTab()
+                callbacks.onSearchSubmit(mood, "saavn")
             }
         }
 
@@ -1378,4 +1414,176 @@ private fun formatMs(ms: Long): String {
     val m = totalSec / 60L
     val s = totalSec % 60L
     return "%d:%02d".format(m, s)
+}
+
+@Composable
+private fun MornyeMusicHomeHeroCard(
+    track: MusicTrack,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onPlayClick: () -> Unit
+) {
+    val tokens = LocalMusicMintTokens.current
+    val pulse by animateFloatAsState(
+        targetValue = if (isPlaying) 1.03f else 1f,
+        animationSpec = MusicMotion.pillSpring(tokens.reducedMotion),
+        label = "hero_play_scale"
+    )
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0.12f
+    val remainingSec = ((durationMs - positionMs).coerceAtLeast(0L) / 1000L).toInt()
+    val remText = if (durationMs > 0L) "${remainingSec / 60}:${(remainingSec % 60).toString().padStart(2, '0')} left" else "Tap to play"
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(276.dp)
+            .clickable(onClick = onPlayClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 12.dp, end = 6.dp)
+                .clip(RoundedCornerShape(34.dp))
+                .background(tokens.surfaceElevated)
+        ) {
+            AsyncImage(
+                model = track.thumbnailUrl,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0.25f to Color.Transparent,
+                            0.72f to tokens.background.copy(alpha = 0.65f),
+                            1f to tokens.background.copy(alpha = 0.94f)
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 22.dp, end = 98.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = track.title.uppercase(),
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = tokens.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${track.artist}, $remText",
+                    fontSize = 13.sp,
+                    color = tokens.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(tokens.textPrimary.copy(alpha = 0.16f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(tokens.accent)
+                    )
+                }
+            }
+        }
+        // Signature overlapping 10-point scalloped Play cutout badge
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(86.dp)
+                .scale(pulse)
+                .clip(com.kestrel.core.designsystem.MornyeScallopShape(lobes = 10, depth = 0.085f))
+                .background(tokens.accent)
+                .border(4.dp, tokens.background, com.kestrel.core.designsystem.MornyeScallopShape(lobes = 10, depth = 0.085f))
+                .clickable(onClick = onPlayClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                tint = tokens.onAccent,
+                modifier = Modifier.size(34.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MornyeMoodGenreGrid(onPickMood: (String) -> Unit) {
+    val tokens = LocalMusicMintTokens.current
+    val isLight = !tokens.isDark
+    val moods = if (isLight) {
+        listOf(
+            Triple("Chill", Color(0xFFEAF2EC), Color(0xFFB8CEBF)),
+            Triple("Commute", Color(0xFFE3ECE6), Color(0xFFAEC5B6)),
+            Triple("Energize", Color(0xFFDEE9E1), Color(0xFF9EB8A7)),
+            Triple("Feel good", Color(0xFFEBF2ED), Color(0xFFC1D5C7)),
+            Triple("Focus", Color(0xFFD9E5DD), Color(0xFF90AC99)),
+            Triple("Gaming", Color(0xFFE1EBE4), Color(0xFFA4BCA9)),
+            Triple("Party", Color(0xFFE7F0EA), Color(0xFFB4CBB9)),
+            Triple("Romance", Color(0xFFDBE7DF), Color(0xFF97B2A0))
+        )
+    } else {
+        listOf(
+            Triple("Chill", Color(0xFF1A251F), Color(0xFF33493C)),
+            Triple("Commute", Color(0xFF1E2B24), Color(0xFF3B5445)),
+            Triple("Energize", Color(0xFF18221D), Color(0xFF2F4438)),
+            Triple("Feel good", Color(0xFF202D26), Color(0xFF415C4C)),
+            Triple("Focus", Color(0xFF1C2822), Color(0xFF364D3F)),
+            Triple("Gaming", Color(0xFF19241E), Color(0xFF31473A)),
+            Triple("Party", Color(0xFF1F2C25), Color(0xFF3E5748)),
+            Triple("Romance", Color(0xFF17211C), Color(0xFF2D4236))
+        )
+    }
+    val ink = if (isLight) Color(0xFF152019) else Color(0xFFEDF4EF)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Moods & genres", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
+        moods.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { (label, bg, blob) ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(66.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(bg)
+                            .clickable { onPickMood(label) }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(68.dp)
+                                .padding(top = 6.dp)
+                                .clip(com.kestrel.core.designsystem.MornyeScallopShape(lobes = 7, depth = 0.14f))
+                                .background(blob)
+                        )
+                        Text(
+                            text = label,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ink,
+                            modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

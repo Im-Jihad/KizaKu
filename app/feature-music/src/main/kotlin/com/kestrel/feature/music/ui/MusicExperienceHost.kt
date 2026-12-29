@@ -19,6 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import com.kestrel.feature.music.model.MusicTrack
 import com.kestrel.feature.music.viewmodel.MusicExperienceViewModel
 import com.kestrel.feature.music.viewmodel.MusicViewModel
+import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -45,6 +46,13 @@ fun MusicExperienceHost(
     val radioError by expViewModel.radioError.collectAsStateWithLifecycle()
     val activeRadio by expViewModel.activeRadioStation.collectAsStateWithLifecycle()
     val isRadioPlaying by expViewModel.isRadioPlaying.collectAsStateWithLifecycle()
+
+    // JioSaavn direct provider state
+    val saavnResults by expViewModel.saavnSearchResults.collectAsStateWithLifecycle()
+    val activeDirectTrack by expViewModel.activeDirectTrack.collectAsStateWithLifecycle()
+    val isDirectPlaying by expViewModel.isDirectPlaying.collectAsStateWithLifecycle()
+    val activeProviderId by expViewModel.activeProviderId.collectAsStateWithLifecycle()
+    val isSaavnLoading by expViewModel.isSaavnLoading.collectAsStateWithLifecycle()
 
     val mornyeCatalogue by expViewModel.mornyeCatalogue.collectAsStateWithLifecycle()
     val mornyeInstalled by expViewModel.mornyeInstalled.collectAsStateWithLifecycle()
@@ -121,6 +129,7 @@ fun MusicExperienceHost(
 
     val providerOptions = remember(browseState.echoProviders) {
         buildList<Pair<String?, String>> {
+            add("saavn" to "JioSaavn (320k)")
             add(null to "YouTube Music")
             browseState.echoProviders.forEach { add(it.id to it.name) }
         }
@@ -142,13 +151,42 @@ fun MusicExperienceHost(
         }
     }
 
-    val displayedTrack = radioAsTrack ?: playerState.currentTrack
-    val displayedPlaying = if (radioAsTrack != null) isRadioPlaying else playerState.isPlaying
-    val displayedQuality = if (radioAsTrack != null) {
-        val kbps = activeRadio?.bitrateKbps ?: 0
-        if (kbps > 0) "LIVE ${kbps}k" else "LIVE RADIO"
-    } else {
-        playerState.audioCodecLabel
+    // Poll the direct/radio ExoPlayer position while JioSaavn direct audio is active.
+    var directPositionMs by remember { mutableStateOf(0L) }
+    var directDurationMs by remember { mutableStateOf(0L) }
+    LaunchedEffect(activeDirectTrack?.videoId, isDirectPlaying) {
+        while (true) {
+            directPositionMs = expViewModel.directPositionMs()
+            directDurationMs = expViewModel.directDurationMs()
+            if (activeDirectTrack == null) break
+            delay(500L)
+        }
+    }
+
+    val displayedTrack = radioAsTrack ?: activeDirectTrack ?: playerState.currentTrack
+    val displayedPlaying = when {
+        radioAsTrack != null -> isRadioPlaying
+        activeDirectTrack != null -> isDirectPlaying
+        else -> playerState.isPlaying
+    }
+    val displayedQuality = when {
+        radioAsTrack != null -> {
+            val kbps = activeRadio?.bitrateKbps ?: 0
+            if (kbps > 0) "LIVE ${kbps}k" else "LIVE RADIO"
+        }
+        activeDirectTrack != null -> "JioSaavn 320k"
+        else -> playerState.audioCodecLabel
+    }
+    val displayedPositionMs = when {
+        radioAsTrack != null -> 0L
+        activeDirectTrack != null -> directPositionMs
+        else -> playerState.positionMs
+    }
+    val displayedDurationMs = when {
+        radioAsTrack != null -> 0L
+        activeDirectTrack != null -> directDurationMs.takeIf { it > 0L }
+            ?: ((activeDirectTrack?.durationSeconds ?: 0) * 1000L)
+        else -> playerState.durationMs
     }
 
     val callbacks = remember(musicViewModel, expViewModel, onOpenStudioEqualizer) {
@@ -173,12 +211,28 @@ fun MusicExperienceHost(
             },
             onPlayTrack = { track ->
                 expViewModel.stopRadio()
-                musicViewModel.playTrack(track, openPlayer = false)
+                if (track.videoId.startsWith("saavn_url:")) {
+                    expViewModel.playDirectSaavnTrack(track) {
+                        if (musicViewModel.playerState.value.isPlaying) {
+                            musicViewModel.playbackController.togglePlayPause()
+                        }
+                    }
+                } else {
+                    musicViewModel.playTrack(track, openPlayer = false)
+                }
             },
             onPlayQueue = { queue, startIndex ->
                 expViewModel.stopRadio()
                 val first = queue.getOrNull(startIndex) ?: return@MusicExperienceCallbacks
-                musicViewModel.playTrack(first, queue = queue, openPlayer = false)
+                if (first.videoId.startsWith("saavn_url:")) {
+                    expViewModel.playDirectSaavnTrack(first) {
+                        if (musicViewModel.playerState.value.isPlaying) {
+                            musicViewModel.playbackController.togglePlayPause()
+                        }
+                    }
+                } else {
+                    musicViewModel.playTrack(first, queue = queue, openPlayer = false)
+                }
             },
             onOpenCollection = { card ->
                 musicViewModel.onCardClick(card, emptyList())
@@ -194,12 +248,19 @@ fun MusicExperienceHost(
             onSelectRadioGenre = expViewModel::selectRadioGenre,
             onSelectRadioCountry = expViewModel::selectRadioCountry,
             onSearchSubmit = { query, providerId ->
-                musicViewModel.selectEchoProvider(providerId)
-                musicViewModel.onSearchQueryChanged(query)
-                musicViewModel.submitSearch()
+                expViewModel.selectProvider(providerId)
+                if (providerId == "saavn") {
+                    expViewModel.searchSaavn(query)
+                } else {
+                    musicViewModel.selectEchoProvider(providerId)
+                    musicViewModel.onSearchQueryChanged(query)
+                    musicViewModel.submitSearch()
+                }
             },
             onToggleLikeTrack = { track ->
-                if (musicViewModel.playerState.value.currentTrack?.videoId == track.videoId) {
+                if (track.videoId.startsWith("saavn_url:")) {
+                    musicViewModel.showToast("JioSaavn tracks are direct streams and do not use the YouTube Music library")
+                } else if (musicViewModel.playerState.value.currentTrack?.videoId == track.videoId) {
                     musicViewModel.playbackController.toggleCurrentTrackLike()
                 } else {
                     musicViewModel.playTrack(track)
@@ -207,10 +268,16 @@ fun MusicExperienceHost(
                 }
             },
             onDownloadTrack = { track ->
-                musicViewModel.downloadTrack(track)
+                if (track.videoId.startsWith("saavn_url:")) {
+                    musicViewModel.showToast("Direct JioSaavn 320k streams cannot be downloaded offline")
+                } else {
+                    musicViewModel.downloadTrack(track)
+                }
             },
             onTogglePlayPause = {
-                if (expViewModel.activeRadioStation.value != null) {
+                if (expViewModel.activeRadioStation.value != null ||
+                    expViewModel.activeDirectTrack.value != null
+                ) {
                     expViewModel.toggleRadioPlayPause()
                 } else {
                     musicViewModel.playbackController.togglePlayPause()
@@ -225,8 +292,10 @@ fun MusicExperienceHost(
                 musicViewModel.playbackController.skipPrevious()
             },
             onSeekTo = { ms ->
-                if (expViewModel.activeRadioStation.value == null) {
-                    musicViewModel.playbackController.seekTo(ms)
+                when {
+                    expViewModel.activeRadioStation.value != null -> Unit
+                    expViewModel.activeDirectTrack.value != null -> expViewModel.seekDirectMs(ms)
+                    else -> musicViewModel.playbackController.seekTo(ms)
                 }
             },
             onToggleShuffle = { musicViewModel.playbackController.toggleShuffle() },
@@ -254,11 +323,11 @@ fun MusicExperienceHost(
         recentlyPlayed = browseState.recentTracks,
         likedTracks = browseState.likedTracks,
         downloadedTracks = browseState.downloadedTracks,
-        searchResults = flatSearchResults,
+        searchResults = if (activeProviderId == "saavn") saavnResults else flatSearchResults,
         searchQuery = browseState.searchQuery,
-        isSearching = browseState.isSearching,
+        isSearching = if (activeProviderId == "saavn") isSaavnLoading else browseState.isSearching,
         providerOptions = providerOptions,
-        selectedProviderId = browseState.selectedEchoProviderId,
+        selectedProviderId = activeProviderId ?: browseState.selectedEchoProviderId,
         featuredStations = featuredStations,
         popularStations = popularStations,
         favouriteStations = favouriteStations,
@@ -272,8 +341,8 @@ fun MusicExperienceHost(
         mornyeError = mornyeError,
         currentTrack = displayedTrack,
         isPlaying = displayedPlaying,
-        positionMs = if (radioAsTrack != null) 0L else playerState.positionMs,
-        durationMs = if (radioAsTrack != null) 0L else playerState.durationMs,
+        positionMs = displayedPositionMs,
+        durationMs = displayedDurationMs,
         shuffleEnabled = playerState.shuffleEnabled,
         qualityBadge = displayedQuality,
         activeDetail = browseState.activeDetail,

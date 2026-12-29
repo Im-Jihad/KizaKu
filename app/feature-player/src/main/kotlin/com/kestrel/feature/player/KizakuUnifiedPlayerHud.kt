@@ -665,20 +665,26 @@ fun KizakuSourcesFilterSheet(
     onSelectSource: (StreamSource) -> Unit,
     onClose: () -> Unit
 ) {
-    val colors = KestrelTheme.colors
+    val hudTextPrimary = Color(0xFFF3F6F4)
+    val hudTextSecondary = Color(0xFFB5C0B9)
+    val hudSurface = Color(0xFF2B313A)
+    val hudSurfaceActive = Color(0xFF264033)
+    val hudAccent = Color(0xFF9AC6AA)
+    val hudOnAccent = Color(0xFF102017)
+    val hudBorder = Color.White.copy(alpha = 0.14f)
+
     val providers = remember(sources) { listOf("All") + sources.map { it.providerName }.distinct() }
     var filterProvider by remember { mutableStateOf("All") }
     val filtered = remember(sources, filterProvider) {
         if (filterProvider == "All") sources else sources.filter { it.providerName == filterProvider }
     }
-
     Column(
         modifier = Modifier
             .fillMaxHeight()
             .width(400.dp)
             .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
-            .background(Color(0xFF252930).copy(alpha = 0.94f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .background(Color(0xFF1C2026).copy(alpha = 0.96f))
+            .border(1.dp, hudBorder, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
             .navigationBarsPadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -688,23 +694,31 @@ fun KizakuSourcesFilterSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Stream Sources (${filtered.size})", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                "Stream Sources (${filtered.size})",
+                color = hudTextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
             HudCircleButton(Icons.Outlined.Close, "Close", onClose, sizeDp = 34)
         }
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(providers, key = { idx, prov -> "$idx:$prov" }) { _, prov ->
                 val active = filterProvider == prov
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (active) colors.accent else colors.surfaceLow)
-                        .border(1.dp, if (active) colors.accent else colors.borderSubtle, CircleShape)
+                        .background(if (active) hudAccent else hudSurface)
+                        .border(1.dp, if (active) hudAccent else hudBorder, CircleShape)
                         .clickable { filterProvider = prov }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Text(prov, color = if (active) colors.onAccent else colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        prov,
+                        color = if (active) hudOnAccent else hudTextPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -719,24 +733,32 @@ fun KizakuSourcesFilterSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (active) colors.accentDim else colors.surfaceLow)
-                        .border(1.dp, if (active) colors.accent else colors.borderSubtle, RoundedCornerShape(14.dp))
+                        .background(if (active) hudSurfaceActive else hudSurface)
+                        .border(1.dp, if (active) hudAccent else hudBorder, RoundedCornerShape(14.dp))
                         .clickable { onSelectSource(src) }
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("${src.providerName} • ${src.extractorName}", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        Text("${src.qualityLabel} • ${src.format.name} • ${src.languageTag ?: "Original"}", color = colors.textSecondary, fontSize = 11.5.sp)
+                        Text(
+                            "${src.providerName} • ${src.extractorName}",
+                            color = hudTextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "${src.qualityLabel} • ${src.format.name} • ${src.languageTag ?: "Original"}",
+                            color = hudTextSecondary,
+                            fontSize = 11.5.sp
+                        )
                     }
-                    if (active) HudBadge("Playing", colors.accent, colors.onAccent)
+                    if (active) HudBadge("Playing", hudAccent, hudOnAccent)
                 }
             }
         }
     }
 }
-
 @Composable
 private fun HudCircleButton(
     icon: ImageVector,

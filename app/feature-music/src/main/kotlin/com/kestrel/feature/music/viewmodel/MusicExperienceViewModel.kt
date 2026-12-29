@@ -17,15 +17,18 @@ import com.kestrel.feature.music.data.MornyeExtensionRepository
 import com.kestrel.feature.music.data.MusicExperienceStore
 import com.kestrel.feature.music.model.InstalledMornyeExtension
 import com.kestrel.feature.music.model.MornyeRegistryExtension
+import com.kestrel.feature.music.model.MusicCardItem
 import com.kestrel.feature.music.model.MusicHomeSectionConfig
 import com.kestrel.feature.music.model.MusicHomeSectionType
 import com.kestrel.feature.music.model.MusicListeningStatsSummary
 import com.kestrel.feature.music.model.MusicOnboardingState
 import com.kestrel.feature.music.model.MusicSettingsState
+import com.kestrel.feature.music.model.MusicTrack
 import com.kestrel.feature.music.model.RadioStation
 import com.kestrel.feature.music.player.EqualizerPreset
 import com.kestrel.feature.music.player.EqualizerState
 import com.kestrel.feature.music.player.MusicAudioEffectsEngine
+import com.kestrel.feature.music.remote.JioSaavnMusicClient
 import com.kestrel.feature.music.remote.RadioBrowserClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -39,10 +42,11 @@ import javax.inject.Inject
 
 /**
  * Live Hilt ViewModel backing MusicExperienceScreen, MusicSettingsHubScreen, and MusicEqualizerScreen:
+ * - Zero-key JioSaavn 320kbps AAC search, featured mixes, artists, and direct ExoPlayer playback
  * - Persisted Music Settings, Onboarding, Edit Home order/visibility, Radio favourites, listening stats
  * - Live Radio Browser stations/genres/countries + real ExoPlayer radio playback
  * - Live Mornye Official Extension Registry sync, SHA-256 download, safe inspection & enable/uninstall
- * - Live AudioFX Equalizer engine bound to both the radio player and MusicPlaybackController session
+ * - Live AudioFX Equalizer engine bound to both the direct/radio player and MusicPlaybackController session
  */
 @OptIn(UnstableApi::class)
 @HiltViewModel
@@ -51,6 +55,7 @@ class MusicExperienceViewModel @Inject constructor(
     private val store: MusicExperienceStore,
     private val mornyeRepo: MornyeExtensionRepository,
     private val radioClient: RadioBrowserClient,
+    private val jioSaavnClient: JioSaavnMusicClient,
     val audioEffectsEngine: MusicAudioEffectsEngine
 ) : ViewModel() {
 
@@ -65,6 +70,28 @@ class MusicExperienceViewModel @Inject constructor(
     val mornyeError: StateFlow<String?> = mornyeRepo.lastError
 
     val eqState: StateFlow<EqualizerState> = audioEffectsEngine.state
+
+    // JioSaavn direct provider state
+    private val _activeProviderId = MutableStateFlow<String?>("saavn")
+    val activeProviderId: StateFlow<String?> = _activeProviderId.asStateFlow()
+
+    private val _saavnSearchResults = MutableStateFlow<List<MusicCardItem>>(emptyList())
+    val saavnSearchResults: StateFlow<List<MusicCardItem>> = _saavnSearchResults.asStateFlow()
+
+    private val _saavnFeaturedMixes = MutableStateFlow<List<MusicCardItem>>(emptyList())
+    val saavnFeaturedMixes: StateFlow<List<MusicCardItem>> = _saavnFeaturedMixes.asStateFlow()
+
+    private val _saavnTopArtists = MutableStateFlow<List<MusicCardItem>>(emptyList())
+    val saavnTopArtists: StateFlow<List<MusicCardItem>> = _saavnTopArtists.asStateFlow()
+
+    private val _isSaavnLoading = MutableStateFlow(false)
+    val isSaavnLoading: StateFlow<Boolean> = _isSaavnLoading.asStateFlow()
+
+    private val _activeDirectTrack = MutableStateFlow<MusicTrack?>(null)
+    val activeDirectTrack: StateFlow<MusicTrack?> = _activeDirectTrack.asStateFlow()
+
+    private val _isDirectPlaying = MutableStateFlow(false)
+    val isDirectPlaying: StateFlow<Boolean> = _isDirectPlaying.asStateFlow()
 
     private val _featuredStations = MutableStateFlow<List<RadioStation>>(emptyList())
     val featuredStations: StateFlow<List<RadioStation>> = _featuredStations.asStateFlow()
@@ -108,11 +135,76 @@ class MusicExperienceViewModel @Inject constructor(
     private val _statusToast = MutableStateFlow<String?>(null)
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
-    private var radioPlayer: ExoPlayer? = null
+    private var directAudioPlayer: ExoPlayer? = null
 
     init {
         refreshRadioHome()
+        refreshSaavnHome()
         refreshCacheAndStats()
+    }
+
+    fun selectProvider(providerId: String?) {
+        _activeProviderId.value = providerId
+    }
+
+    fun refreshSaavnHome(mood: String = "trending") {
+        viewModelScope.launch {
+            _isSaavnLoading.value = true
+            jioSaavnClient.fetchFeaturedMixes(mood)
+                .onSuccess { res ->
+                    _saavnFeaturedMixes.value = res.cards
+                    _saavnTopArtists.value = res.artists
+                }
+                .onFailure { err ->
+                    _statusToast.value = err.message ?: "Could not load JioSaavn mixes"
+                }
+            _isSaavnLoading.value = false
+        }
+    }
+
+    fun searchSaavn(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            _isSaavnLoading.value = true
+            jioSaavnClient.searchSongs(clean, limit = 25)
+                .onSuccess { res ->
+                    _saavnSearchResults.value = res.cards
+                    if (res.artists.isNotEmpty()) _saavnTopArtists.value = res.artists
+                    if (res.cards.isEmpty()) _statusToast.value = "No JioSaavn songs found for \"$clean\""
+                }
+                .onFailure { err ->
+                    _statusToast.value = err.message ?: "JioSaavn search failed"
+                }
+            _isSaavnLoading.value = false
+        }
+    }
+
+    fun playDirectSaavnTrack(track: MusicTrack, onPauseMusicTrack: () -> Unit) {
+        val rawUrl = track.videoId.removePrefix("saavn_url:").trim()
+        if (!rawUrl.startsWith("http", ignoreCase = true)) {
+            _statusToast.value = "Direct audio URL unavailable for ${track.title}"
+            return
+        }
+        onPauseMusicTrack()
+        _activeRadioStation.value = null
+        _isRadioPlaying.value = false
+        _activeDirectTrack.value = track
+        val player = ensureDirectPlayer()
+        val item = MediaItem.Builder()
+            .setMediaId(track.videoId)
+            .setUri(Uri.parse(rawUrl))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setArtworkUri(track.thumbnailUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+                    .build()
+            )
+            .build()
+        player.setMediaItem(item)
+        player.prepare()
+        player.playWhenReady = true
     }
 
     fun dismissStatusToast() {
@@ -161,18 +253,18 @@ class MusicExperienceViewModel @Inject constructor(
     }
 
     fun clearAllCache() {
-        viewModelScope.launch(Dispatchers.IO) {
-            store.clearAllCaches()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.clearAllCaches() }
             refreshCacheAndStats()
-            _statusToast.value = "Music cache cleared"
+            _statusToast.value = "All music cache cleared"
         }
     }
 
     fun clearCoverCache() {
-        viewModelScope.launch(Dispatchers.IO) {
-            store.clearCoverCache()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.clearCoverCache() }
             refreshCacheAndStats()
-            _statusToast.value = "Cover artwork cache cleared"
+            _statusToast.value = "Cover cache cleared"
         }
     }
 
@@ -243,9 +335,11 @@ class MusicExperienceViewModel @Inject constructor(
 
     fun playRadioStation(station: RadioStation, onPauseMusicTrack: () -> Unit) {
         onPauseMusicTrack()
+        _activeDirectTrack.value = null
+        _isDirectPlaying.value = false
         store.recordStationPlayed(station)
         _activeRadioStation.value = station
-        val player = ensureRadioPlayer()
+        val player = ensureDirectPlayer()
         val item = MediaItem.Builder()
             .setMediaId("radio:${station.stationUuid}")
             .setUri(Uri.parse(station.streamUrl))
@@ -263,7 +357,7 @@ class MusicExperienceViewModel @Inject constructor(
     }
 
     fun toggleRadioPlayPause() {
-        val p = radioPlayer ?: return
+        val p = directAudioPlayer ?: return
         if (p.isPlaying) {
             p.pause()
         } else {
@@ -272,10 +366,19 @@ class MusicExperienceViewModel @Inject constructor(
     }
 
     fun stopRadio() {
-        radioPlayer?.stop()
+        directAudioPlayer?.stop()
         _isRadioPlaying.value = false
         _activeRadioStation.value = null
+        _isDirectPlaying.value = false
+        _activeDirectTrack.value = null
     }
+
+    fun seekDirectMs(positionMs: Long) {
+        directAudioPlayer?.seekTo(positionMs)
+    }
+
+    fun directPositionMs(): Long = directAudioPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    fun directDurationMs(): Long = directAudioPlayer?.duration?.takeIf { it > 0L } ?: 0L
 
     fun refreshMornyeRegistry() {
         viewModelScope.launch {
@@ -332,8 +435,8 @@ class MusicExperienceViewModel @Inject constructor(
         }
     }
 
-    private fun ensureRadioPlayer(): ExoPlayer {
-        radioPlayer?.let { return it }
+    private fun ensureDirectPlayer(): ExoPlayer {
+        directAudioPlayer?.let { return it }
         val attrs = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .setUsage(C.USAGE_MEDIA)
@@ -346,7 +449,11 @@ class MusicExperienceViewModel @Inject constructor(
             .apply {
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        _isRadioPlaying.value = isPlaying
+                        if (_activeRadioStation.value != null) {
+                            _isRadioPlaying.value = isPlaying
+                        } else if (_activeDirectTrack.value != null) {
+                            _isDirectPlaying.value = isPlaying
+                        }
                     }
 
                     override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -354,12 +461,12 @@ class MusicExperienceViewModel @Inject constructor(
                     }
                 })
             }
-            .also { radioPlayer = it }
+            .also { directAudioPlayer = it }
     }
 
     override fun onCleared() {
-        runCatching { radioPlayer?.release() }
-        radioPlayer = null
+        runCatching { directAudioPlayer?.release() }
+        directAudioPlayer = null
         super.onCleared()
     }
 

@@ -418,15 +418,41 @@ object KestrelFastPlaybackHelper {
         val audioUrl = source.companionAudioUrl?.trim()?.takeIf { it.isNotBlank() }
         return if (audioUrl != null && (audioUrl.startsWith("http", true) || KestrelDecoderCompat.isLocalSource(audioUrl))) {
             val audioDsFactory = createCompanionAudioDataSourceFactory(context, baseClient, audioUrl, source)
-            val audioSource = ProgressiveMediaSource.Factory(audioDsFactory, extractorsFactory)
-                .setLoadErrorHandlingPolicy(errorPolicy)
-                .createMediaSource(MediaItem.fromUri(KestrelDecoderCompat.normalizePlaybackUri(audioUrl)))
-            MergingMediaSource(videoSource, audioSource)
+            val audioUri = KestrelDecoderCompat.normalizePlaybackUri(audioUrl)
+            val audioLower = audioUrl.lowercase(Locale.US)
+            val audioSource: MediaSource = when {
+                ".m3u8" in audioLower ||
+                    "/hls_variant/" in audioLower ||
+                    "/hls_playlist/" in audioLower ||
+                    "manifest/hls" in audioLower ||
+                    "itag=233" in audioLower ||
+                    "itag=234" in audioLower -> HlsMediaSource.Factory(audioDsFactory)
+                    .setAllowChunklessPreparation(false)
+                    .setLoadErrorHandlingPolicy(errorPolicy)
+                    .createMediaSource(
+                        MediaItem.Builder().setUri(audioUri).setMimeType(MimeTypes.APPLICATION_M3U8).build()
+                    )
+
+                ".mpd" in audioLower || "/dash/" in audioLower -> DashMediaSource.Factory(audioDsFactory)
+                    .setLoadErrorHandlingPolicy(errorPolicy)
+                    .createMediaSource(
+                        MediaItem.Builder().setUri(audioUri).setMimeType(MimeTypes.APPLICATION_MPD).build()
+                    )
+
+                else -> ProgressiveMediaSource.Factory(audioDsFactory, extractorsFactory)
+                    .setLoadErrorHandlingPolicy(errorPolicy)
+                    .createMediaSource(MediaItem.fromUri(audioUri))
+            }
+            MergingMediaSource(
+                /* adjustPeriodTimeOffsets = */ true,
+                /* clipDurations = */ false,
+                videoSource,
+                audioSource
+            )
         } else {
             videoSource
         }
     }
-
     fun hotSwapSource(
         player: ExoPlayer,
         context: Context,

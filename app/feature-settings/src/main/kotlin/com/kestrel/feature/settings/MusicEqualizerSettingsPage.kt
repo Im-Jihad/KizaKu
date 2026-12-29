@@ -57,6 +57,7 @@ import com.kestrel.core.designsystem.AnisuFrostedCard
 import com.kestrel.core.designsystem.AnisuFrostedTopBar
 import com.kestrel.core.designsystem.AuraSectionLabel
 import com.kestrel.core.designsystem.KestrelAmbientWallpaper
+import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.KestrelThemeIconTile
 import com.kestrel.core.designsystem.KestrelThemeSwitch
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
@@ -528,10 +529,13 @@ private fun PresetButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val colors = KestrelTheme.colors
+    val unselectedBg = if (colors.isLightTheme) Color(0xFFE5EEE8) else Color.White.copy(alpha = 0.08f)
+    val unselectedInk = if (colors.isLightTheme) Color(0xFF16201A) else Color.White
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) accent else Color.White.copy(alpha = 0.08f))
+            .background(if (selected) accent else unselectedBg)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
@@ -540,7 +544,7 @@ private fun PresetButton(
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) onAccent else Color.White
+            color = if (selected) onAccent else unselectedInk
         )
     }
 }

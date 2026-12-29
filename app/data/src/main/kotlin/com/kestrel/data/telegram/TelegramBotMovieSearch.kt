@@ -225,6 +225,41 @@ class TelegramBotMovieSearch @Inject constructor(
         }
     }
 
+    /**
+     * Reads recent videos/documents/links sent directly to your bot or posted to any
+     * channel where your bot is an Admin (NO fake sendMessage self-echo loop).
+     * Pass [customApiBaseUrl] if you run a self-hosted telegram-bot-api / WebStream proxy
+     * to unlock files larger than Telegram's 20 MB hosted Bot API limit.
+     */
+    suspend fun fetchBotInboxUpdates(
+        botToken: String,
+        chatIdFilter: String = "",
+        query: String = "",
+        customApiBaseUrl: String = ""
+    ): Result<List<TelegramMovieResult>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = botToken.trim()
+            if (token.isEmpty()) throw IOException("Enter your BotFather token first.")
+            val apiBase = customApiBaseUrl.trim().trimEnd('/').ifBlank { "https://api.telegram.org" }
+            val botInfo = validateBotToken(token)
+            if (!botInfo.valid) throw IOException(botInfo.error ?: "Invalid BotFather token.")
+
+            val req = Request.Builder()
+                .url("$apiBase/bot$token/getUpdates?limit=100&timeout=0")
+                .header("User-Agent", KestrelHeaderSanitizer.CHROME_MOBILE_UA)
+                .build()
+            val raw = okHttpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val desc = runCatching { JSONObject(body).optString("description") }.getOrDefault("")
+                    throw IOException("Telegram getUpdates HTTP ${resp.code}${if (desc.isNotBlank()) ": $desc" else ""}")
+                }
+                body
+            }
+            parseUpdates(raw, query.trim(), chatIdFilter.trim(), botInfo.username)
+        }
+    }
+
     suspend fun searchViaBot(
         botToken: String,
         chatId: String,
