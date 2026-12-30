@@ -152,17 +152,10 @@ fun AtelierConfigurableNavBar(
         return
     }
 
-    // Floating liquid glass pill (Aura Glass, Always Compact, Always Expanded, Adaptive, or Hikari)
-    val useFloatingLiquidGlass = (navBarStyle == NavBarStyleMode.ALWAYS_COMPACT ||
-        navBarStyle == NavBarStyleMode.ALWAYS_EXPANDED ||
-        navBarStyle == NavBarStyleMode.ADAPTIVE ||
-        dock.navBarPreset == AtelierNavBarPreset.AURA_GLASS) &&
-        dock.navBarPreset != AtelierNavBarPreset.ZANGETSU
+    // Always use the unified frosted liquid glass sliding capsule bar (matching reference image & video)
+    val useFloatingLiquidGlass = true
 
-    if (useFloatingLiquidGlass &&
-        dock.navBarPreset != AtelierNavBarPreset.DYNAMIC_CAPSULE &&
-        dock.navBarPreset != AtelierNavBarPreset.EDGE_DOCK
-    ) {
+    if (useFloatingLiquidGlass) {
         val mappedTabs = remember(tabs) {
             tabs.map { AnisuNavTab(route = it.name.lowercase(), label = it.displayLabel, icon = it.iconVector()) }
         }

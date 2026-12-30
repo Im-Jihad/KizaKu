@@ -577,17 +577,11 @@ fun AnisuFloatingGlassNavBar(
     )
 
     val barScale = navSettings.barScale.coerceIn(0.75f, 1.35f)
-    val barHeightDp = (64f * barScale).dp
-    val iconSizeDp = (23f * barScale).dp
-    val cornerDp = (navSettings.roundnessPercent.coerceIn(0, 100) / 100f * 32f * barScale).dp
-    val containerShape = RoundedCornerShape(cornerDp)
-    val isBigBox = navSettings.bigBoxSlidingIndicator
-    val indicatorCornerDp = if (isBigBox) {
-        (22f * barScale).dp
-    } else {
-        (cornerDp.value * 0.85f).dp
-    }
-    val indicatorShape = RoundedCornerShape(indicatorCornerDp)
+    val barHeightDp = (66f * barScale).dp
+    val iconSizeDp = (22f * barScale).dp
+    val containerShape = CircleShape
+    val isBigBox = true
+    val indicatorShape = CircleShape
 
     val containerAlpha = (navSettings.opacityPercent.coerceIn(22, 92) / 100f) * 0.76f
     val sheenAlpha = (blurSettings.topSpecularSheenPercent.coerceIn(6, 40) / 100f)
@@ -696,29 +690,17 @@ fun AnisuFloatingGlassNavBar(
                     .clip(containerShape)
                     .background(
                         Brush.verticalGradient(
-                            colors = when {
-                                isHikariStyle -> listOf(
-                                    Color(0xFF1A1F2B).copy(alpha = (containerAlpha + 0.30f).coerceAtMost(0.95f)),
-                                    Color(0xFF0E1118).copy(alpha = (containerAlpha + 0.36f).coerceAtMost(0.98f))
+                            colors = if (isLightTheme) {
+                                listOf(
+                                    Color(0xFFFFFFFF).copy(alpha = 0.82f),
+                                    Color(0xFFF1F5F9).copy(alpha = 0.78f)
                                 )
-                                isLightTheme -> listOf(
-                                    Color(0xFFFFFFFF).copy(alpha = (containerAlpha + 0.28f).coerceAtMost(0.96f)),
-                                    Color(0xFFF1F5F9).copy(alpha = (containerAlpha + 0.34f).coerceAtMost(0.98f))
-                                )
-                                else -> listOf(
-                                    Color(0xFF212632).copy(alpha = (containerAlpha + 0.14f).coerceAtMost(0.86f)),
-                                    Color(0xFF0E1117).copy(alpha = (containerAlpha + 0.26f).coerceAtMost(0.94f))
+                            } else {
+                                listOf(
+                                    Color(0xB8282C34),
+                                    Color(0xCC12151B)
                                 )
                             }
-                        )
-                    )
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = sheenAlpha * 2.4f + 0.09f),
-                                0.38f to accentColor.copy(alpha = 0.07f),
-                                1.0f to Color.Transparent
-                            )
                         )
                     )
                     .border(
@@ -726,15 +708,14 @@ fun AnisuFloatingGlassNavBar(
                         brush = Brush.verticalGradient(
                             colors = if (isLightTheme) {
                                 listOf(
-                                    Color(0xFF0F172A).copy(alpha = 0.14f),
-                                    accentColor.copy(alpha = 0.22f),
-                                    Color(0xFF0F172A).copy(alpha = 0.10f)
+                                    Color(0xFF0F172A).copy(alpha = 0.16f),
+                                    Color(0xFF0F172A).copy(alpha = 0.08f)
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = rimAlpha * 2.0f + 0.15f),
-                                    accentColor.copy(alpha = 0.24f),
-                                    Color.White.copy(alpha = rimAlpha * 0.65f)
+                                    Color.White.copy(alpha = 0.44f),
+                                    Color.White.copy(alpha = 0.18f),
+                                    Color.White.copy(alpha = 0.30f)
                                 )
                             }
                         ),
@@ -831,46 +812,49 @@ fun AnisuFloatingGlassNavBar(
                             clip = false
                         }
                         .clip(indicatorShape)
-                        // Translucent frosted liquid glass body
+                        // Frosted liquid glass sliding capsule bubble (matches reference video & image)
                         .background(
                             Brush.verticalGradient(
-                                colorStops = if (isLightTheme && !isHikariStyle) {
+                                colorStops = if (isLightTheme) {
                                     arrayOf(
-                                        0.0f to accentColor.copy(alpha = 0.14f + 0.08f * expandProgress),
-                                        0.5f to accentColor.copy(alpha = 0.20f + 0.08f * expandProgress),
-                                        1.0f to secondaryAccent.copy(alpha = 0.12f)
+                                        0.0f to Color.Black.copy(alpha = 0.09f + 0.05f * expandProgress),
+                                        1.0f to Color.Black.copy(alpha = 0.05f + 0.04f * expandProgress)
                                     )
                                 } else {
                                     arrayOf(
-                                        0.0f to Color.White.copy(alpha = if (isBigBox) (0.34f + 0.14f * expandProgress) else 0.18f),
-                                        0.38f to (if (colorSwatch == AnisuColorSwatch.WHITE) Color.White else accentColor)
-                                            .copy(alpha = if (isBigBox) (0.28f + 0.12f * expandProgress) else 0.22f),
-                                        0.78f to (if (colorSwatch == AnisuColorSwatch.WHITE) Color(0xFFD8E4FF) else secondaryAccent)
-                                            .copy(alpha = if (isBigBox) (0.18f + 0.08f * expandProgress) else 0.14f),
-                                        1.0f to Color.White.copy(alpha = if (isBigBox) (0.14f + 0.10f * expandProgress) else 0.06f)
+                                        0.0f to Color.White.copy(alpha = (0.34f + 0.16f * expandProgress).coerceAtMost(0.55f)),
+                                        0.52f to Color.White.copy(alpha = (0.20f + 0.10f * expandProgress).coerceAtMost(0.36f)),
+                                        1.0f to Color.White.copy(alpha = (0.28f + 0.12f * expandProgress).coerceAtMost(0.45f))
                                     )
                                 }
                             )
                         )
-                        // Crisp specular top glass dome reflection
+                        // Crisp glass dome top specular sheen
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = if (isBigBox) (0.38f + 0.16f * expandProgress) else 0.16f),
-                                    0.45f to Color.Transparent,
-                                    1.0f to Color.White.copy(alpha = 0.08f * expandProgress)
+                                    0.0f to Color.White.copy(alpha = (0.42f + 0.16f * expandProgress).coerceAtMost(0.62f)),
+                                    0.42f to Color.Transparent,
+                                    1.0f to Color.White.copy(alpha = 0.10f * expandProgress)
                                 )
                             )
                         )
-                        // Luminous double-tone glass border rim
+                        // Double-tone luminous glass rim matching screenshot & video
                         .border(
-                            width = if (isBigBox) (1.35f + 0.45f * expandProgress).dp else 0.9.dp,
+                            width = (1.15f + 0.35f * expandProgress).dp,
                             brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = if (isBigBox) (0.68f + 0.22f * expandProgress).coerceAtMost(0.95f) else 0.34f),
-                                    accentColor.copy(alpha = if (isBigBox) 0.44f else 0.22f),
-                                    Color.White.copy(alpha = if (isBigBox) 0.42f else 0.18f)
-                                )
+                                colors = if (isLightTheme) {
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.22f),
+                                        Color.Black.copy(alpha = 0.08f)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = (0.72f + 0.18f * expandProgress).coerceAtMost(0.95f)),
+                                        Color.White.copy(alpha = 0.26f),
+                                        Color.White.copy(alpha = 0.48f)
+                                    )
+                                }
                             ),
                             shape = indicatorShape
                         )
@@ -936,24 +920,40 @@ fun AnisuFloatingGlassNavBar(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = when {
-                                    isHikariStyle && selected -> Color.White
-                                    isHikariStyle -> Color.White.copy(alpha = 0.56f)
-                                    selected -> activeIconColor
-                                    isLightTheme -> Color(0xFF475569)
-                                    else -> Color.White.copy(alpha = 0.64f)
-                                },
-                                modifier = Modifier
-                                    .size(iconSizeDp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                        translationY = iconOffsetY.toPx()
-                                    }
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                    translationY = iconOffsetY.toPx()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = when {
+                                        selected && isLightTheme -> Color(0xFF0F172A)
+                                        selected -> Color.White
+                                        isLightTheme -> Color(0xFF475569)
+                                        else -> Color.White.copy(alpha = 0.72f)
+                                    },
+                                    modifier = Modifier.size(iconSizeDp)
+                                )
+                                Text(
+                                    text = tab.label,
+                                    color = when {
+                                        selected && isLightTheme -> Color(0xFF0F172A)
+                                        selected -> Color.White
+                                        isLightTheme -> Color(0xFF475569)
+                                        else -> Color.White.copy(alpha = 0.68f)
+                                    },
+                                    fontSize = (9.5f * barScale.coerceIn(0.85f, 1.1f)).sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip
+                                )
+                            }
                         }
                     }
                 }

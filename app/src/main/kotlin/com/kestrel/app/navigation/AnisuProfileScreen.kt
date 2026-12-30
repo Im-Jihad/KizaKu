@@ -403,53 +403,20 @@ fun AnisuProfileScreen(
                 ) {
                     Spacer(Modifier.height(8.dp))
 
-                    // Top Bar matching Personal reference: [Menu] Personal   [Search] [Bell]
+                    // Clean Personal header (hamburger & search buttons removed)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(cardBg)
-                                .border(1.dp, cardBorder, CircleShape)
-                                .clickable(onClick = onOpenSettings),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Menu,
-                                contentDescription = "Settings Menu",
-                                tint = if (isLight) colors.textPrimary else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                         Text(
                             text = "Personal",
                             color = if (isLight) colors.textPrimary else Color.White,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.weight(1f)
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(cardBg)
-                                .border(1.dp, cardBorder, CircleShape)
-                                .clickable(onClick = onOpenCommunity),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Community",
-                                tint = if (isLight) colors.textPrimary else Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
                         Box(
                             modifier = Modifier
                                 .size(40.dp)

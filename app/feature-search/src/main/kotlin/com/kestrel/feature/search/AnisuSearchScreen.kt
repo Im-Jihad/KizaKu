@@ -222,7 +222,7 @@ fun AnisuSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Top Header matching Search reference: [Hamburger] Search  [Filter/Search] [Bell]
+            // Clean Search header: title + provider filter orb (hamburger, bell & Join Telegram banner removed)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -230,26 +230,10 @@ fun AnisuSearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(searchCardBg)
-                        .border(1.dp, searchBorder, CircleShape)
-                        .clickable { onOpenMenu?.invoke() ?: onOpenExtensions() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Menu,
-                        contentDescription = "Menu",
-                        tint = if (isLight) colors.textPrimary else Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
                 Text(
                     text = "Search",
                     color = if (isLight) colors.textPrimary else Color.White,
-                    fontSize = 24.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.weight(1f)
                 )
@@ -265,7 +249,7 @@ fun AnisuSearchScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Search,
+                            imageVector = Icons.Outlined.Tune,
                             contentDescription = "Filter providers",
                             tint = accent,
                             modifier = Modifier.size(19.dp)
@@ -288,30 +272,6 @@ fun AnisuSearchScreen(
                             )
                         }
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(searchCardBg)
-                        .border(1.dp, searchBorder, CircleShape)
-                        .clickable { onOpenNotifications?.invoke() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Notifications,
-                        contentDescription = "Notifications",
-                        tint = if (isLight) colors.textPrimary else Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 8.dp, end = 9.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                    )
                 }
             }
 
@@ -955,56 +915,6 @@ fun AnisuSearchScreen(
                                             accent = accent,
                                             onClick = { onOpenGenre(genre) },
                                             modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                            }
-
-                            item(key = "telegram_community_banner") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 6.dp)
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .background(searchCardBg)
-                                        .border(1.dp, searchBorder, RoundedCornerShape(22.dp))
-                                        .clickable {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/KiazkuOfficials"))
-                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                )
-                                            }
-                                        }
-                                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(
-                                            text = "Join our Telegram",
-                                            color = if (isLight) colors.textPrimary else Color.White,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "New drops, requests & community updates",
-                                            color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.62f),
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(accent),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = "Join Telegram",
-                                            tint = onAccent,
-                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }

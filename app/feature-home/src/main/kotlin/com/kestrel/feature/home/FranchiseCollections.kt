@@ -161,6 +161,229 @@ val DefaultFranchiseUniverses: List<FranchiseUniverseSpec> = listOf(
         movieQueries = listOf("John Wick", "Ballerina"),
         seriesQueries = listOf("The Continental"),
         matchKeywords = listOf("john wick", "continental", "ballerina")
+    ),
+    FranchiseUniverseSpec(
+        id = "fast_furious",
+        badgeTitle = "FAST & FURIOUS",
+        subtitle = "SAGA",
+        accentHex = 0xFFFF7043L,
+        backdropTintHex = 0xFF2E1B12L,
+        bannerImdbId = "tt2820852",
+        movieQueries = listOf("Fast & Furious", "Fast X", "Furious 7", "Hobbs & Shaw"),
+        seriesQueries = listOf("Fast & Furious"),
+        matchKeywords = listOf("fast", "furious", "hobbs", "fast x")
+    ),
+    FranchiseUniverseSpec(
+        id = "monsterverse",
+        badgeTitle = "MONSTERVERSE",
+        subtitle = "GODZILLA & KONG",
+        accentHex = 0xFF29B6F6L,
+        backdropTintHex = 0xFF0E2233L,
+        bannerImdbId = "tt5034838",
+        movieQueries = listOf("Godzilla", "Kong", "Godzilla x Kong"),
+        seriesQueries = listOf("Monarch: Legacy of Monsters"),
+        matchKeywords = listOf("godzilla", "kong", "monarch")
+    ),
+    FranchiseUniverseSpec(
+        id = "lotr",
+        badgeTitle = "MIDDLE-EARTH",
+        subtitle = "LORD OF THE RINGS",
+        accentHex = 0xFFC5A059L,
+        backdropTintHex = 0xFF232014L,
+        bannerImdbId = "tt0167260",
+        movieQueries = listOf("Lord of the Rings", "The Hobbit"),
+        seriesQueries = listOf("The Rings of Power"),
+        matchKeywords = listOf("lord of the rings", "hobbit", "rings of power")
+    ),
+    FranchiseUniverseSpec(
+        id = "jurassic",
+        badgeTitle = "JURASSIC",
+        subtitle = "WORLD & PARK",
+        accentHex = 0xFFFBC02DL,
+        backdropTintHex = 0xFF1D2614L,
+        bannerImdbId = "tt0369610",
+        movieQueries = listOf("Jurassic Park", "Jurassic World"),
+        seriesQueries = listOf("Jurassic World"),
+        matchKeywords = listOf("jurassic")
+    ),
+    FranchiseUniverseSpec(
+        id = "mission_impossible",
+        badgeTitle = "MISSION",
+        subtitle = "IMPOSSIBLE",
+        accentHex = 0xFFE53935L,
+        backdropTintHex = 0xFF241416L,
+        bannerImdbId = "tt4912910",
+        movieQueries = listOf("Mission: Impossible"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("mission: impossible", "mission impossible")
+    ),
+    FranchiseUniverseSpec(
+        id = "transformers",
+        badgeTitle = "TRANSFORMERS",
+        subtitle = "UNIVERSE",
+        accentHex = 0xFF42A5F5L,
+        backdropTintHex = 0xFF101D2EL,
+        bannerImdbId = "tt0418279",
+        movieQueries = listOf("Transformers", "Bumblebee"),
+        seriesQueries = listOf("Transformers"),
+        matchKeywords = listOf("transformers", "bumblebee")
+    ),
+    FranchiseUniverseSpec(
+        id = "pirates",
+        badgeTitle = "PIRATES",
+        subtitle = "OF THE CARIBBEAN",
+        accentHex = 0xFFBCAAA4L,
+        backdropTintHex = 0xFF161E24L,
+        bannerImdbId = "tt0325980",
+        movieQueries = listOf("Pirates of the Caribbean"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("pirates of the caribbean")
+    ),
+    FranchiseUniverseSpec(
+        id = "matrix",
+        badgeTitle = "MATRIX",
+        subtitle = "TRILOGY & SAGA",
+        accentHex = 0xFF00E676L,
+        backdropTintHex = 0xFF081F12L,
+        bannerImdbId = "tt0133093",
+        movieQueries = listOf("The Matrix"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("matrix")
+    ),
+    FranchiseUniverseSpec(
+        id = "conjuring",
+        badgeTitle = "CONJURING",
+        subtitle = "UNIVERSE",
+        accentHex = 0xFF90A4AEL,
+        backdropTintHex = 0xFF14181CL,
+        bannerImdbId = "tt1457767",
+        movieQueries = listOf("The Conjuring", "Annabelle", "The Nun"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("conjuring", "annabelle", "the nun")
+    ),
+    FranchiseUniverseSpec(
+        id = "spider_verse",
+        badgeTitle = "SPIDER-VERSE",
+        subtitle = "ANIMATED SAGA",
+        accentHex = 0xFFFF3D57L,
+        backdropTintHex = 0xFF281024L,
+        bannerImdbId = "tt9362722",
+        movieQueries = listOf("Spider-Verse", "Venom"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("spider-verse", "spider verse", "venom")
+    ),
+    FranchiseUniverseSpec(
+        id = "xmen",
+        badgeTitle = "X-MEN",
+        subtitle = "MUTANT SAGA",
+        accentHex = 0xFFFFB300L,
+        backdropTintHex = 0xFF241C0CL,
+        bannerImdbId = "tt1877832",
+        movieQueries = listOf("X-Men", "Wolverine", "Logan", "Deadpool"),
+        seriesQueries = listOf("X-Men"),
+        matchKeywords = listOf("x-men", "wolverine", "logan", "deadpool")
+    ),
+    FranchiseUniverseSpec(
+        id = "james_bond",
+        badgeTitle = "007",
+        subtitle = "JAMES BOND",
+        accentHex = 0xFFD4AF37L,
+        backdropTintHex = 0xFF141418L,
+        bannerImdbId = "tt1074638",
+        movieQueries = listOf("Skyfall", "Casino Royale", "Spectre", "No Time to Die", "Quantum of Solace"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("skyfall", "casino royale", "spectre", "no time to die", "quantum of solace", "james bond")
+    )
+)
+
+val DefaultStudioNetworks: List<FranchiseUniverseSpec> = listOf(
+    FranchiseUniverseSpec(
+        id = "studio_disney",
+        badgeTitle = "DISNEY",
+        subtitle = "STUDIOS",
+        accentHex = 0xFF38BDF8L,
+        backdropTintHex = 0xFF0C1E38L,
+        bannerImdbId = "tt2294629",
+        movieQueries = listOf("Frozen", "Moana", "Zootopia", "The Lion King", "Encanto"),
+        seriesQueries = listOf("Percy Jackson"),
+        matchKeywords = listOf("frozen", "moana", "zootopia", "lion king", "encanto", "aladdin", "mulan")
+    ),
+    FranchiseUniverseSpec(
+        id = "studio_pixar",
+        badgeTitle = "PIXAR",
+        subtitle = "ANIMATION",
+        accentHex = 0xFF60A5FAL,
+        backdropTintHex = 0xFF102030L,
+        bannerImdbId = "tt2096673",
+        movieQueries = listOf("Inside Out", "Toy Story", "Coco", "Soul", "Finding Nemo", "The Incredibles"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("inside out", "toy story", "coco", "soul", "finding nemo", "incredibles", "up", "wall-e")
+    ),
+    FranchiseUniverseSpec(
+        id = "studio_a24",
+        badgeTitle = "A24",
+        subtitle = "FILMS",
+        accentHex = 0xFFE5E7EBL,
+        backdropTintHex = 0xFF17181CL,
+        bannerImdbId = "tt6710474",
+        movieQueries = listOf("Everything Everywhere", "Hereditary", "Midsommar", "Civil War", "Ex Machina", "Moonlight"),
+        seriesQueries = listOf("Beef", "Euphoria"),
+        matchKeywords = listOf("everything everywhere", "hereditary", "midsommar", "civil war", "ex machina", "moonlight", "beef", "euphoria")
+    ),
+    FranchiseUniverseSpec(
+        id = "studio_wb",
+        badgeTitle = "WARNER BROS.",
+        subtitle = "PICTURES",
+        accentHex = 0xFFFBBF24L,
+        backdropTintHex = 0xFF1E1B12L,
+        bannerImdbId = "tt1375666",
+        movieQueries = listOf("Inception", "Interstellar", "Barbie", "The Dark Knight", "Oppenheimer", "Mad Max"),
+        seriesQueries = listOf("The Last of Us"),
+        matchKeywords = listOf("inception", "interstellar", "barbie", "dark knight", "mad max", "last of us")
+    ),
+    FranchiseUniverseSpec(
+        id = "studio_netflix",
+        badgeTitle = "NETFLIX",
+        subtitle = "ORIGINALS",
+        accentHex = 0xFFE50914L,
+        backdropTintHex = 0xFF280D10L,
+        bannerImdbId = "tt4574334",
+        movieQueries = listOf("Extraction", "Glass Onion", "Red Notice", "Enola Holmes"),
+        seriesQueries = listOf("Stranger Things", "Wednesday", "Squid Game", "Money Heist", "Dark", "The Witcher"),
+        matchKeywords = listOf("stranger things", "wednesday", "squid game", "money heist", "extraction", "glass onion", "witcher")
+    ),
+    FranchiseUniverseSpec(
+        id = "studio_hbo",
+        badgeTitle = "HBO",
+        subtitle = "ORIGINALS",
+        accentHex = 0xFFA855F7L,
+        backdropTintHex = 0xFF1B1228L,
+        bannerImdbId = "tt0944947",
+        movieQueries = emptyList(),
+        seriesQueries = listOf("Game of Thrones", "House of the Dragon", "The Last of Us", "Succession", "Chernobyl", "The Sopranos"),
+        matchKeywords = listOf("game of thrones", "house of the dragon", "last of us", "succession", "chernobyl", "sopranos")
+    ),
+    FranchiseUniverseSpec(
+        id = "studio_appletv",
+        badgeTitle = "APPLE TV+",
+        subtitle = "ORIGINALS",
+        accentHex = 0xFFD1D5DBL,
+        backdropTintHex = 0xFF121418L,
+        bannerImdbId = "tt11280740",
+        movieQueries = listOf("Killers of the Flower Moon", "Napoleon", "F1"),
+        seriesQueries = listOf("Severance", "Silo", "Ted Lasso", "Foundation", "Slow Horses"),
+        matchKeywords = listOf("severance", "silo", "ted lasso", "foundation", "slow horses")
+    ),
+    FranchiseUniverseSpec(
+        id = "studio_ghibli",
+        badgeTitle = "GHIBLI",
+        subtitle = "STUDIO COLLECTION",
+        accentHex = 0xFF34D399L,
+        backdropTintHex = 0xFF0E2620L,
+        bannerImdbId = "tt0245429",
+        movieQueries = listOf("Spirited Away", "My Neighbor Totoro", "Princess Mononoke", "Howl's Moving Castle", "The Boy and the Heron"),
+        seriesQueries = emptyList(),
+        matchKeywords = listOf("spirited away", "totoro", "mononoke", "howl", "boy and the heron", "ponyo", "kiki")
     )
 )
 
@@ -380,6 +603,101 @@ fun FranchiseCollectionsRow(
                             letterSpacing = 1.2.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Horizontal Studios & Networks showcase row shown on Home (powered by real TMDB/Cinemeta data).
+ */
+@Composable
+fun StudiosAndNetworksRow(
+    studios: List<FranchiseUniverseSpec> = DefaultStudioNetworks,
+    onOpenStudio: (FranchiseUniverseSpec) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth().padding(top = 20.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(
+                text = "Studios & Networks",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "Explore curated movies & series by studio",
+                color = Color.White.copy(alpha = 0.60f),
+                fontSize = 12.5.sp
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(studios, key = { it.id }) { spec ->
+                val accent = Color(spec.accentHex)
+                val req = rememberKestrelImageRequest(
+                    url = spec.bannerBackdropUrl,
+                    headers = emptyMap(),
+                    width = 520,
+                    height = 300
+                )
+                Box(
+                    modifier = Modifier
+                        .width(178.dp)
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(spec.backdropTintHex))
+                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .clickable { onOpenStudio(spec) }
+                ) {
+                    AsyncImage(
+                        model = req,
+                        contentDescription = spec.badgeTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(spec.backdropTintHex).copy(alpha = 0.25f),
+                                        Color(spec.backdropTintHex).copy(alpha = 0.86f)
+                                    )
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = spec.badgeTitle,
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = spec.subtitle,
+                            color = accent,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.1.sp,
+                            maxLines = 1
                         )
                     }
                 }
@@ -649,12 +967,12 @@ fun FranchiseTimelineScreen(
             }
         }
 
-        // Floating bottom progress / sort pill
+        // Floating bottom progress / sort pill cleanly raised above floating bottom nav bar
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(bottom = 104.dp)
                 .clip(CircleShape)
                 .background(Color(0xE6141923))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)

@@ -833,12 +833,18 @@ fun AnisuHomeScreen(
                         FranchiseCollectionsRow(
                             onOpenUniverse = { spec -> activeFranchise = spec }
                         )
+                        StudiosAndNetworksRow(
+                            onOpenStudio = { spec -> activeFranchise = spec }
+                        )
                     }
                 }
                 if (settledRows.isEmpty()) {
                     item(key = "franchise_collections_fallback") {
                         FranchiseCollectionsRow(
                             onOpenUniverse = { spec -> activeFranchise = spec }
+                        )
+                        StudiosAndNetworksRow(
+                            onOpenStudio = { spec -> activeFranchise = spec }
                         )
                     }
                 }
@@ -1926,7 +1932,12 @@ private fun AnisuHomePosterRow(
     onOpenDetails: (MediaSummary) -> Unit
 ) {
     val titleLow = row.title.lowercase(Locale.US)
-    val isTop10Row = "top 10" in titleLow || "top ten" in titleLow || "ranked" in titleLow
+    // Automatically promote 1–2 rows from ANY provider into ranked Top 10 cards (1, 2, 3...)
+    // matching the reference UI even if the provider doesn't explicitly name a row "Top 10".
+    val isTop10Row = "top 10" in titleLow ||
+        "top ten" in titleLow ||
+        "ranked" in titleLow ||
+        (row.items.size >= 3 && (rowIndex == 1 || rowIndex == 2))
     val isLandscapeRow = !isTop10Row && (
         "just added" in titleLow ||
             "new season" in titleLow ||
