@@ -71,40 +71,24 @@ internal data class KizakuMintSurfaceColors(
 @Composable
 internal fun rememberKizakuMintSurfaceColors(
     isLight: Boolean = KestrelTheme.colors.isLightTheme
-): KizakuMintSurfaceColors = remember(isLight) {
-    if (isLight) {
+): KizakuMintSurfaceColors {
+    val tc = KestrelTheme.colors
+    return remember(isLight, tc.canvas, tc.surfaceLow, tc.surface, tc.accent, tc.onAccent, tc.amoledBlack) {
         KizakuMintSurfaceColors(
-            isLight = true,
-            canvas = KizakuMintPalette.LightCanvas,
-            card = KizakuMintPalette.LightCard,
-            cardStrong = KizakuMintPalette.LightCardStrong,
-            accent = KizakuMintPalette.ForestAccent,
-            onAccent = Color.White,
-            badgeBg = KizakuMintPalette.SageHighlight,
-            inkPrimary = KizakuMintPalette.InkPrimary,
-            inkSecondary = KizakuMintPalette.InkSecondary,
-            inkMuted = KizakuMintPalette.InkMuted,
-            divider = KizakuMintPalette.BorderLight,
-            heroStart = Color(0xFFE7F0EA),
-            heroMid = Color(0xFFD5E4DA),
-            heroEnd = Color(0xFFB5CCBC)
-        )
-    } else {
-        KizakuMintSurfaceColors(
-            isLight = false,
-            canvas = KizakuMintPalette.DarkCanvas,
-            card = KizakuMintPalette.DarkCard,
-            cardStrong = KizakuMintPalette.DarkCardStrong,
-            accent = KizakuMintPalette.DarkAccent,
-            onAccent = KizakuMintPalette.InkPrimary,
-            badgeBg = Color(0xFF283A30),
-            inkPrimary = KizakuMintPalette.DarkInkPrimary,
-            inkSecondary = KizakuMintPalette.DarkInkSecondary,
-            inkMuted = Color(0xFF7D9085),
-            divider = Color(0xFF26332C),
-            heroStart = Color(0xFF17221C),
-            heroMid = Color(0xFF1E2D25),
-            heroEnd = Color(0xFF2B4135)
+            isLight = isLight,
+            canvas = if (tc.amoledBlack && !isLight) Color.Black else tc.canvas,
+            card = tc.surfaceLow,
+            cardStrong = tc.surface,
+            accent = tc.accent,
+            onAccent = tc.onAccent,
+            badgeBg = tc.accentDim,
+            inkPrimary = tc.textPrimary,
+            inkSecondary = tc.textSecondary,
+            inkMuted = tc.textMuted,
+            divider = tc.borderSubtle,
+            heroStart = if (isLight) tc.surfaceLow else tc.surface,
+            heroMid = tc.surfaceHigh,
+            heroEnd = tc.accentDim.copy(alpha = 0.65f)
         )
     }
 }

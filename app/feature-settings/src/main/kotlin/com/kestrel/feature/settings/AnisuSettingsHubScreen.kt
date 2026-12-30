@@ -432,7 +432,7 @@ fun AnisuSettingsHubScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ModernSettingsPalette.Background)
+            .background(if (KestrelTheme.colors.amoledBlack && !isLight) Color.Black else KestrelTheme.colors.canvas)
     ) {
         if (searchOpen) {
             ModernSettingsSearchScreen(
@@ -447,9 +447,10 @@ fun AnisuSettingsHubScreen(
                 }
             )
         } else {
-            if (page != AuraSettingsRoute.ROOT && page != AuraSettingsRoute.APPEARANCE) {
-                AtelierBackdropLayer(settings = settings)
-            }
+            // Render the active Theme & Effects / Atelier backdrop across ALL Settings screens
+            // so selecting Circles, Aurora, Soft Mesh, Ice Crystals, Emoji Effect, or custom canvas
+            // updates Settings, Appearance, and Theme pages immediately.
+            AtelierBackdropLayer(settings = settings)
 
         KizakuSettingsStatusBarPolarity(isLight = isLight)
         CompositionLocalProvider(

@@ -58,6 +58,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
 
     companion object {
         const val FOURK_HDHUB_BASE = "https://4khdhub.lol"
+        const val HDHUB4U_BASE = "https://hdhub4u.md"
         const val ANIMESALT_BASE = "https://animesalt.cx"
         const val ANIKOTO_BASE = "https://anikoto.cz"
         const val GOGOANIME_BUZZ_BASE = "https://gogoanime.buzz"
@@ -117,6 +118,9 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 runCatching { scrape4kHdHub(title, year, season, episode, emit) }
             })
             add(async(Dispatchers.IO) {
+                runCatching { scrapeHdHub4u(title, year, season, episode, emit) }
+            })
+            add(async(Dispatchers.IO) {
                 runCatching { scrapeBollyFlix(title, year, season, episode, emit) }
             })
             add(async(Dispatchers.IO) {
@@ -124,6 +128,10 @@ class BuiltInPlaybackScrapers @Inject constructor(
             })
             add(async(Dispatchers.IO) {
                 runCatching { scrapeBlakiteAnime(title, season, episode, emit) }
+            })
+            // AnimeDekho (Hindi/Tamil/Telugu/Multi) runs for both anime and dubbed cartoon/series queries.
+            add(async(Dispatchers.IO) {
+                runCatching { scrapeAnimeDekho(title, season, episode, emit) }
             })
 
             if (isAnime) {
@@ -141,9 +149,6 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 })
                 add(async(Dispatchers.IO) {
                     runCatching { scrapeAnimeDrive(title, season, episode, emit) }
-                })
-                add(async(Dispatchers.IO) {
-                    runCatching { scrapeAnimeDekho(title, season, episode, emit) }
                 })
                 add(async(Dispatchers.IO) {
                     runCatching { scrapeYomi(title, episode, emit) }
@@ -293,6 +298,123 @@ class BuiltInPlaybackScrapers @Inject constructor(
             val targetB64 = json.parseToJsonElement(s4).jsonObject["o"]?.jsonPrimitive?.contentOrNull ?: return@runCatching null
             String(Base64.decode(targetB64, Base64.DEFAULT), Charsets.UTF_8).takeIf { it.startsWith("http") }
         }.getOrNull()
+    }
+
+    // =========================================================================
+    // 1B. HDHUB4U (https://hdhub4u.md/ -> live mirror e.g. hdhub4u.ms, 4K/1080p/720p)
+    // =========================================================================
+
+    private fun resolveLiveHdHub4uBase(): String {
+        return runCatching {
+            val req = Request.Builder()
+                .url("$HDHUB4U_BASE/")
+                .header("User-Agent", MOBILE_CHROME_UA)
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                val body = resp.body?.string().orEmpty()
+                val mirrorFromHtml = Regex("""https?://(?:www\.)?hdhub4u\.[a-z]{2,8}""", RegexOption.IGNORE_CASE)
+                    .findAll(body)
+                    .map { it.value.trimEnd('/') }
+                    .firstOrNull { !it.equals(HDHUB4U_BASE, ignoreCase = true) }
+                when {
+                    !mirrorFromHtml.isNullOrBlank() -> mirrorFromHtml
+                    finalUrl.startsWith("http", ignoreCase = true) -> {
+                        val u = URI(finalUrl)
+                        "${u.scheme}://${u.authority}"
+                    }
+                    else -> HDHUB4U_BASE
+                }
+            }
+        }.getOrDefault(HDHUB4U_BASE)
+    }
+
+    private fun scrapeHdHub4u(
+        title: String,
+        year: Int?,
+        season: Int,
+        episode: Int,
+        onStream: (StreamSource) -> Unit
+    ) {
+        val baseUrl = resolveLiveHdHub4uBase()
+        val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
+        val searchHtml = httpGet("$baseUrl/?s=$enc", "$baseUrl/") ?: return
+        val doc = Jsoup.parse(searchHtml, baseUrl)
+
+        val candidates = doc.select("ul.recent-movies li.thumb a[href], article a[href], h2 a[href], figure a[href]")
+            .mapNotNull { a ->
+                val href = a.absUrl("href").trim()
+                if (!href.startsWith("http", ignoreCase = true)) return@mapNotNull null
+                if (href.contains("/category/", true) || href.contains("/tag/", true) ||
+                    href.contains("/page/", true) || href.contains("/feed/", true) ||
+                    href.trimEnd('/').equals(baseUrl.trimEnd('/'), ignoreCase = true)
+                ) return@mapNotNull null
+                val rawLabel = a.selectFirst("img[alt]")?.attr("alt")?.takeIf { it.isNotBlank() }
+                    ?: a.attr("title").takeIf { it.isNotBlank() }
+                    ?: a.text().trim()
+                if (rawLabel.isBlank()) return@mapNotNull null
+                val score = scoreTitleMatch(rawLabel, title, year, requireYear = year)
+                if (score < 90) return@mapNotNull null
+                Triple(href, rawLabel, score)
+            }
+            .distinctBy { it.first }
+            .sortedByDescending { it.third }
+            .take(3)
+
+        val cloudRegex = Regex(
+            """https?://(?:hubcloud\.[^"'\\s<>]+|vcloud\.[^"'\\s<>]+|hubdrive\.[^"'\\s<>]+|greenmotors\.[^"'\\s<>]+|new\d*\.gdflix\.[^"'\\s<>]+|gdflix\.[^"'\\s<>]+|pixeldrain\.[^"'\\s<>]+|fastdl\.[^"'\\s<>]+|dl\.fastdlserver\.[^"'\\s<>]+)[^"'\\s<>]*""",
+            RegexOption.IGNORE_CASE
+        )
+
+        for ((detailUrl, detailTitle, _) in candidates) {
+            val detailHtml = httpGet(detailUrl, "$baseUrl/") ?: continue
+            val detailDoc = Jsoup.parse(detailHtml, detailUrl)
+
+            // Prefer episode-specific links when searching a TV/anime episode
+            val scopedHtml = if (season > 0 && episode > 0) {
+                val epRx = Regex("""(s0*${season}[\s._-]*e0*${episode}\b|\bep(?:isode)?[\s._-]*0*${episode}\b)""", RegexOption.IGNORE_CASE)
+                val matchingBlocks = detailDoc.select("p, h3, h4, div").filter { el ->
+                    el.ownText().let { epRx.containsMatchIn(it) } ||
+                        el.select("a").any { epRx.containsMatchIn(it.text()) }
+                }
+                if (matchingBlocks.isNotEmpty()) matchingBlocks.joinToString("\n") { it.outerHtml() } else detailHtml
+            } else {
+                detailHtml
+            }
+
+            val targets = cloudRegex.findAll(scopedHtml)
+                .map { it.value.replace("&amp;", "&") }
+                .distinct()
+                .take(10)
+                .toList()
+
+            val seenHub = HashSet<String>()
+            for (rawTarget in targets) {
+                val resolvedTarget = if (rawTarget.contains("greenmotors.", true)) {
+                    decodeGreenMotors(rawTarget) ?: continue
+                } else {
+                    rawTarget
+                }
+                when {
+                    resolvedTarget.contains("hubdrive.", true) -> {
+                        val hdHtml = httpGet(resolvedTarget, detailUrl) ?: continue
+                        val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\\s<>]+""").find(hdHtml)?.value ?: continue
+                        if (seenHub.add(hcUrl)) {
+                            resolveHubCloudDirect(hcUrl, detailTitle, "HDHub4u", onStream)
+                        }
+                    }
+                    resolvedTarget.contains("hubcloud.", true) || resolvedTarget.contains("vcloud.", true) -> {
+                        if (seenHub.add(resolvedTarget)) {
+                            resolveHubCloudDirect(resolvedTarget, detailTitle, "HDHub4u", onStream)
+                        }
+                    }
+                    resolvedTarget.contains("pixeldrain.", true) ->
+                        emitPixelDrainDirect(resolvedTarget, detailTitle, "HDHub4u", onStream)
+                    resolvedTarget.contains("gdflix.", true) || resolvedTarget.contains("fastdl", true) ->
+                        resolveGdFlixOrFastDl(resolvedTarget, detailUrl, detailTitle, "HDHub4u", onStream)
+                }
+            }
+        }
     }
 
     // =========================================================================
@@ -953,7 +1075,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
     }
 
     // =========================================================================
-    // 8. ANIMEDEKHO.TV (Hindi/Tamil/Telugu Anime)
+    // 8. ANIMEDEKHO.TV (Hindi/Tamil/Telugu/Multi Anime)
     // =========================================================================
 
     private fun scrapeAnimeDekho(
@@ -965,25 +1087,84 @@ class BuiltInPlaybackScrapers @Inject constructor(
         val slug = slugify(title)
         val candidates = mutableListOf(
             "$ANIMEDEKHO_BASE/episode/$slug-hindi-${season}x$episode/",
-            "$ANIMEDEKHO_BASE/episode/$slug-${season}x$episode/"
+            "$ANIMEDEKHO_BASE/episode/$slug-${season}x$episode/",
+            "$ANIMEDEKHO_BASE/series/$slug/"
         )
         val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
         httpGet("$ANIMEDEKHO_BASE/?s=$enc", "$ANIMEDEKHO_BASE/")?.let { sh ->
-            Jsoup.parse(sh, ANIMEDEKHO_BASE).select("a[href*=/series/], a[href*=/movie/]").take(2).forEach { a ->
-                val su = a.absUrl("href")
-                val seriesHtml = httpGet(su, "$ANIMEDEKHO_BASE/") ?: return@forEach
-                Regex("https?://animedekho\\.tv/episode/[^\"'\\s<>]*${season}x$episode/?").find(seriesHtml)?.value?.let { candidates.add(0, it) }
+            val sdoc = Jsoup.parse(sh, ANIMEDEKHO_BASE)
+            sdoc.select("a[href*=/series/], a[href*=/movie/], a[href*=/anime/]").take(3).forEach { a ->
+                val su = a.absUrl("href").trim()
+                if (!su.startsWith(ANIMEDEKHO_BASE)) return@forEach
+                val label = (a.attr("title").ifBlank { a.text() }).ifBlank { su }
+                if (scoreTitleMatch(label, title, null) < 85 && !su.contains(slug.take(5), true)) return@forEach
+                if (su.contains("/movie/", true)) {
+                    candidates.add(0, su)
+                } else {
+                    val seriesHtml = httpGet(su, "$ANIMEDEKHO_BASE/") ?: return@forEach
+                    val epMatches = Regex("""https?://animedekho\.tv/episode/[^"'\\s<>]+""")
+                        .findAll(seriesHtml)
+                        .map { it.value }
+                        .distinct()
+                        .toList()
+                    epMatches.firstOrNull { it.contains("${season}x$episode", true) || it.contains("-$episode/", true) }
+                        ?.let { candidates.add(0, it) }
+                        ?: epMatches.firstOrNull()?.let { if (episode == 1) candidates.add(0, it) }
+                }
             }
         }
 
-        for (epUrl in candidates.distinct().take(3)) {
+        val embedSeen = HashSet<String>()
+        for (epUrl in candidates.distinct().take(4)) {
             val eh = httpGet(epUrl, "$ANIMEDEKHO_BASE/") ?: continue
-            Regex("https://ravok\\.buzz/video/([a-zA-Z0-9_-]+)").findAll(eh)
+            val epDoc = Jsoup.parse(eh, epUrl)
+
+            // 1. Direct FirePlayer / Ravok hashes
+            Regex("""https?://ravok\.buzz/video/([a-zA-Z0-9_-]+)""").findAll(eh)
                 .map { it.groupValues[1] }.distinct().forEach { hash ->
-                    resolveRavokDirect(hash, "AnimeDekho • Multi", "Hindi/Multi", epUrl, title, onStream)
+                    resolveRavokDirect(hash, "AnimeDekho • Multi", "Hindi/Multi", epUrl, "$title • Ep $episode", onStream)
                 }
+
+            // 2. Embedded iframes & data-video/data-embed server buttons (Vidstream, SRuby, Vidara, NeoCDN, MegaPlay)
+            val embeds = mutableListOf<String>()
+            epDoc.select("iframe[src], iframe[data-src]").forEach { ifr ->
+                val raw = ifr.attr("src").ifBlank { ifr.attr("data-src") }.trim()
+                if (raw.startsWith("http")) embeds += raw
+            }
+            epDoc.select("[data-video], [data-embed], [data-src]").forEach { el ->
+                val raw = el.attr("data-video").ifBlank { el.attr("data-embed") }.ifBlank { el.attr("data-src") }.trim()
+                val decoded = when {
+                    raw.startsWith("http") -> raw
+                    raw.length > 12 -> runCatching {
+                        String(Base64.decode(raw, Base64.DEFAULT), Charsets.UTF_8).trim()
+                    }.getOrNull().orEmpty()
+                    else -> ""
+                }
+                if (decoded.startsWith("http")) embeds += decoded
+            }
+            // Also check WordPress player.php?data= Base64 payloads
+            Regex("""player\.php\?data=([^"'&\\s<>]+)""").findAll(eh).forEach { m ->
+                runCatching {
+                    val decoded = URLDecoder.decode(m.groupValues[1], StandardCharsets.UTF_8.name())
+                    val padded = decoded + "=".repeat((4 - decoded.length % 4) % 4)
+                    val jsonStr = String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
+                    val arr = json.parseToJsonElement(jsonStr).jsonArray
+                    arr.forEach { entry ->
+                        entry.jsonObject["link"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }?.let {
+                            embeds += it
+                        }
+                    }
+                }
+            }
+
+            for (embedUrl in embeds.distinct().take(8)) {
+                if (!embedSeen.add(embedUrl)) continue
+                resolveGenericEmbedToDirect(embedUrl, epUrl, "AnimeDekho • Multi", "Hindi/Multi", "$title • Ep $episode", onStream)
+            }
+
+            // 3. Direct & packed JS media links
             val combined = "$eh\n${unpackDeanEdwards(eh)}"
-            DIRECT_MEDIA_REGEX.findAll(combined).map { it.value.replace("\\/", "/") }.distinct().take(4).forEach { m ->
+            DIRECT_MEDIA_REGEX.findAll(combined).map { it.value.replace("\\/", "/") }.distinct().take(6).forEach { m ->
                 emitDirectUrl(m, epUrl, "AnimeDekho • Direct", "Hindi/Multi", "$title • Ep $episode", onStream)
             }
         }

@@ -180,12 +180,25 @@ class CloudStreamAdapter(
         private const val CATALOG_SOFT_BUDGET_MS = 42_000L
 
         private fun resolveVideoInterceptor(api: MainAPI, link: ExtractorLink): Interceptor? {
+            // 1. Check the calling MainAPI first.
             val fromMainApi = runCatching {
                 val method = api.javaClass.getMethod("getVideoInterceptor", ExtractorLink::class.java)
                 method.invoke(api, link) as? Interceptor
             }.getOrNull()
             if (fromMainApi != null) return fromMainApi
 
+            // 2. Match official CloudStream CS3IPlayer.kt: look up APIHolder.getApiFromNameNull(link.source)
+            // in case the link originated from another registered MainAPI.
+            val fromLinkSource = runCatching {
+                val otherApi = com.lagradost.cloudstream3.APIHolder.getApiFromNameNull(link.source)
+                if (otherApi != null && otherApi !== api) {
+                    val method = otherApi.javaClass.getMethod("getVideoInterceptor", ExtractorLink::class.java)
+                    method.invoke(otherApi, link) as? Interceptor
+                } else null
+            }.getOrNull()
+            if (fromLinkSource != null) return fromLinkSource
+
+            // 3. Finally check registered ExtractorApi instances (e.g. GDFlix, Vidstack, MegaCloud).
             val match = runCatching {
                 extractorApis.firstOrNull { ext ->
                     ext.name.equals(link.source, ignoreCase = true) ||
@@ -377,6 +390,14 @@ class CloudStreamAdapter(
                                     resolveVideoInterceptor(api, link)?.let { interceptor ->
                                         VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
                                     }
+                                    // Register companion headers immediately when ExtractorLink.audioTracks
+                                    // supplied a separate audio track so ExoPlayer inherits auth/cookies.
+                                    mapped.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", true) }?.let { compAudio ->
+                                        val safeCompHeaders = SmartTubeAudioResolver.prepareCompanionAudioHeaders(
+                                            compAudio, mapped.headers, mapped.referer
+                                        )
+                                        SmartTubeAudioResolver.registerCompanionHeaders(compAudio, safeCompHeaders)
+                                    }
                                     collectedStreams.add(mapped)
 
                                     // Real-time SmartTube audio+video pairing:
@@ -449,7 +470,7 @@ class CloudStreamAdapter(
                         provider = name,
                         operation = "loadLinks",
                         status = if (pairedStreams.isNotEmpty()) "OK" else "NO_SERVERS",
-                        details = "returned=$loadLinksReturned raw=${collectedStreams.size} emitted=${pairedStreams.size} audio=${collectedAudio.size} subs=${collectedSubtitles.size} dropped=$droppedCount blocked=$blockedCount ms=${System.currentTimeMillis() - startMs}"
+                        details = "returned=$loadLinksReturned raw=${collectedStreams.size} emitted=${pairedStreams.size} audio=${collectedAudio.size} subs=${collectedSubtitles.size} dropped=$droppedCount blocked=$blockedCount extractors=${extractorApis.size} mainUrl=${api.mainUrl} ms=${System.currentTimeMillis() - startMs}"
                     )
                     ResolvedLinks(
                         streams = pairedStreams.sortedByDescending { it.qualityScore },

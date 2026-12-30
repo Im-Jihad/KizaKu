@@ -404,6 +404,7 @@ fun PlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var retryCounter by remember { mutableIntStateOf(0) }
+    var softReloadCounter by remember { mutableIntStateOf(0) }
     val cf403RetriedUrlRef = remember { arrayOf("") }
     var disableExternalSubtitles by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf(false)
@@ -735,11 +736,11 @@ fun PlayerScreen(
                 .build()
 
             val extractorsFactory = DefaultExtractorsFactory()
+                .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
                 .apply {
                     if (isBackupFfmpeg) {
                         setTsExtractorFlags(
-                            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
                         )
                     }
                 }
@@ -814,7 +815,8 @@ fun PlayerScreen(
         disableExternalSubtitles,
         decoderCompatMode,
         formatFallbackMode,
-        retryCounter
+        retryCounter,
+        softReloadCounter
     ) {
         val src = session.selectedSource
         val currentSourceKey = "${src.id}|${src.url}|${session.selectedEpisode?.id.orEmpty()}"
@@ -1013,6 +1015,20 @@ fun PlayerScreen(
                     midStreamReconnects = 0
                 }
                 isBuffering = playbackState == Player.STATE_BUFFERING
+                val stateLabel = when (playbackState) {
+                    Player.STATE_IDLE -> "IDLE"
+                    Player.STATE_BUFFERING -> "BUFFERING"
+                    Player.STATE_READY -> "READY"
+                    Player.STATE_ENDED -> "ENDED"
+                    else -> "UNKNOWN_$playbackState"
+                }
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "PlayerState",
+                    provider = latestSession.selectedSource.providerName,
+                    operation = "onPlaybackStateChanged",
+                    status = stateLabel,
+                    details = "posMs=${exoPlayer.currentPosition} durMs=${exoPlayer.duration} bufMs=${exoPlayer.bufferedPosition} playWhenReady=${exoPlayer.playWhenReady} extractor=${latestSession.selectedSource.extractorName}"
+                )
                 if (playbackState == Player.STATE_READY) {
                     midStreamReconnects = 0
                     hasReachedReadyForSource = true
@@ -1336,7 +1352,8 @@ fun PlayerScreen(
                     curSession.links.streams.size <= 1
                 val isGoogleVideoError = KestrelHeaderSanitizer.isGoogleVideoUrl(curSession.selectedSource.url)
                 if (httpStatusCode == 403 && !isGoogleVideoError && cf403RetriedUrlRef[0] != curSession.selectedSource.url) {
-                    // Reset Cloudflare cooldowns and retry non-GoogleVideo 403s once before failing over.
+                    // Reset Cloudflare cooldowns and soft-reload this server once WITHOUT tearing
+                    // down ExoPlayer / MediaCodec / SurfaceView (prevents black screen flashes).
                     cf403RetriedUrlRef[0] = curSession.selectedSource.url
                     com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareResetDelegate?.invoke()
                     DisguisedHlsMediaInterceptor.clearHostCache()
@@ -1344,7 +1361,7 @@ fun PlayerScreen(
                         maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
                     playerError = null
                     isBuffering = true
-                    retryCounter++
+                    softReloadCounter++
                 } else if (hasExternalSubs) {
                     disableExternalSubtitles = true
                 } else if (isCapsOrDecoder && !isTvLayout && decoderCompatMode == DecoderCompatMode.STANDARD) {

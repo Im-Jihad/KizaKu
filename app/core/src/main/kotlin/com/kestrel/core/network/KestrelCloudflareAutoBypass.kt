@@ -85,8 +85,11 @@ class KestrelCloudflareAutoBypass(
         }
 
         val challengeCode = firstResp.code
+        val challengeMessage = firstResp.message.ifBlank { "Challenge required" }
         val challengeServer = firstResp.header("Server").orEmpty()
-        val challengeCt = firstResp.header("Content-Type").orEmpty()
+        val challengeCt = firstResp.header("Content-Type").orEmpty().ifBlank { "text/html; charset=utf-8" }
+        val challengeRay = firstResp.header("cf-ray").orEmpty()
+        val challengePreviewBytes = runCatching { firstResp.peekBody(65_536L).bytes() }.getOrDefault(ByteArray(0))
         val now = System.currentTimeMillis()
         val cooldownEnd = hostCooldownUntilMs[host] ?: 0L
         if (now < cooldownEnd && !isExplicitCfMitigated) {
@@ -137,22 +140,31 @@ class KestrelCloudflareAutoBypass(
         if (!solved) {
             challengeFailedFlag.set(true)
             // Do NOT send a duplicate failing request (avoids amplifying HTTP 429 rate limits).
-            // Return an honest synthetic response preserving the original challenge HTTP status.
+            // Preserve the original challenge status, Content-Type, cf-ray/cf-mitigated headers,
+            // and HTML body preview so downstream plugin interceptors (e.g. CloudflareKiller) can
+            // still recognize the challenge instead of seeing a synthetic text/plain error.
+            val preservedMediaType = runCatching { challengeCt.toMediaType() }
+                .getOrElse { "text/html; charset=utf-8".toMediaType() }
+            val fallbackBody = if (challengePreviewBytes.isNotEmpty()) {
+                challengePreviewBytes
+            } else {
+                "Host $host returned HTTP $challengeCode ($challengeCt) challenge page that could not be completed automatically."
+                    .toByteArray(Charsets.UTF_8)
+            }
             return Response.Builder()
                 .request(firstReq)
                 .protocol(Protocol.HTTP_1_1)
                 .code(challengeCode)
-                .message("Access challenge not completed")
-                .header("Content-Type", "text/plain; charset=utf-8")
+                .message(challengeMessage)
+                .header("Content-Type", challengeCt)
+                .header("Content-Length", fallbackBody.size.toString())
                 .header("X-Kestrel-Cf-Status", "unsolved")
                 .apply {
                     if (challengeServer.isNotBlank()) header("Server", KestrelHeaderSanitizer.sanitizeValue(challengeServer))
+                    if (challengeRay.isNotBlank()) header("cf-ray", KestrelHeaderSanitizer.sanitizeValue(challengeRay))
                     if (isExplicitCfMitigated) header("cf-mitigated", "challenge")
                 }
-                .body(
-                    "Host $host returned HTTP $challengeCode ($challengeCt) challenge page that could not be completed automatically."
-                        .toResponseBody("text/plain; charset=utf-8".toMediaType())
-                )
+                .body(fallbackBody.toResponseBody(preservedMediaType))
                 .build()
         }
 

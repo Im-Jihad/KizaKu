@@ -239,6 +239,12 @@ internal object CloudStreamMappers {
             if (it == Qualities.Unknown) "Auto" else "${it.value}p"
         } ?: if (link.quality > 0) "${link.quality}p" else "Auto"
         val safeHeaders = KestrelHeaderSanitizer.sanitizeMap(patched.headers)
+        // Match official CloudStream CS3IPlayer: inspect ExtractorLink.audioTracks reflectively
+        // so separate adaptive audio tracks (SmartTube / YouTube / multi-audio HLS/DASH plugins)
+        // are NEVER silently dropped during mapping.
+        val extractedAudio = extractEmbeddedAudioTracks(link)
+        val companionAudioUrl = extractedAudio.firstOrNull()?.first
+        val audioTags = extractedAudio.mapNotNull { it.second?.takeIf(String::isNotBlank) }.distinct()
         return StreamSource(
             id = stableId("$providerId:${patched.url}:$extractorName"),
             providerId = providerId,
@@ -249,9 +255,38 @@ internal object CloudStreamMappers {
             qualityScore = link.quality,
             format = format,
             headers = safeHeaders,
-            referer = patched.referer?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() }
+            referer = patched.referer?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() },
+            companionAudioUrl = companionAudioUrl,
+            audioTags = audioTags
         )
     }
+
+    private fun extractEmbeddedAudioTracks(link: ExtractorLink): List<Pair<String, String?>> = runCatching {
+        val method = link.javaClass.methods.firstOrNull {
+            it.name == "getAudioTracks" && it.parameterCount == 0
+        } ?: return@runCatching emptyList()
+        val rawList = method.invoke(link) as? Collection<*> ?: return@runCatching emptyList()
+        rawList.mapNotNull { track ->
+            if (track == null) return@mapNotNull null
+            val url = runCatching {
+                track.javaClass.methods.firstOrNull { it.name == "getUrl" && it.parameterCount == 0 }
+                    ?.invoke(track) as? String
+            }.getOrNull()?.trim()?.let { if (it.startsWith("//")) "https:$it" else it }
+            if (url.isNullOrBlank() || (!url.startsWith("http://", true) && !url.startsWith("https://", true))) {
+                return@mapNotNull null
+            }
+            val label = runCatching {
+                val cls = track.javaClass
+                (cls.methods.firstOrNull { it.name == "getLabel" && it.parameterCount == 0 }?.invoke(track) as? String)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: (cls.methods.firstOrNull { it.name == "getLang" && it.parameterCount == 0 }?.invoke(track) as? String)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: (cls.methods.firstOrNull { it.name == "getLanguage" && it.parameterCount == 0 }?.invoke(track) as? String)
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+            url to label
+        }
+    }.getOrDefault(emptyList())
 
     fun mapSubtitleFile(sub: SubtitleFile): SubtitleTrack {
         val normalizedUrl = sub.url.trim().let { u ->

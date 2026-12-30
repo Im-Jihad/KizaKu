@@ -50,6 +50,11 @@ import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -1108,46 +1113,84 @@ private fun MusicSearchTab(
     val tokens = LocalMusicMintTokens.current
     var draft by rememberSaveable(query) { mutableStateOf(query) }
     var menuOpen by remember { mutableStateOf(false) }
-    val selectedName = providers.firstOrNull { it.first == selectedProviderId }?.second ?: "YouTube Music"
+    val selectedName = providers.firstOrNull { it.first == selectedProviderId }?.second ?: "Auto"
+
+    val heroPool = remember(shelves) {
+        shelves.flatMap { shelf ->
+            shelf.items.map { item -> shelf.title to item }
+        }.ifEmpty { emptyList() }
+    }
+    val songMixItems = remember(shelves) {
+        shelves.firstOrNull()?.items.orEmpty().ifEmpty { shelves.flatMap { it.items } }
+    }
+    val bangerItems = remember(shelves) {
+        shelves.drop(1).flatMap { it.items }.ifEmpty { shelves.flatMap { it.items }.reversed() }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 156.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        item {
-            Text("Search", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "music_search_header") {
+            Text(
+                text = "Search",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = tokens.textPrimary
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // Unified pill search bar matching reference: [Provider Icon ▼ | Query input | Scalloped Badge | Mic/Send]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(tokens.surfaceCard)
+                    .border(1.dp, tokens.divider.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Box {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(tokens.surfaceCard)
-                            .border(1.dp, tokens.divider, RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable { menuOpen = true }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(
-                            text = shortMusicProviderLabel(selectedName),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = tokens.accent,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        MusicProviderMiniIcon(selectedName, tokens.accent)
                         Icon(
-                            Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = tokens.accent,
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Choose music provider",
+                            tint = tokens.textSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        modifier = Modifier.background(tokens.surfaceCard)
+                    ) {
                         providers.forEach { (id, label) ->
+                            val isSelected = id == selectedProviderId
                             DropdownMenuItem(
-                                text = { Text(label) },
+                                leadingIcon = {
+                                    if (id == null || label.startsWith("Auto", true)) {
+                                        Icon(Icons.Rounded.AutoAwesome, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                    } else {
+                                        MusicProviderMiniIcon(label, tokens.accent)
+                                    }
+                                },
+                                text = {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) tokens.accent else tokens.textPrimary
+                                    )
+                                },
                                 onClick = {
                                     menuOpen = false
                                     callbacks.onSearchSubmit(draft, id)
@@ -1156,30 +1199,86 @@ private fun MusicSearchTab(
                         }
                     }
                 }
-                Box(modifier = Modifier.weight(1f)) {
-                    RoundedSearchField(
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = "Search ${shortMusicProviderLabel(selectedName)}...",
+                            fontSize = 15.sp,
+                            color = tokens.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
                         value = draft,
-                        placeholder = "Songs, artists, albums...",
                         onValueChange = { draft = it },
-                        onSubmit = { callbacks.onSearchSubmit(draft, selectedProviderId) }
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = tokens.textPrimary
+                        ),
+                        cursorBrush = SolidColor(tokens.accent),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSearch = { callbacks.onSearchSubmit(draft, selectedProviderId) }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
+
+                // Scalloped provider/Telegram quick-search badge
+                MusicScallopedBadge(
+                    size = 34.dp,
+                    containerColor = tokens.accentSoft,
+                    onClick = callbacks.onOpenTelegramSearch
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Send,
+                        contentDescription = "Telegram search",
+                        tint = tokens.accent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
                 IconButton(
-                    onClick = callbacks.onOpenTelegramSearch,
-                    modifier = Modifier.size(42.dp).clip(CircleShape).background(tokens.accentSoft)
-                ) { Icon(Icons.Outlined.Send, "Telegram search", tint = tokens.accent, modifier = Modifier.size(18.dp)) }
+                    onClick = {
+                        if (draft.isNotBlank()) callbacks.onSearchSubmit(draft, selectedProviderId)
+                        else callbacks.onSearchSubmit("trending", selectedProviderId)
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (draft.isNotBlank()) Icons.Rounded.Search else Icons.Rounded.Mic,
+                        contentDescription = "Search music",
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
+
         if (isSearching) {
-            item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = tokens.accent) } }
+            item(key = "music_search_loading") {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = tokens.accent)
+                }
+            }
         }
+
         if (results.isNotEmpty()) {
             items(results, key = { it.id }) { item ->
                 val track = item.toTrackOrNull()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(tokens.surfaceCard)
                         .clickable { if (track != null) callbacks.onPlayTrack(track) else callbacks.onOpenCollection(item) }
                         .padding(10.dp),
@@ -1190,53 +1289,383 @@ private fun MusicSearchTab(
                         model = item.thumbnailUrl,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(48.dp).clip(coverShapeFor(coverShape))
+                        modifier = Modifier.size(52.dp).clip(coverShapeFor(coverShape))
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(item.title, fontWeight = FontWeight.SemiBold, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.subtitle, fontSize = 12.sp, color = tokens.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            item.title,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tokens.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            item.subtitle,
+                            fontSize = 12.sp,
+                            color = tokens.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (track != null) {
+                        IconButton(onClick = { callbacks.onDownloadTrack(track) }) {
+                            Icon(Icons.Outlined.Download, "Download", tint = tokens.textSecondary)
+                        }
                     }
                 }
             }
-        } else if (shelves.isNotEmpty()) {
-            item {
-                SectionHeader("Featured & Song Mixes")
-                Spacer(Modifier.height(10.dp))
+        } else if (heroPool.isNotEmpty()) {
+            // Featured large Hero Carousel with peeking next card + bottom-right scalloped download FAB cutout
+            item(key = "music_search_hero_carousel") {
+                val heroTints = listOf(
+                    Color(0xFF5D2132),
+                    Color(0xFF8A4121),
+                    Color(0xFF1F4D47),
+                    Color(0xFF31346E)
+                )
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(end = 28.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(end = 18.dp)
                 ) {
-                    items(shelves.flatMap { it.items }.take(12), key = { it.id }) { card ->
+                    itemsIndexed(heroPool.take(6), key = { idx, pair -> "hero_${idx}_${pair.second.id}" }) { idx, (shelfTitle, card) ->
+                        val tint = heroTints[idx % heroTints.size]
+                        val track = card.toTrackOrNull()
                         Box(
                             modifier = Modifier
-                                .width(220.dp)
-                                .height(250.dp)
-                                .clip(RoundedCornerShape(26.dp))
-                                .clickable {
-                                    card.toTrackOrNull()?.let(callbacks.onPlayTrack) ?: callbacks.onOpenCollection(card)
-                                }
+                                .width(292.dp)
+                                .height(352.dp)
                         ) {
-                            AsyncImage(
-                                model = card.thumbnailUrl,
-                                contentDescription = card.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Column(
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .fillMaxWidth()
-                                    .background(tokens.background.copy(alpha = 0.82f))
-                                    .padding(12.dp)
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(30.dp))
+                                    .background(tint)
+                                    .clickable {
+                                        if (track != null) callbacks.onPlayTrack(track) else callbacks.onOpenCollection(card)
+                                    }
                             ) {
-                                Text(card.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(card.subtitle, fontSize = 12.sp, color = tokens.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                AsyncImage(
+                                    model = card.thumbnailUrl,
+                                    contentDescription = card.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0.0f to Color.Transparent,
+                                                    0.42f to tint.copy(alpha = 0.25f),
+                                                    0.68f to tint.copy(alpha = 0.88f),
+                                                    1.0f to tint
+                                                )
+                                            )
+                                        )
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(start = 20.dp, end = 86.dp, bottom = 24.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = shelfTitle,
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = card.title,
+                                        color = Color.White,
+                                        fontSize = 28.sp,
+                                        lineHeight = 31.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = card.subtitle,
+                                        color = Color.White.copy(alpha = 0.86f),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // Curved cutout + scalloped starburst download button on bottom-right corner
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(74.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.background),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                MusicScallopedBadge(
+                                    size = 62.dp,
+                                    containerColor = if (tokens.isDark) tokens.accentSoft else Color(0xFFFFDCE5),
+                                    onClick = {
+                                        if (track != null) callbacks.onDownloadTrack(track)
+                                        else callbacks.onOpenCollection(card)
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = "Download",
+                                        tint = if (tokens.isDark) tokens.accent else Color(0xFF4A1826),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // "Song mixes ->" section with peeking vertical columns of track rows
+            item(key = "music_song_mixes_section") {
+                val columns = remember(songMixItems) { songMixItems.take(10).chunked(5) }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Song mixes",
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.textPrimary
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "More",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(end = 18.dp)
+                    ) {
+                        items(columns) { col ->
+                            Column(
+                                modifier = Modifier.width(308.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                col.forEach { card ->
+                                    val track = card.toTrackOrNull()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(tokens.surfaceCard)
+                                            .clickable {
+                                                if (track != null) callbacks.onPlayTrack(track)
+                                                else callbacks.onOpenCollection(card)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = card.thumbnailUrl,
+                                            contentDescription = card.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = card.title,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = tokens.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = card.subtitle,
+                                                fontSize = 12.5.sp,
+                                                color = tokens.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (track != null) callbacks.onDownloadTrack(track)
+                                                else callbacks.onOpenCollection(card)
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Download,
+                                                contentDescription = "Download",
+                                                tint = tokens.textSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // "Year end bangers" wide banner shelf
+            if (bangerItems.isNotEmpty()) {
+                item(key = "music_year_end_bangers") {
+                    val bannerTints = listOf(Color(0xFF934826), Color(0xFF234B5E), Color(0xFF56325C))
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Year end bangers \uD83D\uDCA5",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.textPrimary
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = "More",
+                                tint = tokens.textPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(end = 18.dp)
+                        ) {
+                            itemsIndexed(bangerItems.take(8), key = { idx, c -> "banger_${idx}_${c.id}" }) { idx, card ->
+                                val tint = bannerTints[idx % bannerTints.size]
+                                val track = card.toTrackOrNull()
+                                Box(
+                                    modifier = Modifier
+                                        .width(292.dp)
+                                        .height(126.dp)
+                                        .clip(RoundedCornerShape(26.dp))
+                                        .background(tint)
+                                        .clickable {
+                                            if (track != null) callbacks.onPlayTrack(track)
+                                            else callbacks.onOpenCollection(card)
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = card.thumbnailUrl,
+                                        contentDescription = card.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .width(185.dp)
+                                            .fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.0f to tint,
+                                                        0.45f to tint.copy(alpha = 0.92f),
+                                                        0.78f to tint.copy(alpha = 0.15f),
+                                                        1.0f to Color.Transparent
+                                                    )
+                                                )
+                                            )
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .padding(start = 18.dp, end = 104.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = card.title,
+                                            color = Color.White,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = card.subtitle,
+                                            color = Color.White.copy(alpha = 0.82f),
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MusicProviderMiniIcon(providerName: String, fallbackAccent: Color) {
+    val lower = providerName.lowercase()
+    val (bg, icon) = when {
+        "jiosaavn" in lower || "saavn" in lower -> Color(0xFF1EC8A5) to Icons.Rounded.GraphicEq
+        "youtube" in lower -> Color(0xFF161616) to Icons.Rounded.PlayArrow
+        "bugs" in lower -> Color(0xFFFF4F5A) to Icons.Rounded.LibraryMusic
+        else -> fallbackAccent to Icons.Rounded.AutoAwesome
+    }
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun MusicScallopedBadge(
+    size: androidx.compose.ui.unit.Dp,
+    containerColor: Color,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+            val outerR = minOf(cx, cy)
+            val innerR = outerR * 0.86f
+            val lobes = 12
+            val path = androidx.compose.ui.graphics.Path()
+            val steps = lobes * 8
+            for (i in 0..steps) {
+                val angle = (i.toDouble() / steps) * 2.0 * kotlin.math.PI
+                val r = innerR + (outerR - innerR) * (0.5 + 0.5 * kotlin.math.cos(angle * lobes)).toFloat()
+                val x = cx + r * kotlin.math.cos(angle).toFloat()
+                val y = cy + r * kotlin.math.sin(angle).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            drawPath(path = path, color = containerColor)
+        }
+        content()
     }
 }
 

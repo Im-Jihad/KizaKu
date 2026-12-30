@@ -62,6 +62,7 @@ import java.util.Locale
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.KizakuMintPalette
+import com.kestrel.core.designsystem.KizakuWinterSnowfallOverlay
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.preferences.KizakuHomeStyle
 import com.kestrel.domain.model.CatalogRow
@@ -71,36 +72,20 @@ import com.kestrel.domain.model.MediaType
 
 @Composable
 private fun rememberSageTokens(): SageHomeColors {
-    val isLight = KestrelTheme.colors.isLightTheme
-    return if (isLight) {
-        SageHomeColors(
-            canvas = KizakuMintPalette.LightCanvas,
-            card = KizakuMintPalette.LightCard,
-            cardStrong = KizakuMintPalette.LightCardStrong,
-            ink = KizakuMintPalette.InkPrimary,
-            subInk = KizakuMintPalette.InkSecondary,
-            accent = KizakuMintPalette.ForestAccent,
-            accentSoft = KizakuMintPalette.SageHighlight,
-            onAccent = Color.White,
-            border = KizakuMintPalette.BorderLight,
-            heroStart = Color(0xFFE7F0EA),
-            heroEnd = Color(0xFFCEE0D4)
-        )
-    } else {
-        SageHomeColors(
-            canvas = KizakuMintPalette.DarkCanvas,
-            card = KizakuMintPalette.DarkCard,
-            cardStrong = KizakuMintPalette.DarkCardStrong,
-            ink = KizakuMintPalette.DarkInkPrimary,
-            subInk = KizakuMintPalette.DarkInkSecondary,
-            accent = KizakuMintPalette.DarkAccent,
-            accentSoft = Color(0xFF233229),
-            onAccent = Color(0xFF0E1A13),
-            border = Color(0xFF2D3E34),
-            heroStart = Color(0xFF1A2820),
-            heroEnd = Color(0xFF263A2E)
-        )
-    }
+    val tc = KestrelTheme.colors
+    return SageHomeColors(
+        canvas = if (tc.amoledBlack && !tc.isLightTheme) Color.Black else tc.canvas,
+        card = tc.surfaceLow,
+        cardStrong = tc.surface,
+        ink = tc.textPrimary,
+        subInk = tc.textSecondary,
+        accent = tc.accent,
+        accentSoft = tc.accentDim,
+        onAccent = tc.onAccent,
+        border = tc.borderSubtle,
+        heroStart = if (tc.isLightTheme) tc.surfaceLow else tc.surface.copy(alpha = 0.92f),
+        heroEnd = tc.accentDim.copy(alpha = 0.45f)
+    )
 }
 
 private data class SageHomeColors(
@@ -145,21 +130,29 @@ fun KizakuSageHomeScreen(
     val topPicks = (allItems.drop(1).ifEmpty { heroSlice }).take(10)
     val recentRow = catalogRows.getOrNull(1)?.items.orEmpty().distinctBy { it.id }.ifEmpty { topPicks }
 
-    when (style) {
-        KizakuHomeStyle.EDITORIAL_SAGE -> EditorialSageHome(
-            c, navClearance.value, providerLabel, heroSlice, topPicks, continueWatching, watchlistCount,
-            activeFilter, onSelectFilter, onOpenSearch, onOpenNotifications, onOpenMenu,
-            onOpenMedia, onPlayMedia, onToggleWatchlist, onOpenAiCurator, onOpenWatchlist, modifier
-        )
-        KizakuHomeStyle.CINEMA_BANNER -> CinemaBannerHome(
-            c, navClearance.value, providerLabel, heroSlice, topPicks, recentRow,
-            activeFilter, onSelectFilter, onOpenProviderPicker, onOpenSearch, onOpenNotifications,
-            onOpenMenu, onOpenMedia, onPlayMedia, onToggleWatchlist, modifier
-        )
-        KizakuHomeStyle.COMPACT_SPLIT, KizakuHomeStyle.CLASSIC_KIZAKU -> CompactSplitHome(
-            c, navClearance.value, providerLabel, heroSlice, topPicks, continueWatching,
-            activeFilter, onSelectFilter, onOpenSearch, onOpenNotifications, onOpenMenu,
-            onOpenMedia, onPlayMedia, onToggleWatchlist, onOpenAiCurator, modifier
+    Box(modifier = modifier.fillMaxSize()) {
+        when (style) {
+            KizakuHomeStyle.EDITORIAL_SAGE -> EditorialSageHome(
+                c, navClearance.value, providerLabel, heroSlice, topPicks, continueWatching, watchlistCount,
+                activeFilter, onSelectFilter, onOpenSearch, onOpenNotifications, onOpenMenu,
+                onOpenMedia, onPlayMedia, onToggleWatchlist, onOpenAiCurator, onOpenWatchlist, Modifier.fillMaxSize()
+            )
+            KizakuHomeStyle.CINEMA_BANNER -> CinemaBannerHome(
+                c, navClearance.value, providerLabel, heroSlice, topPicks, recentRow,
+                activeFilter, onSelectFilter, onOpenProviderPicker, onOpenSearch, onOpenNotifications,
+                onOpenMenu, onOpenMedia, onPlayMedia, onToggleWatchlist, Modifier.fillMaxSize()
+            )
+            KizakuHomeStyle.COMPACT_SPLIT, KizakuHomeStyle.CLASSIC_KIZAKU -> CompactSplitHome(
+                c, navClearance.value, providerLabel, heroSlice, topPicks, continueWatching,
+                activeFilter, onSelectFilter, onOpenSearch, onOpenNotifications, onOpenMenu,
+                onOpenMedia, onPlayMedia, onToggleWatchlist, onOpenAiCurator, Modifier.fillMaxSize()
+            )
+        }
+        KizakuWinterSnowfallOverlay(
+            modifier = Modifier.fillMaxSize(),
+            flakeCount = 46,
+            showFrostCorners = true,
+            enabled = true
         )
     }
 }

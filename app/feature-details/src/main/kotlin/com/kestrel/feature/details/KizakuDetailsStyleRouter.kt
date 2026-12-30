@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.details
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import com.kestrel.core.designsystem.KizakuWinterSnowfallOverlay
+import com.kestrel.domain.model.BackgroundAnimationStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
@@ -64,92 +68,103 @@ fun KizakuDetailsStyleRouter(
     }
 
     val uiStyle by AppUiStylePrefsStore.state.collectAsStateWithLifecycle()
+    val winterSnowEnabled = settings.backgroundAnimation != BackgroundAnimationStyle.NONE
 
-    when (uiStyle.detailPageStyle) {
-        KizakuDetailPageStyle.CRYSTAL_GLASS_CARDS -> {
-            KizakuFitScale {
-                KizakuCrystalGlassDetailsScreen(
+    Box(modifier = modifier.fillMaxSize()) {
+        when (uiStyle.detailPageStyle) {
+            KizakuDetailPageStyle.CRYSTAL_GLASS_CARDS -> {
+                KizakuFitScale {
+                    KizakuCrystalGlassDetailsScreen(
+                        details = details,
+                        extended = extended,
+                        isFavorite = isFavorite,
+                        savedBucket = savedBucket,
+                        isNotified = isNotified,
+                        comments = comments,
+                        verticalEpisodeList = uiStyle.verticalEpisodeList,
+                        onBack = onBack,
+                        onPlayEpisode = onPlayEpisode,
+                        onDownload = onDownload,
+                        onToggleFavorite = onToggleFavorite,
+                        onSelectListBucket = onSelectListBucket,
+                        onToggleNotify = onToggleNotify,
+                        onShare = onShare,
+                        onOpenTrailer = onOpenTrailer,
+                        onPostComment = onPostComment,
+                        onOpenRecommendation = onOpenRecommendation,
+                        modifier = Modifier.fillMaxSize(),
+                        lastEpisodeId = lastEpisodeId,
+                        libraryEntry = libraryEntry,
+                        onOpenCastPerson = onOpenCastPerson
+                    )
+                }
+            }
+
+            KizakuDetailPageStyle.CINEMA_3D_LOGO -> {
+                KizakuFitScale {
+                    KizakuCinema3dDetailsScreen(
+                        details = details,
+                        extended = extended,
+                        isFavorite = isFavorite,
+                        savedBucket = savedBucket,
+                        isNotified = isNotified,
+                        comments = comments,
+                        verticalEpisodeList = uiStyle.verticalEpisodeList,
+                        onBack = onBack,
+                        onPlayEpisode = onPlayEpisode,
+                        onDownload = onDownload,
+                        onToggleFavorite = onToggleFavorite,
+                        onSelectListBucket = onSelectListBucket,
+                        onToggleNotify = onToggleNotify,
+                        onShare = onShare,
+                        onOpenTrailer = onOpenTrailer,
+                        onPostComment = onPostComment,
+                        onOpenRecommendation = onOpenRecommendation,
+                        modifier = Modifier.fillMaxSize(),
+                        lastEpisodeId = lastEpisodeId,
+                        libraryEntry = libraryEntry,
+                        onOpenCastPerson = onOpenCastPerson
+                    )
+                }
+            }
+
+            KizakuDetailPageStyle.MODERN_HUB -> {
+                AnisuStreamingDetailsScreen(
                     details = details,
                     extended = extended,
                     isFavorite = isFavorite,
                     savedBucket = savedBucket,
                     isNotified = isNotified,
                     comments = comments,
-                    verticalEpisodeList = uiStyle.verticalEpisodeList,
+                    settings = settings,
                     onBack = onBack,
                     onPlayEpisode = onPlayEpisode,
-                    onDownload = onDownload,
+                    onDownload = { onDownload(details.episodes.firstOrNull()) },
                     onToggleFavorite = onToggleFavorite,
                     onSelectListBucket = onSelectListBucket,
                     onToggleNotify = onToggleNotify,
                     onShare = onShare,
+                    onOpenWeb = onOpenWeb,
                     onOpenTrailer = onOpenTrailer,
+                    onSubmitUserRating = onSubmitUserRating,
                     onPostComment = onPostComment,
+                    onOpenRelated = onOpenRelated,
                     onOpenRecommendation = onOpenRecommendation,
-                    modifier = modifier,
-                    lastEpisodeId = lastEpisodeId,
-                    libraryEntry = libraryEntry,
-                    onOpenCastPerson = onOpenCastPerson
+                    onOpenCastPerson = onOpenCastPerson,
+                    modifier = Modifier.fillMaxSize(),
+                    dynamicBackgroundEnabled = dynamicBackgroundEnabled,
+                    libraryEntry = libraryEntry
                 )
             }
         }
 
-        KizakuDetailPageStyle.CINEMA_3D_LOGO -> {
-            KizakuFitScale {
-                KizakuCinema3dDetailsScreen(
-                    details = details,
-                    extended = extended,
-                    isFavorite = isFavorite,
-                    savedBucket = savedBucket,
-                    isNotified = isNotified,
-                    comments = comments,
-                    verticalEpisodeList = uiStyle.verticalEpisodeList,
-                    onBack = onBack,
-                    onPlayEpisode = onPlayEpisode,
-                    onDownload = onDownload,
-                    onToggleFavorite = onToggleFavorite,
-                    onSelectListBucket = onSelectListBucket,
-                    onToggleNotify = onToggleNotify,
-                    onShare = onShare,
-                    onOpenTrailer = onOpenTrailer,
-                    onPostComment = onPostComment,
-                    onOpenRecommendation = onOpenRecommendation,
-                    modifier = modifier,
-                    lastEpisodeId = lastEpisodeId,
-                    libraryEntry = libraryEntry,
-                    onOpenCastPerson = onOpenCastPerson
-                )
-            }
-        }
-
-        KizakuDetailPageStyle.MODERN_HUB -> {
-            AnisuStreamingDetailsScreen(
-                details = details,
-                extended = extended,
-                isFavorite = isFavorite,
-                savedBucket = savedBucket,
-                isNotified = isNotified,
-                comments = comments,
-                settings = settings,
-                onBack = onBack,
-                onPlayEpisode = onPlayEpisode,
-                onDownload = { onDownload(details.episodes.firstOrNull()) },
-                onToggleFavorite = onToggleFavorite,
-                onSelectListBucket = onSelectListBucket,
-                onToggleNotify = onToggleNotify,
-                onShare = onShare,
-                onOpenWeb = onOpenWeb,
-                onOpenTrailer = onOpenTrailer,
-                onSubmitUserRating = onSubmitUserRating,
-                onPostComment = onPostComment,
-                onOpenRelated = onOpenRelated,
-                onOpenRecommendation = onOpenRecommendation,
-                onOpenCastPerson = onOpenCastPerson,
-                modifier = modifier,
-                dynamicBackgroundEnabled = dynamicBackgroundEnabled,
-                libraryEntry = libraryEntry
-            )
-        }
+        // Winter Special falling snow & subtle frosted edges across ALL detail page styles
+        KizakuWinterSnowfallOverlay(
+            modifier = Modifier.fillMaxSize(),
+            flakeCount = 34,
+            showFrostCorners = true,
+            enabled = winterSnowEnabled
+        )
     }
 }
 

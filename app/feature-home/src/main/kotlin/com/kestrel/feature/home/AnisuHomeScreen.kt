@@ -1566,10 +1566,18 @@ private fun AnisuHomeBackdrop(
     enabled: Boolean
 ) {
     val color = tint.value
-    AtelierBackdropLayer(
-        settings = settings,
-        dynamicTintColor = if (enabled && color != Color.Transparent) color else null
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        AtelierBackdropLayer(
+            settings = settings,
+            dynamicTintColor = if (enabled && color != Color.Transparent) color else null
+        )
+        com.kestrel.core.designsystem.KizakuWinterSnowfallOverlay(
+            modifier = Modifier.fillMaxSize(),
+            flakeCount = 46,
+            showFrostCorners = true,
+            enabled = settings.backgroundAnimation != com.kestrel.domain.model.BackgroundAnimationStyle.NONE
+        )
+    }
 }
 
 @Composable

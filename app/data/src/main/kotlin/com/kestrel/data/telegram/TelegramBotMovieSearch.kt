@@ -97,6 +97,19 @@ class TelegramBotMovieSearch @Inject constructor(
         return lower != DEFAULT_BOT_API_BASE_URL
     }
 
+    /**
+     * Returns true when a self-hosted local Telegram Bot API server (`--local`, up to 2 GB)
+     * and HTTP Range stream proxy are configured for memory-efficient large-file playback.
+     */
+    fun supportsLargeFileStreaming(customApiBaseUrl: String, streamProxyUrl: String): Boolean {
+        val apiClean = customApiBaseUrl.trim().trimEnd('/')
+        val proxyClean = streamProxyUrl.trim().trimEnd('/')
+        if (apiClean.isEmpty() || apiClean.equals(DEFAULT_BOT_API_BASE_URL, ignoreCase = true)) return false
+        val validApi = apiClean.startsWith("http://", true) || apiClean.startsWith("https://", true)
+        val validProxy = proxyClean.startsWith("http://", true) || proxyClean.startsWith("https://", true)
+        return validApi && validProxy
+    }
+
     private fun safeErrMsg(raw: String?): String =
         KestrelHeaderSanitizer.redactSecrets(raw.orEmpty())
 
@@ -209,14 +222,35 @@ class TelegramBotMovieSearch @Inject constructor(
                     ) {
                         val encodedPath = URLEncoder.encode(filePath, "UTF-8")
                         val sep = if ('?' in cleanProxy) "&" else "?"
+                        KestrelCrashAndLogcatManager.logDiagnostic(
+                            component = "TelegramBot",
+                            provider = "TelegramLocal",
+                            operation = "resolveFile",
+                            status = "LOCAL_RANGE_PROXY",
+                            details = "size=${formatFileSize(size)} mode=local_proxy"
+                        )
                         return@use "$cleanProxy${sep}file_id=$encodedId&path=$encodedPath"
                     }
+                    KestrelCrashAndLogcatManager.logDiagnostic(
+                        component = "TelegramBot",
+                        provider = "TelegramLocal",
+                        operation = "resolveFile",
+                        status = "MISSING_RANGE_PROXY",
+                        details = "size=${formatFileSize(size)}"
+                    )
                     throw IOException(
                         "Local Bot API server returned a filesystem path instead of an HTTP stream URL. " +
                             "Configure an HTTP Range stream proxy URL in Bot Config to stream large files (>20 MB) in ExoPlayer."
                     )
                 }
 
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "TelegramBot",
+                    provider = if (isLocalServer) "TelegramLocal" else "TelegramCloud",
+                    operation = "resolveFile",
+                    status = "OK",
+                    details = "size=${formatFileSize(size)} mode=${if (isLocalServer) "local" else "cloud"}"
+                )
                 "$apiBase/file/bot$token/$filePath"
             }
         }.recoverCatching { err ->

@@ -672,6 +672,12 @@ object KestrelGlobalInterceptors {
     val isMediaHeaderProbe: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
 
     /**
+     * Thread-local guard preventing recursive double-invocation of [KestrelCloudflareAutoBypass]
+     * when [DisguisedHlsMediaInterceptor] escalates an explicit Cloudflare media challenge.
+     */
+    val isInDirectCfDelegateCall: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
+
+    /**
      * Clears transient Cloudflare host cooldowns and negative DNS entries on explicit retry
      * or live provider switch so recovered hosts are tried immediately.
      */
@@ -709,6 +715,9 @@ internal class GlobalAcceptEncodingSanitizerInterceptor : Interceptor {
 
 internal class DelegatingCloudflareInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
+        if (KestrelGlobalInterceptors.isInDirectCfDelegateCall.get() == true) {
+            return chain.proceed(chain.request())
+        }
         val delegate = KestrelGlobalInterceptors.cloudflareDelegate ?: return chain.proceed(chain.request())
         return delegate.intercept(chain)
     }

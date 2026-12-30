@@ -209,8 +209,9 @@ object KestrelFastPlaybackHelper {
     }
 
     /**
-     * Eliminates the hardcoded 5,000ms rebuffer stall while retaining generous
-     * forward (50–65s) and backward (30s) buffering for smooth HLS/MP4 playback.
+     * Matches official CloudStream CS3IPlayer buffering thresholds so 4–6s HLS segments
+     * NEVER starve right after playback starts around 00:05, while preserving fast start
+     * and generous forward (50–65s) and backward (30s) headroom.
      */
     fun buildFastLoadControl(): DefaultLoadControl {
         val is32Bit = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
@@ -218,8 +219,8 @@ object KestrelFastPlaybackHelper {
             .setBufferDurationsMs(
                 /* minBufferMs = */ if (is32Bit) 30_000 else 50_000,
                 /* maxBufferMs = */ if (is32Bit) 50_000 else 65_000,
-                /* bufferForPlaybackMs = */ 1_200,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                /* bufferForPlaybackMs = */ if (is32Bit) 2_000 else 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ if (is32Bit) 3_500 else 4_500
             )
             .setBackBuffer(
                 /* backBufferDurationMs = */ if (is32Bit) 12_000 else 30_000,
@@ -426,14 +427,21 @@ object KestrelFastPlaybackHelper {
             }
             .build()
         val errorPolicy = kestrelFastLoadErrorPolicy()
-        // Match CloudStream CS3IPlayer: never force
-        // constant-bitrate seeking across adaptive/fragmented/VBR/MKV/TS containers.
+        // Match official CloudStream CS3IPlayer: merge fragmented MP4 sidx boxes (fixes
+        // adaptive DASH/YouTube seeking & stalls) and NEVER force constant-bitrate seeking
+        // across adaptive/fragmented/VBR/MKV/TS containers.
         val extractorsFactory = DefaultExtractorsFactory()
-        val hlsExtractorFactory = DefaultHlsExtractorFactory(
+            .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
+        // CRITICAL: Avoid FLAG_DETECT_ACCESS_UNITS by default — it stalls non-AUD H.264/HEVC
+        // HLS TS segments at ~4–6 seconds (exact regression reintroduced in 5d630d6).
+        // Only opt in to FLAG_DETECT_ACCESS_UNITS on explicit fallback mode 1.
+        val hlsTsFlags = if (forceFallbackMode == 1) {
             DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-            true
-        )
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+        } else {
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+        }
+        val hlsExtractorFactory = DefaultHlsExtractorFactory(hlsTsFlags, true)
         val isLocal = KestrelDecoderCompat.isLocalSource(patchedSource.url)
         val videoSource: MediaSource = if (isLocal) {
             val localDs = DefaultDataSource.Factory(context)
@@ -511,9 +519,10 @@ object KestrelFastPlaybackHelper {
                     )
 
                 else -> {
-                    // Match CloudStream CS3IPlayer: never use
-                    // constant-bitrate seeking for adaptive audio (e.g. itag=140/251/258/328/599/600).
+                    // Match official CloudStream CS3IPlayer: merge fragmented MP4 sidx boxes and
+                    // never use constant-bitrate seeking for adaptive audio (itag=140/251/258/328/599/600).
                     val audioExtractors = DefaultExtractorsFactory()
+                        .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
                     val audioMime = when {
                         "mime=audio/webm" in audioDecoded ||
                             "itag=249" in audioDecoded || "itag=250" in audioDecoded ||
@@ -576,7 +585,15 @@ object KestrelFastPlaybackHelper {
             forceFallbackMode = forceFallbackMode,
             allowChunklessPreparation = false
         )
-        player.stop()
+        KestrelCrashAndLogcatManager.logDiagnostic(
+            component = "PlayerSource",
+            provider = source.providerName,
+            operation = "hotSwapSource",
+            status = "SWAPPING",
+            details = "extractor=${source.extractorName} resumeMs=$resumePositionMs fallbackMode=$forceFallbackMode"
+        )
+        // Do NOT call player.stop() before setMediaSource: stopping tears down the active
+        // MediaCodec surface buffer and causes a multi-second black screen flash during recovery.
         player.volume = 1f
         if (resumePositionMs > 0L) {
             player.setMediaSource(mediaSource, resumePositionMs)

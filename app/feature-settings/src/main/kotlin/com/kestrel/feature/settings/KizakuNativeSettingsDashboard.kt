@@ -89,8 +89,9 @@ fun KizakuNativeSettingsDashboard(
     onOpenSearch: () -> Unit,
     onBack: () -> Unit
 ) {
-    val isLight = KestrelTheme.colors.isLightTheme
-    val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
+    val tc = KestrelTheme.colors
+    val isLight = tc.isLightTheme
+    val canvas = Color.Transparent
 
     var showHotfixSheet by remember { mutableStateOf(false) }
 
@@ -284,8 +285,9 @@ fun KizakuNativeAppearanceGrid(
     onOpenSearch: () -> Unit,
     onBack: () -> Unit
 ) {
-    val isLight = KestrelTheme.colors.isLightTheme
-    val canvas = if (isLight) KizakuMintPalette.LightCanvas else KizakuMintPalette.DarkCanvas
+    val tc = KestrelTheme.colors
+    val isLight = tc.isLightTheme
+    val canvas = Color.Transparent
 
     LazyColumn(
         modifier = Modifier

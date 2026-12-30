@@ -68,7 +68,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     )
 
     private const val MAX_RETRY_AFTER_MS = 3_000L
-    private const val MAX_HEADER_FALLBACK_PROBES = 3
+    private const val MAX_HEADER_FALLBACK_PROBES = 5
 
     private val hostStrategyCache = ConcurrentHashMap<String, HeaderStrategy>()
 
@@ -228,10 +228,11 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             val hadReferer = !originalReq.header("Referer").isNullOrBlank()
             val candidateOrder = if (hadReferer) {
                 listOf(
-                    HeaderStrategy.REFERER_ONLY,
-                    HeaderStrategy.REFERER_ORIGIN,
                     HeaderStrategy.NO_ORIGIN,
-                    HeaderStrategy.UA_ONLY
+                    HeaderStrategy.REFERER_ONLY,
+                    HeaderStrategy.UA_ONLY,
+                    HeaderStrategy.STREAM_ORIGIN,
+                    HeaderStrategy.REFERER_ORIGIN
                 )
             } else {
                 listOf(
@@ -298,11 +299,17 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     .removeHeader(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM)
                     .build()
                 val cfResp = runCatching {
-                    cfDelegate.intercept(
-                        object : Interceptor.Chain by chain {
-                            override fun request(): Request = retryWithCf
-                        }
-                    )
+                    val prevGuard = KestrelGlobalInterceptors.isInDirectCfDelegateCall.get() ?: false
+                    KestrelGlobalInterceptors.isInDirectCfDelegateCall.set(true)
+                    try {
+                        cfDelegate.intercept(
+                            object : Interceptor.Chain by chain {
+                                override fun request(): Request = retryWithCf
+                            }
+                        )
+                    } finally {
+                        KestrelGlobalInterceptors.isInDirectCfDelegateCall.set(prevGuard)
+                    }
                 }.getOrNull()
                 if (cfResp != null) {
                     response = cfResp
