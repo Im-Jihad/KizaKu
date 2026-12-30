@@ -2228,7 +2228,6 @@ fun AnisuPosterCard(
                     cornerRadius = radiusDp,
                     enabled = glowEnabled
                 )
-                .winterSnowCap(enabled = true, withIcicles = false, capHeight = 8.dp)
                 .clip(cardShape)
                 .background(colors.surfaceLow)
                 .then(
