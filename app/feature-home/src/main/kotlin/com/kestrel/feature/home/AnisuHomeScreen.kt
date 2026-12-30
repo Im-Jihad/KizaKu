@@ -1551,7 +1551,6 @@ private fun HeroTopRightControls(
 private fun HeroMetaChip(label: String) {
     Box(
         modifier = Modifier
-            .winterSnowCap(enabled = !selected, withIcicles = false, capHeight = 7.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.11f))
             .border(0.75.dp, Color.White.copy(alpha = 0.15f), CircleShape)
