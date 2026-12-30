@@ -117,7 +117,6 @@ import androidx.compose.material.icons.rounded.ThumbUp
 import com.kestrel.core.designsystem.AnisuFrostedCard
 import com.kestrel.core.designsystem.AnisuFrostedTopBar
 import com.kestrel.core.designsystem.AtelierBackdropLayer
-import com.kestrel.core.designsystem.winterSnowCap
 import com.kestrel.core.designsystem.CinematicAnticipationText
 import com.kestrel.core.designsystem.KestrelMovingLineIndicator
 import com.kestrel.core.designsystem.KizakuLiveSignalOverlay
@@ -191,6 +190,7 @@ fun AnisuHomeScreen(
     onOpenSearch: () -> Unit = {}
 ) {
     var expandedCategoryRowKey by remember { mutableStateOf<String?>(null) }
+    var activeFranchise by remember { mutableStateOf<FranchiseUniverseSpec?>(null) }
 
     val heroSlice = remember(heroItems) { heroItems.take(8) }
     var activeHeroMedia by remember(heroSlice) { mutableStateOf(heroSlice.firstOrNull()) }
@@ -237,6 +237,19 @@ fun AnisuHomeScreen(
                 hasMorePages = hasMorePages || expandedCategoryRow.hasNextPage,
                 onLoadMore = onLoadMore,
                 onBack = { expandedCategoryRowKey = null },
+                onOpenDetails = onOpenDetails
+            )
+            return@Box
+        }
+
+        val currentFranchise = activeFranchise
+        if (currentFranchise != null) {
+            FranchiseTimelineScreen(
+                spec = currentFranchise,
+                pluginRows = catalogRows,
+                favoriteIds = favoriteIds,
+                onBack = { activeFranchise = null },
+                onPlayMedia = onPlayMedia,
                 onOpenDetails = onOpenDetails
             )
             return@Box
@@ -507,6 +520,23 @@ fun AnisuHomeScreen(
                                     )
                                 }
 
+                                // Top black glow scrim for crisp header contrast (lowered ~1cm below status bar)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .height(132.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0.0f to Color.Black.copy(alpha = 0.80f),
+                                                    0.45f to Color.Black.copy(alpha = 0.42f),
+                                                    1.0f to Color.Transparent
+                                                )
+                                            )
+                                        )
+                                )
+
                                 if (onOpenMenu != null &&
                                     effectiveHeaderStyle != PhoneHeaderStyle.SHIOPA_SHOWCASE &&
                                     effectiveHeaderStyle != PhoneHeaderStyle.ZANGETSU
@@ -516,14 +546,13 @@ fun AnisuHomeScreen(
                                             .align(Alignment.TopStart)
                                             .statusBarsPadding()
                                             .padding(
-                                                top = if (effectiveHeaderStyle == PhoneHeaderStyle.SPOTLIGHT) 10.dp else 12.dp,
+                                                top = 26.dp,
                                                 start = 16.dp
                                             )
                                             .size(42.dp)
-                                            .winterSnowCap(enabled = true, withIcicles = true, capHeight = 8.dp)
                                             .clip(CircleShape)
-                                            .background(if (isLightTheme) themeColors.surfaceHigh else Color.Black.copy(alpha = 0.42f))
-                                            .border(1.dp, if (isLightTheme) themeColors.borderSubtle else Color.White.copy(alpha = 0.18f), CircleShape)
+                                            .background(if (isLightTheme) themeColors.surfaceHigh else Color.Black.copy(alpha = 0.52f))
+                                            .border(1.dp, if (isLightTheme) themeColors.borderSubtle else Color.White.copy(alpha = 0.20f), CircleShape)
                                             .clickable(onClick = onOpenMenu),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -785,19 +814,33 @@ fun AnisuHomeScreen(
                     }
                 }
 
+                val franchiseInsertIndex = if (settledRows.size >= 3) 2 else settledRows.lastIndex.coerceAtLeast(0)
                 itemsIndexed(
                     settledRows,
                     key = { _, row -> "${row.providerId}_${row.id}" },
                     contentType = { _, _ -> "catalog_row" }
-                ) { _, row ->
+                ) { rowIndex, row ->
                     AnisuHomePosterRow(
                         row = row,
+                        rowIndex = rowIndex,
                         atelierState = atelier,
                         posterWidthDp = posterWidthDp,
                         zangetsuStyle = effectiveHeaderStyle == PhoneHeaderStyle.ZANGETSU,
                         onSeeAll = { expandedCategoryRowKey = "${row.providerId}_${row.id}" },
                         onOpenDetails = onOpenDetails
                     )
+                    if (rowIndex == franchiseInsertIndex) {
+                        FranchiseCollectionsRow(
+                            onOpenUniverse = { spec -> activeFranchise = spec }
+                        )
+                    }
+                }
+                if (settledRows.isEmpty()) {
+                    item(key = "franchise_collections_fallback") {
+                        FranchiseCollectionsRow(
+                            onOpenUniverse = { spec -> activeFranchise = spec }
+                        )
+                    }
                 }
 
                 if (isLoadingMore || hasMorePages) {
@@ -1216,7 +1259,7 @@ private fun AnisuHeroCarouselBanner(
                 }
         )
 
-        // Top-right controls: Provider Picker + Notification Bell
+        // Top-right controls: Provider Picker + Notification Bell (lowered ~1cm with dark glow)
         HeroTopRightControls(
             activeProviderName = activeProviderName,
             unreadNotificationCount = unreadNotificationCount,
@@ -1226,7 +1269,7 @@ private fun AnisuHeroCarouselBanner(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 12.dp, end = 16.dp)
+                .padding(top = 26.dp, end = 16.dp)
         )
 
         // Bottom Centered Editorial Overlay (Status Pill -> Logo -> Metadata -> 2-line Plot -> Play/+ /i -> Indicator)
@@ -1240,7 +1283,6 @@ private fun AnisuHeroCarouselBanner(
             // Centered Status Badge Pill
             Box(
                 modifier = Modifier
-                    .winterSnowCap(enabled = true, withIcicles = false, capHeight = 6.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.14f))
                     .border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape)
@@ -1372,7 +1414,6 @@ private fun AnisuHeroCarouselBanner(
                 Row(
                     modifier = Modifier
                         .height(46.dp)
-                        .winterSnowCap(enabled = true, withIcicles = false, capHeight = 9.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
                         .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
@@ -1398,7 +1439,6 @@ private fun AnisuHeroCarouselBanner(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .winterSnowCap(enabled = true, withIcicles = false, capHeight = 7.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -1416,7 +1456,6 @@ private fun AnisuHeroCarouselBanner(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .winterSnowCap(enabled = true, withIcicles = false, capHeight = 7.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -1484,10 +1523,9 @@ private fun HeroTopRightControls(
         Row(
             modifier = Modifier
                 .height(42.dp)
-                .winterSnowCap(enabled = true, withIcicles = true, capHeight = 9.dp)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.42f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                .background(Color.Black.copy(alpha = 0.52f))
+                .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                 .clickable(onClick = onOpenProviderPicker)
                 .padding(horizontal = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1520,10 +1558,9 @@ private fun HeroTopRightControls(
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .winterSnowCap(enabled = true, withIcicles = true, capHeight = 8.dp)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.42f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                .background(Color.Black.copy(alpha = 0.52f))
+                .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                 .clickable(onClick = onOpenNotifications),
             contentAlignment = Alignment.Center
         ) {
@@ -1574,17 +1611,45 @@ private fun AnisuHomeBackdrop(
     enabled: Boolean
 ) {
     val color = tint.value
+    val isLight = KestrelTheme.colors.isLightTheme
     Box(modifier = Modifier.fillMaxSize()) {
-        AtelierBackdropLayer(
-            settings = settings,
-            dynamicTintColor = if (enabled && color != Color.Transparent) color else null
-        )
-        com.kestrel.core.designsystem.KizakuWinterSnowfallOverlay(
-            modifier = Modifier.fillMaxSize(),
-            flakeCount = 46,
-            showFrostCorners = true,
-            enabled = settings.backgroundAnimation != com.kestrel.domain.model.BackgroundAnimationStyle.NONE
-        )
+        if (enabled && color != Color.Transparent) {
+            AtelierBackdropLayer(
+                settings = settings,
+                dynamicTintColor = color
+            )
+        } else if (isLight) {
+            AtelierBackdropLayer(settings = settings, dynamicTintColor = null)
+        } else {
+            // Default reference ambient dark backdrop (teal/warm dark moody glow; dynamic bg overrides when enabled)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0B0E11))
+                    .drawWithCache {
+                        val topTeal = Brush.radialGradient(
+                            colors = listOf(Color(0x5212383D), Color.Transparent),
+                            center = Offset(size.width * 0.18f, size.height * 0.22f),
+                            radius = size.maxDimension * 0.62f
+                        )
+                        val midWarm = Brush.radialGradient(
+                            colors = listOf(Color(0x3D3A2A1E), Color.Transparent),
+                            center = Offset(size.width * 0.85f, size.height * 0.56f),
+                            radius = size.maxDimension * 0.58f
+                        )
+                        val lowTeal = Brush.radialGradient(
+                            colors = listOf(Color(0x3614353C), Color.Transparent),
+                            center = Offset(size.width * 0.30f, size.height * 0.88f),
+                            radius = size.maxDimension * 0.55f
+                        )
+                        onDrawBehind {
+                            drawRect(topTeal)
+                            drawRect(midWarm)
+                            drawRect(lowTeal)
+                        }
+                    }
+            )
+        }
     }
 }
 
@@ -1853,13 +1918,32 @@ private fun ZangetsuHeroBanner(
 @Composable
 private fun AnisuHomePosterRow(
     row: CatalogRow,
+    rowIndex: Int = 0,
     atelierState: com.kestrel.core.preferences.KestrelAtelierConfig,
     posterWidthDp: androidx.compose.ui.unit.Dp = 122.dp,
     zangetsuStyle: Boolean = false,
     onSeeAll: () -> Unit,
     onOpenDetails: (MediaSummary) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
+    val titleLow = row.title.lowercase(Locale.US)
+    val isTop10Row = "top 10" in titleLow || "top ten" in titleLow || "ranked" in titleLow
+    val isLandscapeRow = !isTop10Row && (
+        "just added" in titleLow ||
+            "new season" in titleLow ||
+            "continue" in titleLow ||
+            "recent" in titleLow ||
+            "latest" in titleLow ||
+            (rowIndex % 5 == 3)
+        )
+    val isTallFeatureRow = !isTop10Row && !isLandscapeRow && (
+        "international" in titleLow ||
+            "popular anime" in titleLow ||
+            "popular this week" in titleLow ||
+            (rowIndex % 5 == 4)
+        )
+    val effectivePosterWidth = if (isTallFeatureRow) (posterWidthDp.value * 1.12f).dp else posterWidthDp
+
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1900,14 +1984,158 @@ private fun AnisuHomePosterRow(
                 itemsIndexed(
                     items = stableItems,
                     key = { idx, item -> "${row.providerId}_${row.id}_${item.id}_$idx" },
-                    contentType = { _, _ -> "poster_card" }
-                ) { _, item ->
-                    AnisuPosterCard(
-                        item = item,
-                        modifier = Modifier.width(posterWidthDp),
-                        atelierOverride = atelierState,
-                        onClick = { onOpenDetails(item) }
-                    )
+                    contentType = { _, _ ->
+                        when {
+                            isTop10Row -> "top10_card"
+                            isLandscapeRow -> "landscape_card"
+                            else -> "poster_card"
+                        }
+                    }
+                ) { idx, item ->
+                    when {
+                        isTop10Row -> {
+                            val req = rememberKestrelImageRequest(
+                                url = item.posterUrl?.takeIf { it.isNotBlank() } ?: item.backdropUrl,
+                                headers = item.posterHeaders,
+                                width = POSTER_REQUEST_WIDTH,
+                                height = POSTER_REQUEST_HEIGHT
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(152.dp)
+                                    .height(216.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFF151820))
+                                    .clickable { onOpenDetails(item) }
+                            ) {
+                                AsyncImage(
+                                    model = req,
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0.48f to Color.Transparent,
+                                                    1.0f to Color.Black.copy(alpha = 0.88f)
+                                                )
+                                            )
+                                        )
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Text(
+                                        text = (idx + 1).toString(),
+                                        color = Color.White,
+                                        fontSize = 38.sp,
+                                        fontWeight = FontWeight.Black,
+                                        lineHeight = 36.sp,
+                                        style = TextStyle(
+                                            shadow = Shadow(
+                                                color = Color.Black.copy(alpha = 0.9f),
+                                                offset = Offset(0f, 2f),
+                                                blurRadius = 8f
+                                            )
+                                        )
+                                    )
+                                    Text(
+                                        text = item.title,
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(bottom = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        isLandscapeRow -> {
+                            val req = rememberKestrelImageRequest(
+                                url = item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl,
+                                headers = item.posterHeaders,
+                                width = 640,
+                                height = 360
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .width(256.dp)
+                                    .clickable { onOpenDetails(item) },
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(144.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF151820))
+                                ) {
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    item.rating?.takeIf { it > 0.0 }?.let { r ->
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(8.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.Black.copy(alpha = 0.68f))
+                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = String.format(Locale.US, "%.1f", r),
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = item.title,
+                                    color = KestrelTheme.colors.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = listOfNotNull(
+                                        item.year?.toString(),
+                                        when (item.type) {
+                                            MediaType.TV_SERIES -> "Series"
+                                            MediaType.ANIME -> "Anime"
+                                            else -> null
+                                        }
+                                    ).joinToString(" • "),
+                                    color = KestrelTheme.colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        else -> {
+                            AnisuPosterCard(
+                                item = item,
+                                modifier = Modifier.width(effectivePosterWidth),
+                                atelierOverride = atelierState,
+                                onClick = { onOpenDetails(item) }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2428,7 +2656,6 @@ private fun HomeFilterPill(
     val colors = KestrelTheme.colors
     Box(
         modifier = Modifier
-            .winterSnowCap(enabled = !selected, withIcicles = false, capHeight = 7.dp)
             .clip(CircleShape)
             .background(
                 when {

@@ -22,6 +22,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.Cipher
@@ -57,8 +58,15 @@ class BuiltInPlaybackScrapers @Inject constructor(
     }
 
     companion object {
-        const val FOURK_HDHUB_BASE = "https://4khdhub.lol"
+        const val FOURK_HDHUB_BASE = "https://4khdhub.one"
         const val HDHUB4U_BASE = "https://hdhub4u.md"
+        private const val HDHUB4U_SEARCH_API = "https://search.pingora.fyi/collections/post/documents/search"
+        private const val HDHUB4U_FALLBACK_MIRROR = "https://hdhub4u.ag"
+        @Volatile private var cached4kHdHubBase: String? = null
+        @Volatile private var cached4kHdHubBaseAtMs: Long = 0L
+        @Volatile private var cachedHdHub4uBase: String? = null
+        @Volatile private var cachedHdHub4uBaseAtMs: Long = 0L
+        private const val MIRROR_CACHE_TTL_MS = 15 * 60 * 1000L
         const val ANIMESALT_BASE = "https://animesalt.cx"
         const val ANIKOTO_BASE = "https://anikoto.cz"
         const val GOGOANIME_BUZZ_BASE = "https://gogoanime.buzz"
@@ -164,8 +172,30 @@ class BuiltInPlaybackScrapers @Inject constructor(
     }
 
     // =========================================================================
-    // 1. 4KHDHUB (4K / 1080p / 720p Multi-Lang -> Direct R2 MKV / PixelDrain)
+    // 1. 4KHDHUB.ONE (fresh live-redirect scraper -> 4K/1080p/720p direct cloud)
     // =========================================================================
+
+    private fun resolveLive4kHdHubBase(): String {
+        val now = System.currentTimeMillis()
+        cached4kHdHubBase?.let { cached ->
+            if (now - cached4kHdHubBaseAtMs < MIRROR_CACHE_TTL_MS) return cached
+        }
+        val resolved = runCatching {
+            val req = Request.Builder()
+                .url("$FOURK_HDHUB_BASE/")
+                .header("User-Agent", MOBILE_CHROME_UA)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url
+                "${finalUrl.scheme}://${finalUrl.host}"
+            }
+        }.getOrNull()?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: FOURK_HDHUB_BASE
+        cached4kHdHubBase = resolved
+        cached4kHdHubBaseAtMs = now
+        return resolved
+    }
 
     private fun scrape4kHdHub(
         title: String,
@@ -174,143 +204,177 @@ class BuiltInPlaybackScrapers @Inject constructor(
         episode: Int,
         onStream: (StreamSource) -> Unit
     ) {
+        val liveBase = resolveLive4kHdHubBase()
         val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
-        val searchHtml = httpGet("$FOURK_HDHUB_BASE/?s=$enc", "$FOURK_HDHUB_BASE/") ?: return
-        val doc = Jsoup.parse(searchHtml, FOURK_HDHUB_BASE)
+        val searchHtml = httpGet("$liveBase/?s=$enc", "$liveBase/") ?: return
+        val doc = Jsoup.parse(searchHtml, liveBase)
 
         val candidates = doc.select("a.movie-card[href], a[href*=-movie-], a[href*=-series-]")
             .mapNotNull { a ->
-                val href = a.absUrl("href").ifBlank { "$FOURK_HDHUB_BASE${a.attr("href")}" }
-                // Extract clean REAL title from img[alt] or aria-label (NOT full badge text!)
-                val rawLabel = a.selectFirst("img[alt]")?.attr("alt")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: a.attr("aria-label").removeSuffix(" details").trim()
-                        .takeIf { it.isNotBlank() }
-                    ?: a.selectFirst("h3, h2, .movie-card-title")?.text()?.trim()
-                        ?.takeIf { it.isNotBlank() }
+                val rawHref = a.attr("href").trim()
+                val href = when {
+                    rawHref.startsWith("http", ignoreCase = true) -> rawHref
+                    rawHref.startsWith("/") -> "$liveBase$rawHref"
+                    rawHref.isNotBlank() -> "$liveBase/$rawHref"
+                    else -> return@mapNotNull null
+                }
+                val rawLabel = a.selectFirst("img[alt]")?.attr("alt")?.takeIf { it.isNotBlank() }
+                    ?: a.attr("aria-label").removeSuffix(" details").trim().takeIf { it.isNotBlank() }
+                    ?: a.selectFirst(".movie-card-title, h3, h2")?.text()?.trim()?.takeIf { it.isNotBlank() }
                     ?: href.trimEnd('/').substringAfterLast('/')
                         .replace(Regex("-(movie|series)-\\d+$"), "")
                         .replace('-', ' ')
-                // Strip studio/release suffixes like " - MGMP" or " (2022)"
                 val cleanLabel = rawLabel
                     .replace(Regex("\\s+-\\s+[A-Z0-9]{2,8}$"), "")
                     .replace(Regex("\\s+details$", RegexOption.IGNORE_CASE), "")
                     .trim()
                 val yearInCard = Regex("\\b(19|20)\\d{2}\\b").find(a.text())?.value?.toIntOrNull()
                 val matchScore = scoreTitleMatch(cleanLabel, title, yearInCard ?: year, requireYear = year)
-                if (matchScore < 100) return@mapNotNull null
+                if (matchScore < 95) return@mapNotNull null
                 Triple(href, cleanLabel, matchScore)
             }
             .distinctBy { it.first }
             .sortedByDescending { it.third }
-            .take(2)
+            .take(3)
 
-        val gmRegex = Regex("https?://greenmotors\\.[a-z]+/\\?id=[^\"'\\s<>]+")
+        val resolverRegex = Regex(
+            """https?://(?:greenmotors\.[a-z]+/\?id=[^"'\s<>]+|hubcloud\.[a-z]+/drive/[^"'\s<>]+|hubdrive\.[a-z]+/file/[^"'\s<>]+|vcloud\.[a-z]+/[^"'\s<>]+|pixeldrain\.[a-z]+/u/[^"'\s<>]+)""",
+            RegexOption.IGNORE_CASE
+        )
+
         for ((detailUrl, detailTitle, _) in candidates) {
-            val detailHtml = httpGet(detailUrl, "$FOURK_HDHUB_BASE/") ?: continue
-            val detailDoc = Jsoup.parse(detailHtml, FOURK_HDHUB_BASE)
+            val detailHtml = httpGet(detailUrl, "$liveBase/") ?: continue
+            val detailDoc = Jsoup.parse(detailHtml, liveBase)
 
-            // Double-check detail page <title> matches requested title & year (blocks wrong pages!)
             val pageTitle = detailDoc.title()
                 .replace(Regex("\\s*-\\s*4K-?HDHub.*$", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("\\s+-\\s+[A-Z0-9]{2,8}$"), "")
                 .trim()
-            if (pageTitle.isNotBlank() && scoreTitleMatch(pageTitle, title, year, requireYear = year) < 90) {
+            if (pageTitle.isNotBlank() && scoreTitleMatch(pageTitle, title, year, requireYear = year) < 85) {
                 continue
             }
 
-            // CRITICAL: Prefer individual `div.episode-download-item` over season-pack `div.download-item`
-            // so we pick fast single-episode 1.3–3.5 GB streams instead of 115 GB season packs!
+            // Prefer individual episode blocks for TV/Anime so we avoid multi-GB season packs
             val epItems = detailDoc.select("div.episode-download-item")
-            val allItems = if (epItems.isNotEmpty() && season > 0 && episode > 0) epItems else detailDoc.select("div.download-item")
+            val allItems = if (epItems.isNotEmpty() && season > 0 && episode > 0) {
+                epItems
+            } else {
+                detailDoc.select("div.download-item")
+            }
+
             val matched = if (season > 0 && episode > 0) {
                 val epRx = Regex("(s0*${season}[\\s._-]*e0*${episode}\\b|\\bep(?:isode)?[\\s._-]*0*${episode}\\b)", RegexOption.IGNORE_CASE)
-                val exactEp = allItems.filter { item ->
-                    val txt = item.text()
-                    epRx.containsMatchIn(txt) && !isSeasonPackLabel(txt)
-                }
-                exactEp.ifEmpty {
-                    allItems.filter { !isSeasonPackLabel(it.text()) }.ifEmpty { allItems }
-                }
+                allItems.filter { epRx.containsMatchIn(it.text()) && !isSeasonPackLabel(it.text()) }
+                    .ifEmpty { allItems.filter { !isSeasonPackLabel(it.text()) } }
+                    .ifEmpty { allItems }
             } else {
                 allItems.filter { !isSeasonPackLabel(it.text()) }.ifEmpty { allItems }
             }
 
-            val gmTargets = if (matched.isNotEmpty()) {
-                // Sort smaller/1080p streamable items first so they resolve & emit fastest!
-                val prioritized = matched.sortedBy { item ->
-                    val txt = item.text()
-                    val sizeGb = parseSizeGb(txt) ?: 3.0
-                    when {
-                        sizeGb in 0.25..2.8 -> 0
-                        sizeGb in 2.8..5.5 -> 1
-                        sizeGb in 5.5..9.0 -> 2
-                        else -> 3
-                    } + (if (txt.contains("1080p", true)) 0 else if (txt.contains("720p", true)) 1 else 2)
+            val prioritized = matched.sortedBy { item ->
+                val txt = item.text()
+                val sizeGb = parseSizeGb(txt) ?: 3.0
+                val sizeRank = when {
+                    sizeGb in 0.2..2.8 -> 0
+                    sizeGb in 2.8..5.5 -> 1
+                    sizeGb in 5.5..9.5 -> 2
+                    else -> 3
                 }
-                prioritized.take(16).flatMap { item ->
+                val qRank = when {
+                    txt.contains("1080p", true) -> 0
+                    txt.contains("720p", true) -> 1
+                    txt.contains("2160p", true) || txt.contains("4k", true) -> 2
+                    else -> 3
+                }
+                sizeRank + qRank
+            }
+
+            val targets = if (prioritized.isNotEmpty()) {
+                prioritized.take(14).flatMap { item ->
                     val label = item.selectFirst("div.download-header, .episode-title")?.text()?.trim()
                         ?: item.text().take(140).trim().ifBlank { detailTitle }
-                    gmRegex.findAll(item.outerHtml())
+                    resolverRegex.findAll(item.outerHtml())
                         .map { it.value.replace("&amp;", "&") to label }
                         .distinct()
                         .take(3)
                         .toList()
                 }
             } else {
-                val allGm = gmRegex.findAll(detailHtml)
+                resolverRegex.findAll(detailHtml)
                     .map { it.value.replace("&amp;", "&") to "$detailTitle • Multi" }
                     .distinct()
+                    .take(14)
                     .toList()
-                (allGm.takeLast(8) + allGm.take(8)).distinctBy { it.first }
             }
 
-            val seenHubCloud = HashSet<String>()
-            for ((gmUrl, label) in gmTargets) {
+            val seenHub = HashSet<String>()
+            for ((rawUrl, label) in targets) {
                 if (season > 0 && episode > 0 && isSeasonPackLabel(label)) continue
-                val targetUrl = decodeGreenMotors(gmUrl) ?: continue
+                val resolvedUrl = if (rawUrl.contains("greenmotors.", true)) {
+                    decodeGreenMotors(rawUrl, "$liveBase/") ?: continue
+                } else {
+                    rawUrl
+                }
                 when {
-                    targetUrl.contains("hubdrive.", true) -> {
-                        val hdHtml = httpGet(targetUrl, gmUrl) ?: continue
-                        val hcUrl = Regex("https?://hubcloud\\.[a-z]+/drive/[^\"'\\s<>]+").find(hdHtml)?.value ?: continue
-                        if (seenHubCloud.add(hcUrl)) {
-                            resolveHubCloudDirect(hcUrl, label, "4KHDHub", onStream)
+                    resolvedUrl.contains("hubdrive.", true) -> {
+                        val hdHtml = httpGet(resolvedUrl, rawUrl) ?: continue
+                        val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\s<>]+""").find(hdHtml)?.value ?: continue
+                        if (seenHub.add(hcUrl)) {
+                            resolveHubCloudDirect(hcUrl, label, "4KHDHub.one", onStream)
                         }
                     }
-                    targetUrl.contains("hubcloud.", true) || targetUrl.contains("vcloud.", true) -> {
-                        if (seenHubCloud.add(targetUrl)) {
-                            resolveHubCloudDirect(targetUrl, label, "4KHDHub", onStream)
+                    resolvedUrl.contains("hubcloud.", true) || resolvedUrl.contains("vcloud.", true) -> {
+                        if (seenHub.add(resolvedUrl)) {
+                            resolveHubCloudDirect(resolvedUrl, label, "4KHDHub.one", onStream)
                         }
+                    }
+                    resolvedUrl.contains("pixeldrain.", true) -> {
+                        emitPixelDrainDirect(resolvedUrl, label, "4KHDHub.one", onStream)
                     }
                 }
             }
         }
     }
 
-    private fun decodeGreenMotors(gmUrl: String): String? {
-        val html = httpGet(gmUrl, "$FOURK_HDHUB_BASE/") ?: return null
-        val m = Regex("s\\('o',\\s*'([^']+)'").find(html) ?: return null
-        return runCatching {
-            val s1 = String(Base64.decode(m.groupValues[1], Base64.DEFAULT), Charsets.ISO_8859_1)
-            val s2 = String(Base64.decode(s1, Base64.DEFAULT), Charsets.ISO_8859_1)
-            val s3 = rot13(s2)
-            val s4 = String(Base64.decode(s3, Base64.DEFAULT), Charsets.UTF_8)
-            val targetB64 = json.parseToJsonElement(s4).jsonObject["o"]?.jsonPrimitive?.contentOrNull ?: return@runCatching null
-            String(Base64.decode(targetB64, Base64.DEFAULT), Charsets.UTF_8).takeIf { it.startsWith("http") }
-        }.getOrNull()
+    private fun decodeGreenMotors(gmUrl: String, referer: String = "$FOURK_HDHUB_BASE/"): String? {
+        val html = httpGet(gmUrl, referer) ?: return null
+        val m = Regex("s\\('o',\\s*'([^']+)'").find(html)
+        if (m != null) {
+            val decoded = runCatching {
+                val s1 = String(Base64.decode(m.groupValues[1], Base64.DEFAULT), Charsets.ISO_8859_1)
+                val s2 = String(Base64.decode(s1, Base64.DEFAULT), Charsets.ISO_8859_1)
+                val s3 = rot13(s2)
+                val s4 = String(Base64.decode(s3, Base64.DEFAULT), Charsets.UTF_8)
+                val targetB64 = json.parseToJsonElement(s4).jsonObject["o"]?.jsonPrimitive?.contentOrNull
+                    ?: return@runCatching null
+                String(Base64.decode(targetB64, Base64.DEFAULT), Charsets.UTF_8)
+                    .takeIf { it.startsWith("http", ignoreCase = true) }
+            }.getOrNull()
+            if (!decoded.isNullOrBlank()) return decoded
+        }
+        return Regex("""https?://(?:hubcloud|hubdrive|vcloud)\.[a-z]+/(?:drive|file)/[^"'\s<>]+""", RegexOption.IGNORE_CASE)
+            .find(html)?.value
     }
 
     // =========================================================================
-    // 1B. HDHUB4U (https://hdhub4u.md/ -> live mirror e.g. hdhub4u.ms, 4K/1080p/720p)
+    // 1B. HDHUB4U.MD (Live Host API + Typesense search.pingora.fyi API)
     // =========================================================================
 
     private fun resolveLiveHdHub4uBase(): String {
+        val now = System.currentTimeMillis()
+        cachedHdHub4uBase?.let { cached ->
+            if (now - cachedHdHub4uBaseAtMs < MIRROR_CACHE_TTL_MS) return cached
+        }
+        val cal = Calendar.getInstance()
+        val versionParam = (cal.get(Calendar.YEAR).toLong() * 1_000_000L) +
+            ((cal.get(Calendar.MONTH) + 1).toLong() * 10_000L) +
+            (cal.get(Calendar.DAY_OF_MONTH).toLong() * 100L) +
+            (cal.get(Calendar.HOUR_OF_DAY).toLong() + 1L)
         val hostApis = listOf(
-            "https://h4.suncdn.org/host/",
-            "https://dns.pingora.fyi/v2/host",
-            "https://points.topapii.com/host/",
-            "https://ml.theapii.org/host/",
-            "https://cdn.hub4u.cloud/host/"
+            "https://h4.suncdn.org/host/?v=$versionParam",
+            "https://points.topapii.com/host/?v=$versionParam",
+            "https://ml.theapii.org/host/?v=$versionParam",
+            "https://dns.pingora.fyi/v2/host?v=$versionParam"
         )
         for (api in hostApis) {
             val found = runCatching {
@@ -331,9 +395,15 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     } else null
                 }
             }.getOrNull()
-            if (!found.isNullOrBlank()) return found
+            if (!found.isNullOrBlank()) {
+                cachedHdHub4uBase = found
+                cachedHdHub4uBaseAtMs = now
+                return found
+            }
         }
-        return "https://new19.hdhub4u.cl"
+        cachedHdHub4uBase = HDHUB4U_FALLBACK_MIRROR
+        cachedHdHub4uBaseAtMs = now
+        return HDHUB4U_FALLBACK_MIRROR
     }
 
     private fun scrapeHdHub4u(
@@ -345,31 +415,43 @@ class BuiltInPlaybackScrapers @Inject constructor(
     ) {
         val baseUrl = resolveLiveHdHub4uBase()
         val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
-        val searchHtml = httpGet("$baseUrl/?s=$enc", "$baseUrl/") ?: return
-        val doc = Jsoup.parse(searchHtml, baseUrl)
 
-        val candidates = doc.select("ul.recent-movies li.thumb a[href], article a[href], h2 a[href], figure a[href]")
-            .mapNotNull { a ->
-                val href = a.absUrl("href").trim()
-                if (!href.startsWith("http", ignoreCase = true)) return@mapNotNull null
-                if (href.contains("/category/", true) || href.contains("/tag/", true) ||
-                    href.contains("/page/", true) || href.contains("/feed/", true) ||
-                    href.trimEnd('/').equals(baseUrl.trimEnd('/'), ignoreCase = true)
-                ) return@mapNotNull null
-                val rawLabel = a.selectFirst("img[alt]")?.attr("alt")?.takeIf { it.isNotBlank() }
-                    ?: a.attr("title").takeIf { it.isNotBlank() }
-                    ?: a.text().trim()
-                if (rawLabel.isBlank()) return@mapNotNull null
-                val score = scoreTitleMatch(rawLabel, title, year, requireYear = year)
-                if (score < 90) return@mapNotNull null
-                Triple(href, rawLabel, score)
+        // Primary: HDHub4u's real Typesense search API (because `/?s=` now redirects to `/?t=1`)
+        val apiCandidates = runCatching {
+            val searchUrl = "$HDHUB4U_SEARCH_API?q=$enc&query_by=post_title,imdb_id&per_page=15"
+            val raw = httpGetWithHeaders(
+                searchUrl,
+                mapOf(
+                    "User-Agent" to MOBILE_CHROME_UA,
+                    "Referer" to "$baseUrl/",
+                    "Origin" to baseUrl
+                )
+            ) ?: return@runCatching emptyList()
+            val hits = json.parseToJsonElement(raw).jsonObject["hits"]?.jsonArray ?: return@runCatching emptyList()
+            hits.mapNotNull { hit ->
+                val docObj = hit.jsonObject["document"]?.jsonObject ?: return@mapNotNull null
+                val postTitle = docObj["post_title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val rawPermalink = docObj["permalink"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (postTitle.isBlank() || rawPermalink.isBlank()) return@mapNotNull null
+                // Rewrite stale mirror host in permalink to the live resolved mirror host
+                val livePermalink = runCatching {
+                    val parsed = URI(rawPermalink)
+                    val path = parsed.rawPath.orEmpty()
+                    "$baseUrl$path"
+                }.getOrDefault(rawPermalink)
+                val score = scoreTitleMatch(postTitle, title, year, requireYear = year)
+                if (score < 85) return@mapNotNull null
+                Triple(livePermalink, postTitle, score)
             }
+        }.getOrDefault(emptyList())
+
+        val candidates = apiCandidates
             .distinctBy { it.first }
             .sortedByDescending { it.third }
             .take(3)
 
         val cloudRegex = Regex(
-            """https?://(?:hubcloud\.[^"'\\s<>]+|vcloud\.[^"'\\s<>]+|hubdrive\.[^"'\\s<>]+|greenmotors\.[^"'\\s<>]+|new\d*\.gdflix\.[^"'\\s<>]+|gdflix\.[^"'\\s<>]+|pixeldrain\.[^"'\\s<>]+|fastdl\.[^"'\\s<>]+|dl\.fastdlserver\.[^"'\\s<>]+)[^"'\\s<>]*""",
+            """https?://(?:hubcloud\.[^"'\s<>]+|vcloud\.[^"'\s<>]+|hubdrive\.[^"'\s<>]+|greenmotors\.[^"'\s<>]+|new\d*\.gdflix\.[^"'\s<>]+|gdflix\.[^"'\s<>]+|pixeldrain\.[^"'\s<>]+|fastdl\.[^"'\s<>]+|dl\.fastdlserver\.[^"'\s<>]+)[^"'\s<>]*""",
             RegexOption.IGNORE_CASE
         )
 
@@ -381,7 +463,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
             val scopedHtml = if (season > 0 && episode > 0) {
                 val epRx = Regex("""(s0*${season}[\s._-]*e0*${episode}\b|\bep(?:isode)?[\s._-]*0*${episode}\b)""", RegexOption.IGNORE_CASE)
                 val matchingBlocks = detailDoc.select("p, h3, h4, div").filter { el ->
-                    el.ownText().let { epRx.containsMatchIn(it) } ||
+                    epRx.containsMatchIn(el.ownText()) ||
                         el.select("a").any { epRx.containsMatchIn(it.text()) }
                 }
                 if (matchingBlocks.isNotEmpty()) matchingBlocks.joinToString("\n") { it.outerHtml() } else detailHtml
@@ -392,33 +474,33 @@ class BuiltInPlaybackScrapers @Inject constructor(
             val targets = cloudRegex.findAll(scopedHtml)
                 .map { it.value.replace("&amp;", "&") }
                 .distinct()
-                .take(10)
+                .take(12)
                 .toList()
 
             val seenHub = HashSet<String>()
             for (rawTarget in targets) {
                 val resolvedTarget = if (rawTarget.contains("greenmotors.", true)) {
-                    decodeGreenMotors(rawTarget) ?: continue
+                    decodeGreenMotors(rawTarget, detailUrl) ?: continue
                 } else {
                     rawTarget
                 }
                 when {
                     resolvedTarget.contains("hubdrive.", true) -> {
                         val hdHtml = httpGet(resolvedTarget, detailUrl) ?: continue
-                        val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\\s<>]+""").find(hdHtml)?.value ?: continue
+                        val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\s<>]+""").find(hdHtml)?.value ?: continue
                         if (seenHub.add(hcUrl)) {
-                            resolveHubCloudDirect(hcUrl, detailTitle, "HDHub4u", onStream)
+                            resolveHubCloudDirect(hcUrl, detailTitle, "HDHub4u.md", onStream)
                         }
                     }
                     resolvedTarget.contains("hubcloud.", true) || resolvedTarget.contains("vcloud.", true) -> {
                         if (seenHub.add(resolvedTarget)) {
-                            resolveHubCloudDirect(resolvedTarget, detailTitle, "HDHub4u", onStream)
+                            resolveHubCloudDirect(resolvedTarget, detailTitle, "HDHub4u.md", onStream)
                         }
                     }
                     resolvedTarget.contains("pixeldrain.", true) ->
-                        emitPixelDrainDirect(resolvedTarget, detailTitle, "HDHub4u", onStream)
+                        emitPixelDrainDirect(resolvedTarget, detailTitle, "HDHub4u.md", onStream)
                     resolvedTarget.contains("gdflix.", true) || resolvedTarget.contains("fastdl", true) ->
-                        resolveGdFlixOrFastDl(resolvedTarget, detailUrl, detailTitle, "HDHub4u", onStream)
+                        resolveGdFlixOrFastDl(resolvedTarget, detailUrl, detailTitle, "HDHub4u.md", onStream)
                 }
             }
         }
@@ -1437,7 +1519,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 else -> 120
             }
             val (directUrl, serverName, format, bonus) = when {
-                "r2.cloudflarestorage.com" in hrefLower || "fsl" in textLower ->
+                "r2.cloudflarestorage.com" in hrefLower || "fsl" in textLower || "fslv2" in hrefLower ->
                     Quad(rawHref, "$siteTag • FSL$sizeSuffix", inferContainerFormat("$fileLabel $rawHref"), 180 + sizeBonus)
                 "pixeldrain." in hrefLower -> {
                     val fid = Regex("/u/([A-Za-z0-9]+)").find(rawHref)?.groupValues?.get(1)
@@ -1445,7 +1527,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     val pd = if (fid != null) "https://$host/api/file/$fid?download" else rawHref
                     Quad(pd, "$siteTag • Pixel$sizeSuffix", inferContainerFormat(fileLabel), 160 + sizeBonus)
                 }
-                "workers.dev" in hrefLower || "r2.dev" in hrefLower ->
+                "workers.dev" in hrefLower || "r2.dev" in hrefLower || "hubcdn." in hrefLower ->
                     Quad(rawHref, "$siteTag • Cloud$sizeSuffix", inferContainerFormat("$fileLabel $rawHref"), 130 + sizeBonus)
                 else -> continue
             }

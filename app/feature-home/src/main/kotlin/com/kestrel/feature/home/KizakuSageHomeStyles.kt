@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -62,7 +63,6 @@ import java.util.Locale
 import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.KizakuMintPalette
-import com.kestrel.core.designsystem.KizakuWinterSnowfallOverlay
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.preferences.KizakuHomeStyle
 import com.kestrel.domain.model.CatalogRow
@@ -133,27 +133,21 @@ fun KizakuSageHomeScreen(
     Box(modifier = modifier.fillMaxSize()) {
         when (style) {
             KizakuHomeStyle.EDITORIAL_SAGE -> EditorialSageHome(
-                c, navClearance.value, providerLabel, heroSlice, topPicks, continueWatching, watchlistCount,
+                c, navClearance.value, providerLabel, heroSlice, topPicks, catalogRows, continueWatching, watchlistCount,
                 activeFilter, onSelectFilter, onOpenSearch, onOpenNotifications, onOpenMenu,
                 onOpenMedia, onPlayMedia, onToggleWatchlist, onOpenAiCurator, onOpenWatchlist, Modifier.fillMaxSize()
             )
             KizakuHomeStyle.CINEMA_BANNER -> CinemaBannerHome(
-                c, navClearance.value, providerLabel, heroSlice, topPicks, recentRow,
+                c, navClearance.value, providerLabel, heroSlice, topPicks, recentRow, catalogRows,
                 activeFilter, onSelectFilter, onOpenProviderPicker, onOpenSearch, onOpenNotifications,
                 onOpenMenu, onOpenMedia, onPlayMedia, onToggleWatchlist, Modifier.fillMaxSize()
             )
             KizakuHomeStyle.COMPACT_SPLIT, KizakuHomeStyle.CLASSIC_KIZAKU -> CompactSplitHome(
-                c, navClearance.value, providerLabel, heroSlice, topPicks, continueWatching,
+                c, navClearance.value, providerLabel, heroSlice, topPicks, catalogRows, continueWatching,
                 activeFilter, onSelectFilter, onOpenSearch, onOpenNotifications, onOpenMenu,
                 onOpenMedia, onPlayMedia, onToggleWatchlist, onOpenAiCurator, Modifier.fillMaxSize()
             )
         }
-        KizakuWinterSnowfallOverlay(
-            modifier = Modifier.fillMaxSize(),
-            flakeCount = 46,
-            showFrostCorners = true,
-            enabled = true
-        )
     }
 }
 
@@ -167,6 +161,7 @@ private fun EditorialSageHome(
     providerLabel: String,
     heroItems: List<MediaSummary>,
     topPicks: List<MediaSummary>,
+    catalogRows: List<CatalogRow>,
     continueWatching: List<LibraryEntry>,
     watchlistCount: Int,
     activeFilter: HomeFeedFilter,
@@ -267,7 +262,7 @@ private fun EditorialSageHome(
             item { SageSectionHeader("Continue Watching", c) }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(continueWatching.distinctBy { it.mediaId }.take(8), key = { it.mediaId }) { entry ->
+                    items(continueWatching.distinctBy { it.mediaId }, key = { it.mediaId }) { entry ->
                         SageContinueCard(c, entry) {
                             onPlayMedia(
                                 MediaSummary(
@@ -285,6 +280,9 @@ private fun EditorialSageHome(
                 }
             }
         }
+        itemsIndexed(catalogRows, key = { idx, row -> "sage_row_${row.providerId}_${row.id}_$idx" }) { idx, row ->
+            SageMixedCatalogRow(c = c, row = row, rowIndex = idx, onOpenMedia = onOpenMedia)
+        }
     }
 }
 
@@ -299,6 +297,7 @@ private fun CinemaBannerHome(
     heroItems: List<MediaSummary>,
     topRated: List<MediaSummary>,
     recentlyAdded: List<MediaSummary>,
+    catalogRows: List<CatalogRow>,
     activeFilter: HomeFeedFilter,
     onSelectFilter: (HomeFeedFilter) -> Unit,
     onOpenProviderPicker: () -> Unit,
@@ -436,6 +435,9 @@ private fun CinemaBannerHome(
                 }
             }
         }
+        itemsIndexed(catalogRows, key = { idx, row -> "cinema_row_${row.providerId}_${row.id}_$idx" }) { idx, row ->
+            SageMixedCatalogRow(c = c, row = row, rowIndex = idx, onOpenMedia = onOpenMedia)
+        }
     }
 }
 
@@ -449,6 +451,7 @@ private fun CompactSplitHome(
     providerLabel: String,
     heroItems: List<MediaSummary>,
     topPicks: List<MediaSummary>,
+    catalogRows: List<CatalogRow>,
     continueWatching: List<LibraryEntry>,
     activeFilter: HomeFeedFilter,
     onSelectFilter: (HomeFeedFilter) -> Unit,
@@ -573,7 +576,7 @@ private fun CompactSplitHome(
             item { SageSectionHeader("Continue Watching", c) }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(continueWatching.distinctBy { it.mediaId }.take(8), key = { it.mediaId }) { entry ->
+                    items(continueWatching.distinctBy { it.mediaId }, key = { it.mediaId }) { entry ->
                         SageContinueCard(c, entry) {
                             onPlayMedia(
                                 MediaSummary(
@@ -592,6 +595,9 @@ private fun CompactSplitHome(
             }
         }
         item { SageFilterRow(c, activeFilter, onSelectFilter) }
+        itemsIndexed(catalogRows, key = { idx, row -> "split_row_${row.providerId}_${row.id}_$idx" }) { idx, row ->
+            SageMixedCatalogRow(c = c, row = row, rowIndex = idx, onOpenMedia = onOpenMedia)
+        }
     }
 }
 
@@ -796,3 +802,124 @@ private fun SagePagerDots(c: SageHomeColors, current: Int, count: Int) {
 
 private fun formatSageRating(rating: Double): String =
     String.format(Locale.US, "%.1f", rating.coerceIn(0.0, 10.0))
+
+@Composable
+private fun SageMixedCatalogRow(
+    c: SageHomeColors,
+    row: CatalogRow,
+    rowIndex: Int,
+    onOpenMedia: (MediaSummary) -> Unit
+) {
+    val safeItems = row.items.distinctBy { "${it.id}:${it.url}" }
+    if (safeItems.isEmpty()) return
+    val titleLow = row.title.lowercase(Locale.US)
+    val isTop10 = "top 10" in titleLow || "top ten" in titleLow || "ranked" in titleLow
+    val isLandscape = "just added" in titleLow || "new season" in titleLow || "recent" in titleLow || "latest" in titleLow ||
+        (rowIndex % 4 == 2 && !isTop10)
+    val isTall = "international" in titleLow || "anime" in titleLow || "popular" in titleLow || (rowIndex % 4 == 3 && !isTop10)
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SageSectionHeader(row.title, c)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(
+                items = safeItems,
+                key = { idx, item -> "${row.providerId}_${row.id}_${item.id}_$idx" }
+            ) { idx, m ->
+                when {
+                    isTop10 -> {
+                        Box(
+                            modifier = Modifier
+                                .width(152.dp)
+                                .height(214.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(c.card)
+                                .clickable { onOpenMedia(m) }
+                        ) {
+                            SageImage(
+                                url = m.posterUrl ?: m.backdropUrl,
+                                contentDescription = m.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC090B0E))))
+                            )
+                            Row(
+                                modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = (idx + 1).toString(),
+                                    color = Color.White,
+                                    fontSize = 36.sp,
+                                    fontWeight = FontWeight.Black,
+                                    lineHeight = 36.sp
+                                )
+                                Text(
+                                    text = m.title,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    isLandscape -> {
+                        Column(
+                            modifier = Modifier.width(248.dp).clickable { onOpenMedia(m) },
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(c.card)
+                            ) {
+                                SageImage(
+                                    url = m.backdropUrl ?: m.posterUrl,
+                                    contentDescription = m.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                m.rating?.takeIf { it > 0.0 }?.let { r ->
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.Black.copy(alpha = 0.68f))
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = formatSageRating(r),
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            Text(m.title, color = c.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOfNotNull(m.year?.toString(), m.type.name.lowercase(Locale.US).replaceFirstChar { it.uppercase() }).joinToString(" • "),
+                                color = c.subInk,
+                                fontSize = 11.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    else -> {
+                        SagePosterCard(c, m, widthDp = if (isTall) 138f else 118f, onClick = { onOpenMedia(m) })
+                    }
+                }
+            }
+        }
+    }
+}

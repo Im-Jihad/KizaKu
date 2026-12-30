@@ -291,33 +291,19 @@ fun TvNavigationChrome(
                         .background(colors.canvas)
                 ) {
                     Row(modifier = Modifier.fillMaxSize()) {
-                        // Floating dark-glass compact rail: Profile Avatar at TOP, Nav Icons in MIDDLE, Settings at BOTTOM
+                        // Slim minimal Netflix-style dark left icon rail (ultra-low overdraw on low-end TVs)
                         if (showPinnedRail) {
                             val railBg = if (customize.tvPureBlackSurfaces) {
-                                Color(0xF00B0E14)
+                                Color(0xF5000000)
                             } else {
-                                Color(0xEB141B26)
+                                Color(0xF008090C)
                             }
                             Column(
                                 modifier = Modifier
-                                    .then(
-                                        if (useModernFloating) {
-                                            Modifier
-                                                .padding(start = 14.dp, top = 16.dp, bottom = 16.dp)
-                                                .width(64.dp)
-                                                .fillMaxHeight()
-                                                .clip(RoundedCornerShape(22.dp))
-                                                .background(railBg)
-                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
-                                        } else {
-                                            Modifier
-                                                .width(66.dp)
-                                                .fillMaxHeight()
-                                                .background(railBg)
-                                                .border(1.dp, Color.White.copy(alpha = 0.10f))
-                                        }
-                                    )
-                                    .padding(vertical = 18.dp, horizontal = 8.dp),
+                                    .width(58.dp)
+                                    .fillMaxHeight()
+                                    .background(railBg)
+                                    .padding(vertical = 18.dp, horizontal = 7.dp),
                                 verticalArrangement = Arrangement.SpaceBetween,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {

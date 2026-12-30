@@ -431,7 +431,7 @@ enum class KizakuDownloadSheetStyle(val displayName: String, val subtitle: Strin
 
 @Serializable
 data class AppUiStylePrefs(
-    val homeStyle: KizakuHomeStyle = KizakuHomeStyle.EDITORIAL_SAGE,
+    val homeStyle: KizakuHomeStyle = KizakuHomeStyle.CLASSIC_KIZAKU,
     val detailPageStyle: KizakuDetailPageStyle = KizakuDetailPageStyle.CRYSTAL_GLASS_CARDS,
     val verticalEpisodeList: Boolean = true,
     val landscapePlayerStyle: KizakuLandscapePlayerStyle = KizakuLandscapePlayerStyle.CINEMA_GLASS_PRO,

@@ -3,6 +3,7 @@ package com.kestrel.feature.search
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,12 +43,25 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.outlined.TheaterComedy
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -122,8 +136,11 @@ fun AnisuSearchScreen(
     onClearRecentSearches: () -> Unit = {},
     onRemoveRecentSearch: (String) -> Unit = {},
     onOpenExtensions: () -> Unit = {},
+    onOpenMenu: (() -> Unit)? = null,
+    onOpenNotifications: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var showProviderFilterSheet by remember { mutableStateOf(false) }
     var isUserSearchMode by rememberSaveable { mutableStateOf(false) }
@@ -132,16 +149,20 @@ fun AnisuSearchScreen(
 
     val colors = KestrelTheme.colors
     val isLight = colors.isLightTheme
-    val accent = if (isLight && settings.colorSwatch == com.kestrel.domain.model.AnisuColorSwatch.WHITE) {
-        Color(0xFF0F172A)
+    val warmAccent = Color(0xFFFF8A3D)
+    val accent = if (isLight) {
+        settings.colorSwatch.primaryColor().takeIf { it != Color.White } ?: Color(0xFF0F172A)
     } else {
-        settings.colorSwatch.primaryColor()
+        warmAccent
     }
     val onAccent = if (isLight && settings.colorSwatch == com.kestrel.domain.model.AnisuColorSwatch.WHITE) {
         Color.White
     } else {
-        settings.colorSwatch.onPrimaryColor()
+        Color(0xFF140B04)
     }
+    val searchCardBg = if (isLight) colors.surfaceLow else Color(0xFF141110)
+    val searchBorder = if (isLight) colors.borderSubtle else Color(0x3D6E462C)
+    val searchCanvas = if (isLight) colors.canvas else Color(0xFF080707)
 
     BackHandler(enabled = uiState.activeGenre != null) {
         onCloseGenre()
@@ -179,9 +200,21 @@ fun AnisuSearchScreen(
             .joinToString(", ") { it.name }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(colors.canvas)) {
+    Box(modifier = modifier.fillMaxSize().background(searchCanvas)) {
         if (!isLight) {
-            AnisuAmbientCirclesBackground(settings = settings)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color(0xFF140D09),
+                                0.45f to Color(0xFF090808),
+                                1.0f to Color(0xFF070606)
+                            )
+                        )
+                    )
+            )
         }
 
         Column(
@@ -189,37 +222,130 @@ fun AnisuSearchScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            Spacer(Modifier.height(10.dp))
+            // Top Header matching Search reference: [Hamburger] Search  [Filter/Search] [Bell]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(searchCardBg)
+                        .border(1.dp, searchBorder, CircleShape)
+                        .clickable { onOpenMenu?.invoke() ?: onOpenExtensions() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Menu,
+                        contentDescription = "Menu",
+                        tint = if (isLight) colors.textPrimary else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = "Search",
+                    color = if (isLight) colors.textPrimary else Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(1f)
+                )
+                // Provider Filter Orb with Active Count Badge
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (filteredCount > 0) accent.copy(alpha = 0.22f) else searchCardBg)
+                            .border(1.dp, if (filteredCount > 0) accent else accent.copy(alpha = 0.45f), CircleShape)
+                            .clickable { showProviderFilterSheet = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Filter providers",
+                            tint = accent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    if (filteredCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 2.dp, y = (-2).dp)
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(accent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = filteredCount.toString(),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = onAccent
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(searchCardBg)
+                        .border(1.dp, searchBorder, CircleShape)
+                        .clickable { onOpenNotifications?.invoke() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Notifications,
+                        contentDescription = "Notifications",
+                        tint = if (isLight) colors.textPrimary else Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 9.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                }
+            }
 
-            // 160Hz Provider-Select Search Bar + Mic + Provider Filter Orb in Aura Glass
+            // Rounded Pill Search Input ("Movies, series, anime, Asian dramas...")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AnisuFrostedCard(
-                    blurSettings = settings.frostedBlur,
-                    shape = CircleShape,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
+                        .clip(CircleShape)
+                        .background(searchCardBg)
+                        .border(1.dp, searchBorder, CircleShape),
+                    contentAlignment = Alignment.CenterStart
                 ) {
                     TextField(
                         value = uiState.query,
                         onValueChange = onQueryChange,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 15.sp, color = KestrelTheme.colors.textPrimary),
+                        textStyle = TextStyle(fontSize = 14.5.sp, color = if (isLight) colors.textPrimary else Color.White),
                         placeholder = {
                             Text(
                                 text = when {
                                     isUserSearchMode -> "Search Kizaku users, badges, AL / MAL..."
                                     filteredCount > 0 -> "Search ${activeFilterNames.ifBlank { "filtered" }}..."
-                                    else -> "Search movies, series, anime..."
+                                    else -> "Movies, series, anime, Asian dramas..."
                                 },
-                                color = KestrelTheme.colors.textSecondary,
+                                color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.56f),
                                 fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -229,8 +355,8 @@ fun AnisuSearchScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = "Search",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(19.dp)
                             )
                         },
                         trailingIcon = {
@@ -243,7 +369,7 @@ fun AnisuSearchScreen(
                                         Icon(
                                             imageVector = Icons.Outlined.Close,
                                             contentDescription = "Clear",
-                                            tint = colors.textSecondary,
+                                            tint = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.7f),
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -255,7 +381,7 @@ fun AnisuSearchScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Mic,
                                         contentDescription = "Voice search",
-                                        tint = KestrelTheme.colors.textPrimary,
+                                        tint = if (isLight) colors.textPrimary else Color.White.copy(alpha = 0.85f),
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -276,50 +402,6 @@ fun AnisuSearchScreen(
                             cursorColor = accent
                         )
                     )
-                }
-
-                // Provider Filter Orb with Active Count Badge
-                Box(contentAlignment = Alignment.TopEnd) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (filteredCount > 0) accent.copy(alpha = 0.22f)
-                                else colors.surfaceHigh
-                            )
-                            .border(
-                                1.dp,
-                                if (filteredCount > 0) accent else colors.borderSubtle,
-                                CircleShape
-                            )
-                            .clickable { showProviderFilterSheet = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Filter providers",
-                            tint = if (filteredCount > 0) accent else colors.textPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    if (filteredCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .offset(x = (-2).dp, y = 2.dp)
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(accent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = filteredCount.toString(),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = onAccent
-                            )
-                        }
-                    }
                 }
             }
 
@@ -783,27 +865,80 @@ fun AnisuSearchScreen(
 
                             if (uiState.forYouTags.isNotEmpty()) {
                                 item(key = "for_you_section") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            text = "For you",
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textPrimary
+                                            text = "For You",
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isLight) colors.textPrimary else Color.White
                                         )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = uiState.recentSearches.firstOrNull()?.let {
+                                                    "Because you watched $it • Suggested genres"
+                                                } ?: "Suggested genres picked for you",
+                                                fontSize = 12.sp,
+                                                color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.65f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "Curated",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accent,
+                                                modifier = Modifier.padding(start = 8.dp)
+                                            )
+                                        }
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             uiState.forYouTags.forEach { tag ->
-                                                AuraOutlineSearchChip(
-                                                    label = tag,
-                                                    showRemove = false,
-                                                    onRemove = {},
-                                                    onClick = { onSearchSubmit(tag) }
-                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(if (isLight) colors.surfaceLow else Color(0xFF1F140C))
+                                                        .border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
+                                                        .clickable { onSearchSubmit(tag) }
+                                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = accent,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = tag,
+                                                        color = accent,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            if (genreRows.isNotEmpty()) {
+                                item(key = "browse_genres_header") {
+                                    Text(
+                                        text = "Browse Genres",
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isLight) colors.textPrimary else Color.White,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
                                 }
                             }
 
@@ -817,12 +952,60 @@ fun AnisuSearchScreen(
                                         AuraGenreDiscoveryCard(
                                             genre = genre,
                                             artworkUrl = uiState.genreArtwork[genre.id],
+                                            accent = accent,
                                             onClick = { onOpenGenre(genre) },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    if (pair.size == 1) {
-                                        Spacer(Modifier.weight(1f))
+                                }
+                            }
+
+                            item(key = "telegram_community_banner") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(searchCardBg)
+                                        .border(1.dp, searchBorder, RoundedCornerShape(22.dp))
+                                        .clickable {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/KiazkuOfficials"))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
+                                        }
+                                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = "Join our Telegram",
+                                            color = if (isLight) colors.textPrimary else Color.White,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "New drops, requests & community updates",
+                                            color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.62f),
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(accent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Join Telegram",
+                                            tint = onAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1173,60 +1356,48 @@ private fun AuraOutlineSearchChip(
 private fun AuraGenreDiscoveryCard(
     genre: GenreCategory,
     artworkUrl: String?,
+    accent: Color = Color(0xFFFF8A3D),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tint = Color(genre.tintHex)
-    Box(
+    val isLight = KestrelTheme.colors.isLightTheme
+    val gLow = genre.name.lowercase(Locale.US)
+    val icon = when {
+        "action" in gLow -> Icons.Outlined.Bolt
+        "comedy" in gLow -> Icons.Outlined.SentimentSatisfied
+        "sci" in gLow || "science" in gLow -> Icons.Outlined.RocketLaunch
+        "horror" in gLow -> Icons.Outlined.LocalFireDepartment
+        "thriller" in gLow || "mystery" in gLow -> Icons.Outlined.Visibility
+        "drama" in gLow -> Icons.Outlined.TheaterComedy
+        "romance" in gLow -> Icons.Outlined.FavoriteBorder
+        "crime" in gLow -> Icons.Outlined.Gavel
+        else -> Icons.Outlined.AutoAwesome
+    }
+    Row(
         modifier = modifier
-            .height(98.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        tint.copy(alpha = 0.92f),
-                        tint.copy(alpha = 0.58f)
-                    )
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+            .height(58.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (isLight) KestrelTheme.colors.surfaceLow else Color(0xFF141110))
+            .border(1.dp, if (isLight) KestrelTheme.colors.borderSubtle else Color(0x3D6E462C), RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 8.dp, y = 10.dp)
-                .width(66.dp)
-                .aspectRatio(0.76f)
-                .rotate(9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black.copy(alpha = 0.32f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
-        ) {
-            val req = rememberKestrelImageRequest(artworkUrl, emptyMap(), 132, 174)
-            if (req != null) {
-                AsyncImage(
-                    model = req,
-                    contentDescription = genre.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // Render text on top with reserved end clearance so labels never clip under the poster
         Text(
             text = genre.name,
-            fontSize = 15.5.sp,
-            lineHeight = 19.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 2,
+            color = if (isLight) KestrelTheme.colors.textPrimary else Color.White,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .padding(start = 14.dp, top = 12.dp, end = 64.dp)
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(20.dp)
         )
     }
 }

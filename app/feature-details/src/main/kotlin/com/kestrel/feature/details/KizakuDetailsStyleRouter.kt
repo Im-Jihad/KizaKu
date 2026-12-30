@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
-import com.kestrel.core.designsystem.KizakuWinterSnowfallOverlay
 import com.kestrel.domain.model.BackgroundAnimationStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
@@ -157,14 +156,6 @@ fun KizakuDetailsStyleRouter(
                 )
             }
         }
-
-        // Winter Special falling snow & subtle frosted edges across ALL detail page styles
-        KizakuWinterSnowfallOverlay(
-            modifier = Modifier.fillMaxSize(),
-            flakeCount = 34,
-            showFrostCorners = true,
-            enabled = winterSnowEnabled
-        )
     }
 }
 

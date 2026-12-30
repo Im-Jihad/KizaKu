@@ -460,7 +460,9 @@ fun KestrelAnisuShellHost(
                             onCloseGenre = onCloseSearchGenre,
                             onClearRecentSearches = onClearRecentSearches,
                             onRemoveRecentSearch = onRemoveRecentSearch,
-                            onOpenExtensions = openExtensionsFromSearch
+                            onOpenExtensions = openExtensionsFromSearch,
+                            onOpenMenu = { showingDrawer = true },
+                            onOpenNotifications = { showingNotifications = true }
                         )
                     }
                 }

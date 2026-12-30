@@ -150,6 +150,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -570,6 +571,7 @@ fun PlayerScreen(
         }
     }
     val latestPlayerCust by rememberUpdatedState(playerCust)
+    val latestPlaybackSpeed by rememberUpdatedState(state.playbackSpeed)
     var appliedAutoTrackKey by remember { mutableStateOf<String?>(null) }
     var activeDragHud by remember { mutableStateOf(EdgeDragHud.NONE) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2086,41 +2088,58 @@ fun PlayerScreen(
                 isTvLayout,
                 isControlsLocked,
                 sheetMode,
-                cinemaConfig.pressHoldTurbo,
-                state.playbackSpeed
+                cinemaConfig.pressHoldTurbo
             ) {
                 if (isTvLayout || isControlsLocked || sheetMode != PlayerSheetMode.NONE || !cinemaConfig.pressHoldTurbo) {
                     return@pointerInput
                 }
+                val holdDelayMs = 420L
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val startPos = down.position
-                    val startTime = System.currentTimeMillis()
+                    val pointerId = down.id
                     var turboActive = false
-                    var moved = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if ((change.position - startPos).getDistance() > viewConfiguration.touchSlop) {
-                            moved = true
+                    var cancelled = false
+                    try {
+                        // Wait up to holdDelayMs without blocking if the user holds completely still.
+                        val releasedOrMoved = withTimeoutOrNull(holdDelayMs) {
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val activeCount = event.changes.count { it.pressed }
+                                if (activeCount >= 2) {
+                                    // Two-finger pinch gesture — do not trigger 2x turbo.
+                                    cancelled = true
+                                    return@withTimeoutOrNull true
+                                }
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: return@withTimeoutOrNull true
+                                if (!change.pressed) return@withTimeoutOrNull true
+                                if ((change.position - startPos).getDistance() > viewConfiguration.touchSlop) {
+                                    return@withTimeoutOrNull true
+                                }
+                            }
                         }
-                        if (!turboActive && !moved && change.pressed && (System.currentTimeMillis() - startTime) >= 420L) {
+                        if (releasedOrMoved == null && !cancelled) {
+                            // Stationary hold reached threshold -> engage 2.0x turbo immediately!
                             turboActive = true
                             isTurboHolding = true
                             exoPlayer.setPlaybackSpeed(2.0f)
-                        }
-                        if (!change.pressed) {
-                            if (turboActive) {
-                                isTurboHolding = false
-                                exoPlayer.setPlaybackSpeed(state.playbackSpeed)
+                            // Keep holding until pointer lifts or a second finger joins.
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                // Consume subsequent events during turbo so child tap/scroll doesn't fire.
                                 change.consume()
                             }
-                            break
                         }
-                    }
-                    if (turboActive) {
-                        isTurboHolding = false
-                        exoPlayer.setPlaybackSpeed(state.playbackSpeed)
+                    } finally {
+                        if (turboActive) {
+                            isTurboHolding = false
+                            exoPlayer.setPlaybackSpeed(latestPlaybackSpeed)
+                        }
                     }
                 }
             }

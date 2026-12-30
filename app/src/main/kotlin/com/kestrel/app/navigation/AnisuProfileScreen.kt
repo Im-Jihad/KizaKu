@@ -47,6 +47,13 @@ import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
@@ -198,16 +205,20 @@ fun AnisuProfileScreen(
     val context = LocalContext.current
     val colors = KestrelTheme.colors
     val isLight = colors.isLightTheme
-    val accent = if (isLight && settings.colorSwatch == com.kestrel.domain.model.AnisuColorSwatch.WHITE) {
-        Color(0xFF0F172A)
+    val warmAccent = Color(0xFFFF8A3D)
+    val accent = if (isLight) {
+        settings.colorSwatch.primaryColor().takeIf { it != Color.White } ?: Color(0xFF0F172A)
     } else {
-        settings.colorSwatch.primaryColor()
+        warmAccent
     }
     val onAccent = if (isLight && settings.colorSwatch == com.kestrel.domain.model.AnisuColorSwatch.WHITE) {
         Color.White
     } else {
-        settings.colorSwatch.onPrimaryColor()
+        Color(0xFF140B04)
     }
+    val cardBg = if (isLight) colors.surfaceLow else Color(0xFF141110)
+    val cardBorder = if (isLight) colors.borderSubtle else Color(0x3D6E462C)
+    val screenCanvas = if (isLight) colors.canvas else Color(0xFF080707)
 
     var libraryOverlay by rememberSaveable { mutableStateOf<ProfileLibraryOverlay?>(null) }
     LaunchedEffect(initialLibraryOverlay) {
@@ -239,8 +250,24 @@ fun AnisuProfileScreen(
     val atelier by KestrelAtelierStore.state.collectAsStateWithLifecycle()
     val guild = atelier.guildProfile
 
-    Box(modifier = modifier.fillMaxSize()) {
-        AtelierBackdropLayer(settings = settings)
+    Box(modifier = modifier.fillMaxSize().background(screenCanvas)) {
+        if (!isLight) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color(0xFF18100A),
+                                0.35f to Color(0xFF0A0808),
+                                1.0f to Color(0xFF070606)
+                            )
+                        )
+                    )
+            )
+        } else {
+            AtelierBackdropLayer(settings = settings)
+        }
 
         AnimatedContent(
             targetState = libraryOverlay,
@@ -376,20 +403,80 @@ fun AnisuProfileScreen(
                 ) {
                     Spacer(Modifier.height(8.dp))
 
-                    // Top-Right Settings Icon
+                    // Top Bar matching Personal reference: [Menu] Personal   [Search] [Bell]
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        IconButton(onClick = onOpenSettings) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, CircleShape)
+                                .clickable(onClick = onOpenSettings),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = "Settings",
-                                tint = KestrelTheme.colors.textPrimary,
-                                modifier = Modifier.size(25.dp)
+                                imageVector = Icons.Outlined.Menu,
+                                contentDescription = "Settings Menu",
+                                tint = if (isLight) colors.textPrimary else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = "Personal",
+                            color = if (isLight) colors.textPrimary else Color.White,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, CircleShape)
+                                .clickable(onClick = onOpenCommunity),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Community",
+                                tint = if (isLight) colors.textPrimary else Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, CircleShape)
+                                .clickable(onClick = onOpenUpdates),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = "Updates",
+                                tint = if (isLight) colors.textPrimary else Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 9.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(10.dp))
 
                     // Equipped Kizaku Circle & Wardrobe Identity Card
                     val frameColors = if (guild.showAvatarFrames) {
@@ -432,17 +519,18 @@ fun AnisuProfileScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .then(
-                                if (hasBanner || effectColors != null) {
-                                    Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
-                                } else {
-                                    Modifier
-                                }
-                            )
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, RoundedCornerShape(24.dp))
                     ) {
-                        if (hasBanner) {
-                            Box(modifier = Modifier.matchParentSize()) {
+                        // Top gradient banner strip (matches Personal card reference)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(82.dp)
+                                .align(Alignment.TopCenter)
+                        ) {
+                            if (hasBanner) {
                                 when {
                                     guild.customBannerUrl.isNotBlank() -> {
                                         AsyncImage(
@@ -466,23 +554,59 @@ fun AnisuProfileScreen(
                                             "autumn_grove" -> listOf(Color(0xFF451A03), Color(0xFFD97706))
                                             "emerald_canopy" -> listOf(Color(0xFF064E3B), Color(0xFF10B981))
                                             "velvet_dusk" -> listOf(Color(0xFF31102F), Color(0xFFEC4899))
-                                            else -> listOf(Color(0xFF121620), Color(0xFF1E293B))
+                                            else -> listOf(Color(0xFF4A2B18), Color(0xFF233042))
                                         }
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .background(Brush.linearGradient(bannerGradient))
+                                                .background(Brush.horizontalGradient(bannerGradient))
                                         )
                                     }
                                 }
+                            } else {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .background(
-                                            Brush.horizontalGradient(
-                                                listOf(Color.Black.copy(alpha = 0.62f), Color.Black.copy(alpha = 0.34f))
+                                            Brush.linearGradient(
+                                                colors = listOf(Color(0xFF56341E), Color(0xFF2B3544), Color(0xFF181414))
                                             )
                                         )
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, cardBg.copy(alpha = 0.88f))
+                                        )
+                                    )
+                            )
+                            // Customize pill button top-right
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.56f))
+                                    .border(1.dp, accent.copy(alpha = 0.5f), CircleShape)
+                                    .clickable { showEditProfileDialog = true }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = "Customize",
+                                    tint = accent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Customize",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -506,12 +630,12 @@ fun AnisuProfileScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = if (hasBanner) 14.dp else 4.dp, vertical = if (hasBanner) 14.dp else 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 18.dp),
+                            verticalAlignment = Alignment.Bottom
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(66.dp)
+                                    .size(72.dp)
                                     .clip(CircleShape)
                                     .then(
                                         if (frameColors != null) {
@@ -521,12 +645,12 @@ fun AnisuProfileScreen(
                                                 shape = CircleShape
                                             )
                                         } else {
-                                            Modifier.border(1.5.dp, colors.borderSubtle, CircleShape)
+                                            Modifier.border(2.5.dp, accent, CircleShape)
                                         }
                                     )
-                                    .padding(if (frameColors != null) 3.dp else 0.dp)
+                                    .padding(3.dp)
                                     .clip(CircleShape)
-                                    .background(Color(activeProfile.avatarColorHex))
+                                    .background(if (isLight) Color(activeProfile.avatarColorHex) else Color(0xFF28170C))
                                     .clickable { showEditProfileDialog = true },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -542,30 +666,27 @@ fun AnisuProfileScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
-                                    Text(
-                                        text = profileName.firstOrNull()?.uppercase() ?: "G",
-                                        color = Color.White,
-                                        fontSize = 26.sp,
-                                        fontWeight = FontWeight.Bold
+                                    Icon(
+                                        imageVector = Icons.Outlined.PersonOutline,
+                                        contentDescription = profileName,
+                                        tint = accent,
+                                        modifier = Modifier.size(34.dp)
                                     )
                                 }
                             }
 
-                            Spacer(Modifier.width(16.dp))
+                            Spacer(Modifier.width(14.dp))
 
-                            val bannerPrimaryInk = if (hasBanner) Color.White else colors.textPrimary
-                            val bannerSecondaryInk = if (hasBanner) Color.White.copy(alpha = 0.85f) else colors.textSecondary
-
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f).padding(bottom = 4.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
                                         text = profileName.ifBlank { "Guest" },
-                                        color = bannerPrimaryInk,
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isLight) colors.textPrimary else Color.White,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
@@ -574,16 +695,16 @@ fun AnisuProfileScreen(
                                         KizakuUserBadgesRow(
                                             roleId = guild.userRole,
                                             equippedBadgeIds = guild.equippedBadgeIds,
-                                            badgeSize = 21.dp,
+                                            badgeSize = 20.dp,
                                             spacing = 4.dp
                                         )
                                     }
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = connectedProviderLabel ?: activeProfile.subtitle.ifBlank { "Local account" },
-                                    color = bannerSecondaryInk,
-                                    fontSize = 13.5.sp,
+                                    text = connectedProviderLabel ?: activeProfile.subtitle.ifBlank { "Local Account" },
+                                    color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.62f),
+                                    fontSize = 12.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -619,90 +740,120 @@ fun AnisuProfileScreen(
                                 }
                             }
 
-                            IconButton(onClick = { showEditProfileDialog = true }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = "Edit profile",
-                                    tint = if (hasBanner) Color.White else colors.textSecondary,
-                                    modifier = Modifier.size(20.dp)
+                            Box(
+                                modifier = Modifier
+                                    .padding(bottom = 8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Offline Ready",
+                                    color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.72f),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(16.dp))
 
-                    // 5-Item Quick Actions Strip: Downloads | My List | Continue | Collection | Music
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProfileQuickActionButton(
-                            icon = Icons.Outlined.Download,
-                            label = "Downloads",
-                            onClick = onOpenDownloads,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ProfileQuickActionButton(
-                            icon = Icons.Outlined.StarOutline,
-                            label = "My List",
-                            onClick = {
-                                selectedBucket = WatchlistBucket.FAVOURITES
-                                libraryOverlay = ProfileLibraryOverlay.MY_LIST
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ProfileQuickActionButton(
-                            icon = Icons.Outlined.PlayCircleOutline,
-                            label = "Continue",
-                            onClick = { libraryOverlay = ProfileLibraryOverlay.CONTINUE },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ProfileQuickActionButton(
-                            icon = Icons.Outlined.CollectionsBookmark,
-                            label = "Collection",
-                            onClick = { libraryOverlay = ProfileLibraryOverlay.COLLECTION },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ProfileQuickActionButton(
-                            icon = Icons.Rounded.MusicNote,
-                            label = "Music",
-                            onClick = onOpenMusic,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ProfileQuickActionButton(
-                            icon = Icons.Outlined.LiveTv,
-                            label = "IPTV",
-                            onClick = onOpenIptv,
-                            modifier = Modifier.weight(1f)
-                        )
+                    // 2x3 Quick Actions Tile Grid (matches Personal reference)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ProfileQuickActionButton(
+                                icon = Icons.Outlined.Download,
+                                label = "Downloads",
+                                iconTint = accent,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onClick = onOpenDownloads,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ProfileQuickActionButton(
+                                icon = Icons.Outlined.StarOutline,
+                                label = "My List",
+                                iconTint = accent,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onClick = {
+                                    selectedBucket = WatchlistBucket.FAVOURITES
+                                    libraryOverlay = ProfileLibraryOverlay.MY_LIST
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ProfileQuickActionButton(
+                                icon = Icons.Outlined.PlayCircleOutline,
+                                label = "Continue",
+                                iconTint = accent,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onClick = { libraryOverlay = ProfileLibraryOverlay.CONTINUE },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ProfileQuickActionButton(
+                                icon = Icons.Outlined.CollectionsBookmark,
+                                label = "Collection",
+                                iconTint = accent,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onClick = { libraryOverlay = ProfileLibraryOverlay.COLLECTION },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ProfileQuickActionButton(
+                                icon = Icons.Rounded.MusicNote,
+                                label = "Music",
+                                iconTint = accent,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onClick = onOpenMusic,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ProfileQuickActionButton(
+                                icon = Icons.Outlined.LiveTv,
+                                label = "IPTV",
+                                iconTint = accent,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onClick = onOpenIptv,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
 
-                    // Kizaku Community Quick Actions: Recommend (+), Stats & Badge Shop, Community
+                    // Kizaku Community Quick Actions: filled orange Recommend (+), Stats, Community
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier
-                                .weight(1.24f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(accent.copy(alpha = 0.16f))
-                                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .weight(1.25f)
+                                .clip(CircleShape)
+                                .background(accent)
                                 .clickable { showRecommendDialog = true }
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Recommend", tint = accent, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.Add, contentDescription = "Recommend", tint = onAccent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "Recommend",
-                                color = KestrelTheme.colors.textPrimary,
-                                fontSize = 11.5.sp,
+                                color = onAccent,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false
@@ -710,12 +861,12 @@ fun AnisuProfileScreen(
                         }
                         Row(
                             modifier = Modifier
-                                .weight(0.84f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceLow)
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                                .weight(0.85f)
+                                .clip(CircleShape)
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, CircleShape)
                                 .clickable { showStatsDialog = true }
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -723,8 +874,8 @@ fun AnisuProfileScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "Stats",
-                                color = KestrelTheme.colors.textPrimary,
-                                fontSize = 11.5.sp,
+                                color = if (isLight) colors.textPrimary else Color.White,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -732,12 +883,12 @@ fun AnisuProfileScreen(
                         }
                         Row(
                             modifier = Modifier
-                                .weight(1.04f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceLow)
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                                .weight(1.05f)
+                                .clip(CircleShape)
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, CircleShape)
                                 .clickable(onClick = onOpenCommunity)
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -745,8 +896,8 @@ fun AnisuProfileScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "Community",
-                                color = KestrelTheme.colors.textPrimary,
-                                fontSize = 11.5.sp,
+                                color = if (isLight) colors.textPrimary else Color.White,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -756,48 +907,63 @@ fun AnisuProfileScreen(
 
                     Spacer(Modifier.height(18.dp))
 
-                    // Single Dark Rounded Menu Card
+                    // Single Warm-Bordered Dark Rounded Menu Card
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(22.dp))
-                            .background(colors.surfaceLow)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
                     ) {
                         ProfileMenuCardRow(
                             icon = Icons.Outlined.Settings,
                             title = "Settings",
+                            iconTint = accent,
                             onClick = onOpenSettings
                         )
+                        HorizontalDivider(color = cardBorder, thickness = 0.75.dp)
                         ProfileMenuCardRow(
                             icon = Icons.Outlined.HelpOutline,
-                            title = "Help center",
+                            title = "Help Center",
+                            iconTint = accent,
                             onClick = { showHelpDialog = true }
                         )
+                        HorizontalDivider(color = cardBorder, thickness = 0.75.dp)
                         ProfileMenuCardRow(
                             icon = Icons.AutoMirrored.Rounded.Send,
                             title = "Telegram",
+                            iconTint = accent,
                             onClick = { openBrowser("https://t.me/KiazkuOfficials") }
                         )
+                        HorizontalDivider(color = cardBorder, thickness = 0.75.dp)
                         ProfileMenuCardRow(
                             icon = Icons.Outlined.BugReport,
-                            title = "Report a bug",
+                            title = "Report a Bug",
+                            iconTint = accent,
                             onClick = { openBrowser("https://t.me/KiazkuOfficials") }
                         )
+                        HorizontalDivider(color = cardBorder, thickness = 0.75.dp)
                         ProfileMenuCardRow(
                             icon = Icons.Rounded.Sync,
                             title = "Update",
-                            subtitle = "v$appVersionName",
+                            trailingBadge = "v$appVersionName",
+                            iconTint = accent,
                             onClick = onOpenUpdates
                         )
+                        HorizontalDivider(color = cardBorder, thickness = 0.75.dp)
                         ProfileToggleRow(
-                            title = "Incognito mode",
+                            icon = Icons.Outlined.VisibilityOff,
+                            iconTint = accent,
+                            title = "Incognito Mode",
                             subtitle = "Do not save watch or reading history",
                             checked = incognitoEnabled,
                             onCheckedChange = onToggleIncognito
                         )
+                        HorizontalDivider(color = cardBorder, thickness = 0.75.dp)
                         val atelierConfig by KestrelAtelierStore.state.collectAsState()
                         ProfileToggleRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            iconTint = accent,
                             title = "News tab",
                             subtitle = "Show News in the navigation bar",
                             checked = AtelierNavTabId.NEWS in atelierConfig.canvasDock.visibleTabs,
@@ -1025,28 +1191,35 @@ fun AnisuProfileScreen(
 private fun ProfileQuickActionButton(
     icon: ImageVector,
     label: String,
+    iconTint: Color = Color(0xFFFF8A3D),
+    cardBg: Color = Color(0xFF141110),
+    cardBorder: Color = Color(0x3D6E462C),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .height(74.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(cardBg)
+            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = KestrelTheme.colors.textPrimary,
-            modifier = Modifier.size(23.dp)
+            tint = iconTint,
+            modifier = Modifier.size(21.dp)
         )
+        Spacer(Modifier.height(6.dp))
         Text(
             text = label,
-            color = KestrelTheme.colors.textPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+            color = if (KestrelTheme.colors.isLightTheme) KestrelTheme.colors.textPrimary else Color.White,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1058,46 +1231,56 @@ private fun ProfileMenuCardRow(
     icon: ImageVector,
     title: String,
     onClick: () -> Unit,
-    subtitle: String? = null
+    iconTint: Color = Color(0xFFFF8A3D),
+    subtitle: String? = null,
+    trailingBadge: String? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = title,
-            tint = KestrelTheme.colors.textPrimary,
-            modifier = Modifier.size(21.dp)
+            tint = iconTint,
+            modifier = Modifier.size(20.dp)
         )
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                color = KestrelTheme.colors.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Normal
+                color = if (KestrelTheme.colors.isLightTheme) KestrelTheme.colors.textPrimary else Color.White,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold
             )
             if (!subtitle.isNullOrBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     color = KestrelTheme.colors.textSecondary,
-                    fontSize = 13.sp
+                    fontSize = 12.5.sp
                 )
             }
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = KestrelTheme.colors.textMuted,
-            modifier = Modifier.size(20.dp)
-        )
+        if (!trailingBadge.isNullOrBlank()) {
+            Text(
+                text = trailingBadge,
+                color = iconTint,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        } else {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.50f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
-
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2060,21 +2243,45 @@ private fun ProfileToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    icon: ImageVector? = null,
+    iconTint: Color = Color(0xFFFF8A3D)
 ) {
     val colors = KestrelTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = colors.textPrimary, fontSize = 15.sp)
-            Text(subtitle, color = colors.textSecondary, fontSize = 12.sp)
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp)
+            )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (colors.isLightTheme) colors.textPrimary else Color.White,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(subtitle, color = colors.textSecondary, fontSize = 11.5.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = iconTint,
+                uncheckedThumbColor = Color(0xFFE2E8F0),
+                uncheckedTrackColor = Color(0xFF334155)
+            )
+        )
     }
 }

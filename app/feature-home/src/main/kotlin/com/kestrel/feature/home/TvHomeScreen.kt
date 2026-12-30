@@ -1670,65 +1670,55 @@ private fun TvModernCinemaHero(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
             .height(headerHeight)
-            .clip(cardShape)
-            .background(Color(0xFF0A0C10))
-            .border(1.5.dp, Color.White.copy(alpha = 0.72f), cardShape)
+            .background(Color(0xFF050608))
     ) {
-        // Full-bleed smoothly crossfaded backdrop inside the rounded card
-        Crossfade(
-            targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 150),
-            label = "tvModernHeroBackdrop",
-            modifier = Modifier.fillMaxSize()
-        ) { targetUrl ->
-            val req = rememberKestrelTvImageRequest(
-                url = targetUrl,
-                headers = headers,
-                width = TvHomeScreenManager.TV_HERO_BACKDROP_W,
-                height = TvHomeScreenManager.TV_HERO_BACKDROP_H,
-                fastScroll = false
+        // Lightweight single-layer full-bleed backdrop (zero dual-image Crossfade overdraw on low-end TVs)
+        val req = rememberKestrelTvImageRequest(
+            url = backdropUrl,
+            headers = headers,
+            width = TvHomeScreenManager.TV_HERO_BACKDROP_W,
+            height = TvHomeScreenManager.TV_HERO_BACKDROP_H,
+            fastScroll = true
+        )
+        if (req != null) {
+            AsyncImage(
+                model = req,
+                contentDescription = resolvedTitle,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize()
             )
-            if (req != null) {
-                AsyncImage(
-                    model = req,
-                    contentDescription = resolvedTitle,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
         }
 
-        // Left-to-right scrim keeping the right artwork open while ensuring razor-sharp left text
+        // Netflix-TV left-to-right dark vignette keeping right artwork vivid & left text razor-sharp
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0xD905070A),
-                            0.30f to Color(0xAD05070A),
-                            0.56f to Color(0x4D05070A),
-                            0.80f to Color(0x1405070A),
+                            0.0f to Color(0xF5000000),
+                            0.32f to Color(0xD4000000),
+                            0.55f to Color(0x66000000),
+                            0.80f to Color(0x18000000),
                             1.0f to Color.Transparent
                         )
                     )
                 )
         )
 
-        // Subtle vertical gradient anchoring the bottom metadata & pill buttons
+        // Bottom vertical fade seamlessly blending hero into Trending Now row & pure black canvas
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0x24000000),
-                            0.46f to Color.Transparent,
-                            0.78f to Color(0x5C05070A),
-                            1.0f to Color(0xB805070A)
+                            0.0f to Color(0x33000000),
+                            0.42f to Color.Transparent,
+                            0.74f to Color(0x88000000),
+                            1.0f to Color(0xFF000000)
                         )
                     )
                 )
@@ -2913,11 +2903,8 @@ private fun TvMediaCard(
             val posterW = 138.dp * scale
             val posterH = 204.dp * scale
             val numGutter = (if (rankNumber >= 10) 50.dp else 36.dp) * scale
-            val glowColor by rememberHikariPosterGlowColor(
-                imageUrl = item.posterUrl,
-                enabled = posterDisplay.hikariGlow,
-                headers = item.posterHeaders
-            )
+            // PERF: Zero per-card bitmap palette extraction on TV (prevents low-end TV lag & GC pauses)
+            val glowColor = Color.Transparent
             val req = rememberKestrelTvImageRequest(
                 url = item.posterUrl,
                 headers = item.posterHeaders,
@@ -3039,27 +3026,11 @@ private fun TvMediaCard(
 
         val useLandscape = forcedVariant == TvHomeCardVariant.LANDSCAPE_PILL ||
             forcedVariant == TvHomeCardVariant.LANDSCAPE_META
-        var expandedToBackdrop by remember(item.id) { mutableStateOf(false) }
-        LaunchedEffect(focused, homeCustomize.tvExpandFocusedPosterToBackdrop, homeCustomize.tvBackdropExpandDelaySec) {
-            if (!useLandscape && focused && homeCustomize.tvExpandFocusedPosterToBackdrop) {
-                delay(homeCustomize.tvBackdropExpandDelaySec.coerceIn(1, 10) * 1000L)
-                expandedToBackdrop = true
-            } else {
-                expandedToBackdrop = false
-            }
-        }
-        val targetCardWidth = when {
-            useLandscape -> 244.dp * scale
-            expandedToBackdrop -> 276.dp * scale
-            else -> 148.dp * scale
-        }
-        val cardWidth by animateDpAsState(
-            targetValue = targetCardWidth,
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
-            label = "tvPosterExpandBackdrop"
-        )
+        // PERF: Eliminate animateDpAsState spring layout thrashing & per-card focus timer on low-end TVs.
+        // GPU-only scale is handled cleanly inside tvFocusable without triggering measure/layout passes.
+        val cardWidth = if (useLandscape) 244.dp * scale else 148.dp * scale
         val cardHeight = if (useLandscape) 137.dp * scale else 216.dp * scale
-        val imageUrl = if (useLandscape || expandedToBackdrop) {
+        val imageUrl = if (useLandscape) {
             item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl
         } else {
             item.posterUrl
@@ -3067,16 +3038,12 @@ private fun TvMediaCard(
         val req = rememberKestrelTvImageRequest(
             url = imageUrl,
             headers = item.posterHeaders,
-            width = if (useLandscape || expandedToBackdrop) TvHomeScreenManager.TV_LANDSCAPE_W else TvHomeScreenManager.TV_POSTER_W,
-            height = if (useLandscape || expandedToBackdrop) TvHomeScreenManager.TV_LANDSCAPE_H else TvHomeScreenManager.TV_POSTER_H,
+            width = if (useLandscape) TvHomeScreenManager.TV_LANDSCAPE_W else TvHomeScreenManager.TV_POSTER_W,
+            height = if (useLandscape) TvHomeScreenManager.TV_LANDSCAPE_H else TvHomeScreenManager.TV_POSTER_H,
             fastScroll = fastScroll
         )
-
-        val glowColor by rememberHikariPosterGlowColor(
-            imageUrl = imageUrl,
-            enabled = posterDisplay.hikariGlow,
-            headers = item.posterHeaders
-        )
+        // PERF: Skip per-card bitmap palette extraction on TV for silky smooth D-pad scrolling.
+        val glowColor = Color.Transparent
         Column(
             modifier = Modifier.width(cardWidth),
             verticalArrangement = Arrangement.spacedBy(6.dp)
