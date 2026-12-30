@@ -427,11 +427,10 @@ object KestrelFastPlaybackHelper {
             }
             .build()
         val errorPolicy = kestrelFastLoadErrorPolicy()
-        // Match official CloudStream CS3IPlayer: merge fragmented MP4 sidx boxes (fixes
-        // adaptive DASH/YouTube seeking & stalls) and NEVER force constant-bitrate seeking
-        // across adaptive/fragmented/VBR/MKV/TS containers.
+        // Match official CloudStream CS3IPlayer: NEVER force constant-bitrate seeking across
+        // adaptive/fragmented/VBR/MKV/TS containers. (Note: FLAG_MERGE_FRAGMENTED_SIDX requires
+        // Media3 1.6+, whereas KizaKu pins Media3 1.5.1.)
         val extractorsFactory = DefaultExtractorsFactory()
-            .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
         // CRITICAL: Avoid FLAG_DETECT_ACCESS_UNITS by default — it stalls non-AUD H.264/HEVC
         // HLS TS segments at ~4–6 seconds (exact regression reintroduced in 5d630d6).
         // Only opt in to FLAG_DETECT_ACCESS_UNITS on explicit fallback mode 1.
@@ -519,10 +518,10 @@ object KestrelFastPlaybackHelper {
                     )
 
                 else -> {
-                    // Match official CloudStream CS3IPlayer: merge fragmented MP4 sidx boxes and
-                    // never use constant-bitrate seeking for adaptive audio (itag=140/251/258/328/599/600).
+                    // Match official CloudStream CS3IPlayer: never use constant-bitrate seeking
+                    // for adaptive audio (itag=140/251/258/328/599/600). (FLAG_MERGE_FRAGMENTED_SIDX
+                    // requires Media3 1.6+; KizaKu pins Media3 1.5.1.)
                     val audioExtractors = DefaultExtractorsFactory()
-                        .setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX)
                     val audioMime = when {
                         "mime=audio/webm" in audioDecoded ||
                             "itag=249" in audioDecoded || "itag=250" in audioDecoded ||
