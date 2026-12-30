@@ -668,6 +668,7 @@ fun AnisuFloatingGlassNavBar(
                 scaleX = barBounceScale
                 scaleY = barBounceScale
             }
+            .winterSnowCap(enabled = true, withIcicles = false, capHeight = 9.dp)
     ) {
         // Outer container is intentionally UNCLIPPED so the Big Glass Box sliding lens can
         // expand smoothly above & below the bar edges during slide/drag just like iOS/Hikari glass!

@@ -806,6 +806,24 @@ fun PlayerScreen(
         }
     }
 
+    // 00:00 metadata-loaded black-screen guard: catches high-bitrate 4K/10-bit HEVC MKVs
+    // (e.g. HubCloud / Pixeldrain "30:23 • 3840x2160") that parse container metadata but spin
+    // indefinitely at 00:00 on incompatible hardware MediaCodec decoders.
+    LaunchedEffect(session.selectedSource.id, decoderCompatMode, durationMs, firstFrameRenderedForSource) {
+        if (isTvLayout || firstFrameRenderedForSource || durationMs <= 0L) return@LaunchedEffect
+        if (decoderCompatMode != DecoderCompatMode.STANDARD) return@LaunchedEffect
+        delay(10_000L)
+        val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (!firstFrameRenderedForSource && curPos < 1_000L && playerError == null &&
+            exoPlayer.playWhenReady && !KestrelDecoderCompat.isLocalSource(session.selectedSource.url)
+        ) {
+            Log.w("KestrelPlayer", "Metadata loaded (${durationMs}ms) but stuck at ${curPos}ms with 0 frames -> SOFTWARE_HEVC_FALLBACK (FFmpeg+)")
+            pendingEngineResumePosRef[0] = curPos
+            forceSurfaceView = true
+            decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
+        }
+    }
+
     LaunchedEffect(
         exoPlayer,
         session.selectedSource.id,

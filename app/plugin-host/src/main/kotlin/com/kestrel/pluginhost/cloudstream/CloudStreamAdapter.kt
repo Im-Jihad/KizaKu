@@ -307,7 +307,7 @@ class CloudStreamAdapter(
         // Deduplicate strictly by url|extractorName (NEVER include companionAudioUrl, or silent + paired both emit!)
         val emittedStreamKeys = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
         val pendingVideoOnly = Collections.synchronizedList(mutableListOf<StreamSource>())
-        val effectiveTimeoutMs = timeoutMs.coerceIn(30_000L, 65_000L)
+        val effectiveTimeoutMs = timeoutMs.coerceIn(60_000L, 120_000L)
 
         fun emitPaired(src: StreamSource) {
             if (SmartTubeAudioResolver.isAudioOnly(src)) return

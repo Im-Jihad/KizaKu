@@ -1036,7 +1036,18 @@ class CatalogRepositoryImpl @Inject constructor(
                         ?: settings.perExtensionTimeoutsSec[provider.pluginId]
                         ?: settings.globalSearchTimeoutSec
                 }
-                val timeoutMs = timeoutSec.coerceIn(5, 120) * 1000L
+                val baseTimeoutMs = timeoutSec.coerceIn(5, 120) * 1000L
+                // Give interactive Cloudflare/Turnstile CloudStream origin providers (e.g. XDMovies,
+                // HDMovie2, AnimeDekho) at least 90s when queried directly so manual verification
+                // never times out mid-challenge at 45s.
+                val timeoutMs = if (
+                    provider.repoType == RepoType.CLOUDSTREAM &&
+                    (provider.providerId == target.originProviderId || candidates.size == 1)
+                ) {
+                    maxOf(baseTimeoutMs, 90_000L)
+                } else {
+                    baseTimeoutMs
+                }
 
                 val providerNeedsExternalIds =
                     (provider.repoType == RepoType.STREMIO && provider.providerId != BuiltInMetadataClient.PROVIDER_ID) ||

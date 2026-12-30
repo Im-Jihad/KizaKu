@@ -117,6 +117,7 @@ import androidx.compose.material.icons.rounded.ThumbUp
 import com.kestrel.core.designsystem.AnisuFrostedCard
 import com.kestrel.core.designsystem.AnisuFrostedTopBar
 import com.kestrel.core.designsystem.AtelierBackdropLayer
+import com.kestrel.core.designsystem.winterSnowCap
 import com.kestrel.core.designsystem.CinematicAnticipationText
 import com.kestrel.core.designsystem.KestrelMovingLineIndicator
 import com.kestrel.core.designsystem.KizakuLiveSignalOverlay
@@ -519,6 +520,7 @@ fun AnisuHomeScreen(
                                                 start = 16.dp
                                             )
                                             .size(42.dp)
+                                            .winterSnowCap(enabled = true, withIcicles = true, capHeight = 8.dp)
                                             .clip(CircleShape)
                                             .background(if (isLightTheme) themeColors.surfaceHigh else Color.Black.copy(alpha = 0.42f))
                                             .border(1.dp, if (isLightTheme) themeColors.borderSubtle else Color.White.copy(alpha = 0.18f), CircleShape)
@@ -1238,6 +1240,7 @@ private fun AnisuHeroCarouselBanner(
             // Centered Status Badge Pill
             Box(
                 modifier = Modifier
+                    .winterSnowCap(enabled = true, withIcicles = false, capHeight = 6.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.14f))
                     .border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape)
@@ -1369,6 +1372,7 @@ private fun AnisuHeroCarouselBanner(
                 Row(
                     modifier = Modifier
                         .height(46.dp)
+                        .winterSnowCap(enabled = true, withIcicles = false, capHeight = 9.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
                         .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
@@ -1394,6 +1398,7 @@ private fun AnisuHeroCarouselBanner(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
+                        .winterSnowCap(enabled = true, withIcicles = false, capHeight = 7.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -1411,6 +1416,7 @@ private fun AnisuHeroCarouselBanner(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
+                        .winterSnowCap(enabled = true, withIcicles = false, capHeight = 7.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -1478,6 +1484,7 @@ private fun HeroTopRightControls(
         Row(
             modifier = Modifier
                 .height(42.dp)
+                .winterSnowCap(enabled = true, withIcicles = true, capHeight = 9.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.42f))
                 .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -1513,6 +1520,7 @@ private fun HeroTopRightControls(
         Box(
             modifier = Modifier
                 .size(42.dp)
+                .winterSnowCap(enabled = true, withIcicles = true, capHeight = 8.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.42f))
                 .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -1543,6 +1551,7 @@ private fun HeroTopRightControls(
 private fun HeroMetaChip(label: String) {
     Box(
         modifier = Modifier
+            .winterSnowCap(enabled = !selected, withIcicles = false, capHeight = 7.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.11f))
             .border(0.75.dp, Color.White.copy(alpha = 0.15f), CircleShape)
@@ -1992,6 +2001,7 @@ fun AnisuPosterCard(
                     cornerRadius = radiusDp,
                     enabled = glowEnabled
                 )
+                .winterSnowCap(enabled = true, withIcicles = false, capHeight = 8.dp)
                 .clip(cardShape)
                 .background(colors.surfaceLow)
                 .then(
@@ -2419,6 +2429,7 @@ private fun HomeFilterPill(
     val colors = KestrelTheme.colors
     Box(
         modifier = Modifier
+            .winterSnowCap(enabled = !selected, withIcicles = false, capHeight = 7.dp)
             .clip(CircleShape)
             .background(
                 when {

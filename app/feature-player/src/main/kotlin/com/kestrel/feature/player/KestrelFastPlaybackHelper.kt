@@ -219,8 +219,8 @@ object KestrelFastPlaybackHelper {
             .setBufferDurationsMs(
                 /* minBufferMs = */ if (is32Bit) 30_000 else 50_000,
                 /* maxBufferMs = */ if (is32Bit) 50_000 else 65_000,
-                /* bufferForPlaybackMs = */ if (is32Bit) 2_000 else 2_500,
-                /* bufferForPlaybackAfterRebufferMs = */ if (is32Bit) 3_500 else 4_500
+                /* bufferForPlaybackMs = */ if (is32Bit) 1_500 else 1_800,
+                /* bufferForPlaybackAfterRebufferMs = */ if (is32Bit) 3_000 else 3_500
             )
             .setBackBuffer(
                 /* backBufferDurationMs = */ if (is32Bit) 12_000 else 30_000,

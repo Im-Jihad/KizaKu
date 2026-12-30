@@ -169,63 +169,100 @@ fun KizakuWinterSnowfallOverlay(
 }
 
 /**
- * Draws a sculpted snow cap drifting across the top edge of any pill, button, poster card,
- * or floating dock, with optional translucent hanging icicles (Winter Special UI).
+ * Draws a rich, sculpted glossy snow cap drifting across the top edge of any pill, button,
+ * poster card, or floating dock, with optional translucent hanging icicles (matching the
+ * Winter Special reference UI).
+ *
+ * IMPORTANT: Apply this modifier **BEFORE** `.clip(shape)` so the puffy snow drift sits
+ * slightly above the top border and hanging icicles extend cleanly below the bottom edge.
  */
 fun Modifier.winterSnowCap(
     enabled: Boolean = true,
     withIcicles: Boolean = false,
-    capHeight: Dp = 8.dp
+    capHeight: Dp = 9.dp
 ): Modifier {
     if (!enabled) return this
     return this.drawWithCache {
         val capH = capHeight.toPx()
         val w = size.width
         val h = size.height
+        if (w <= 4f || h <= 4f) {
+            return@drawWithCache onDrawWithContent { drawContent() }
+        }
+        val padX = (w * 0.04f).coerceAtMost(8f)
         val snowPath = Path().apply {
-            moveTo(0f, capH * 0.55f)
-            cubicTo(w * 0.14f, -capH * 0.55f, w * 0.30f, -capH * 0.22f, w * 0.44f, -capH * 0.45f)
-            cubicTo(w * 0.62f, -capH * 0.72f, w * 0.80f, -capH * 0.15f, w, capH * 0.50f)
-            cubicTo(w * 0.92f, capH * 1.15f, w * 0.74f, capH * 0.55f, w * 0.58f, capH * 0.95f)
-            cubicTo(w * 0.40f, capH * 1.20f, w * 0.22f, capH * 0.48f, 0f, capH * 0.92f)
+            moveTo(-padX * 0.4f, capH * 0.58f)
+            cubicTo(w * 0.12f, -capH * 0.62f, w * 0.28f, -capH * 0.30f, w * 0.45f, -capH * 0.58f)
+            cubicTo(w * 0.64f, -capH * 0.85f, w * 0.82f, -capH * 0.28f, w + padX * 0.4f, capH * 0.52f)
+            cubicTo(w * 0.94f, capH * 1.18f, w * 0.78f, capH * 0.62f, w * 0.62f, capH * 1.05f)
+            cubicTo(w * 0.44f, capH * 1.32f, w * 0.24f, capH * 0.54f, -padX * 0.4f, capH * 0.96f)
             close()
         }
+        val snowShadowBrush = Brush.verticalGradient(
+            colors = listOf(Color(0x660B1E30), Color.Transparent),
+            startY = capH * 0.55f,
+            endY = capH * 1.65f
+        )
         val snowBrush = Brush.verticalGradient(
-            colors = listOf(Color(0xFFFFFFFF), Color(0xFFE9F6FF), Color(0xFFCCE7F8)),
-            startY = -capH * 0.6f,
-            endY = capH * 1.2f
+            colors = listOf(Color(0xFFFFFFFF), Color(0xFFF0FAFF), Color(0xFFC2E3F9)),
+            startY = -capH * 0.85f,
+            endY = capH * 1.30f
         )
         val icicleBrush = Brush.verticalGradient(
-            colors = listOf(Color(0xE6EAF7FF), Color(0x99B6E0FA), Color(0x18FFFFFF)),
-            startY = h * 0.65f,
-            endY = h + capH * 1.9f
+            colors = listOf(Color(0xF0EAF7FF), Color(0xB89ED8FB), Color(0x38FFFFFF)),
+            startY = h * 0.78f,
+            endY = h + capH * 2.1f
         )
-        val iciclePaths = if (withIcicles) {
-            listOf(
-                Triple(0.20f, 0.06f, 1.45f),
-                Triple(0.42f, 0.075f, 1.95f),
-                Triple(0.68f, 0.055f, 1.25f),
-                Triple(0.84f, 0.065f, 1.65f)
-            ).map { (cxFrac, hwFrac, lenMult) ->
-                val cx = w * cxFrac
-                val hw = (w * hwFrac).coerceAtLeast(3.5f)
-                val tipY = h + capH * lenMult
-                Path().apply {
-                    moveTo(cx - hw, h * 0.84f)
-                    lineTo(cx, tipY)
-                    lineTo(cx + hw, h * 0.84f)
-                    close()
-                }
+        val icicleHighlight = Color(0xD9FFFFFF)
+        val icicleSpecs = if (withIcicles) {
+            if (w >= 180f) {
+                listOf(
+                    Triple(0.12f, 0.032f, 1.35f),
+                    Triple(0.24f, 0.042f, 2.05f),
+                    Triple(0.39f, 0.028f, 1.15f),
+                    Triple(0.55f, 0.045f, 2.25f),
+                    Triple(0.71f, 0.030f, 1.45f),
+                    Triple(0.84f, 0.038f, 1.85f)
+                )
+            } else {
+                listOf(
+                    Triple(0.22f, 0.068f, 1.55f),
+                    Triple(0.46f, 0.088f, 2.20f),
+                    Triple(0.74f, 0.068f, 1.65f)
+                )
             }
         } else {
             emptyList()
         }
+        val iciclePaths = icicleSpecs.map { (cxFrac, hwFrac, lenMult) ->
+            val cx = w * cxFrac
+            val hw = (w * hwFrac).coerceIn(3.5f, 11f)
+            val tipY = h + capH * lenMult
+            Triple(
+                cx,
+                tipY,
+                Path().apply {
+                    moveTo(cx - hw, h * 0.82f)
+                    quadraticTo(cx - hw * 0.35f, h + (tipY - h) * 0.45f, cx, tipY)
+                    quadraticTo(cx + hw * 0.35f, h + (tipY - h) * 0.45f, cx + hw, h * 0.82f)
+                    close()
+                }
+            )
+        }
 
         onDrawWithContent {
             drawContent()
+            drawPath(path = snowPath, brush = snowShadowBrush)
             drawPath(path = snowPath, brush = snowBrush)
-            for (icicle in iciclePaths) {
+            for ((cx, tipY, icicle) in iciclePaths) {
                 drawPath(path = icicle, brush = icicleBrush)
+                drawLine(
+                    color = icicleHighlight,
+                    start = Offset(cx - 1f, h * 0.88f),
+                    end = Offset(cx, tipY - 2f),
+                    strokeWidth = 1.1f,
+                    cap = StrokeCap.Round
+                )
             }
         }
     }

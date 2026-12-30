@@ -263,6 +263,7 @@ fun AtelierConfigurableNavBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .winterSnowCap(enabled = true, withIcicles = false, capHeight = 9.dp)
                     .shadow(if (isEdgeDock) 0.dp else 18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                     .clip(shape)
                     .background(Brush.verticalGradient(colors = barGradientColors))

@@ -97,13 +97,30 @@ class KestrelCloudflareAutoBypass(
             return firstResp
         }
 
-        // If another thread just solved this host, retry immediately before opening a WebView.
+        // If another thread OR plugin settings (e.g. XDMovies/HDMovie2 CfWebViewDialog) already
+        // solved Cloudflare for this host or its base domain, retry immediately with the matching
+        // User-Agent + Cookie before opening a headless WebView or burning cooldown time.
         val preSolveTime = solvedAtMs[host] ?: 0L
-        val preCookies = runCatching { CookieManager.getInstance().getCookie(url).orEmpty() }.getOrDefault("")
-        if (preCookies.contains("cf_clearance=") && System.currentTimeMillis() - preSolveTime < 15_000L) {
+        val preBaseDomain = runCatching {
+            val parts = host.split('.')
+            if (parts.size >= 3 && !KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(host)) {
+                parts.takeLast(2).joinToString(".")
+            } else host
+        }.getOrDefault(host)
+        val preCookies = runCatching {
+            val exact = CookieManager.getInstance().getCookie(url).orEmpty()
+            if (exact.contains("cf_clearance=")) exact
+            else if (preBaseDomain != host) CookieManager.getInstance().getCookie("https://$preBaseDomain/").orEmpty()
+            else exact
+        }.getOrDefault("")
+        if (preCookies.contains("cf_clearance=") && (
+                System.currentTimeMillis() - preSolveTime < 15_000L ||
+                    firstReq.header("Cookie")?.contains("cf_clearance=") != true
+                )
+        ) {
             firstResp.close()
             val retryUa = KestrelHeaderSanitizer.sanitizeUserAgent(
-                cookieJar.getUserAgentForHost(url),
+                cookieJar.getUserAgentForHost(url) ?: cookieJar.getUserAgentForHost("https://$preBaseDomain/"),
                 KestrelHeaderSanitizer.CHROME_MOBILE_UA
             )
             val quickRetry = firstReq.newBuilder()
@@ -112,6 +129,7 @@ class KestrelCloudflareAutoBypass(
                 .build()
             val quickResp = chain.proceed(quickRetry)
             if (!isChallengeResponse(quickResp)) {
+                solvedAtMs[host] = System.currentTimeMillis()
                 return quickResp
             }
             quickResp.close()

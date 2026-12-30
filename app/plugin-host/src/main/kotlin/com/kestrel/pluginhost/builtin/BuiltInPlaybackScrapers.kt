@@ -305,28 +305,35 @@ class BuiltInPlaybackScrapers @Inject constructor(
     // =========================================================================
 
     private fun resolveLiveHdHub4uBase(): String {
-        return runCatching {
-            val req = Request.Builder()
-                .url("$HDHUB4U_BASE/")
-                .header("User-Agent", MOBILE_CHROME_UA)
-                .build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                val finalUrl = resp.request.url.toString()
-                val body = resp.body?.string().orEmpty()
-                val mirrorFromHtml = Regex("""https?://(?:www\.)?hdhub4u\.[a-z]{2,8}""", RegexOption.IGNORE_CASE)
-                    .findAll(body)
-                    .map { it.value.trimEnd('/') }
-                    .firstOrNull { !it.equals(HDHUB4U_BASE, ignoreCase = true) }
-                when {
-                    !mirrorFromHtml.isNullOrBlank() -> mirrorFromHtml
-                    finalUrl.startsWith("http", ignoreCase = true) -> {
-                        val u = URI(finalUrl)
+        val hostApis = listOf(
+            "https://h4.suncdn.org/host/",
+            "https://dns.pingora.fyi/v2/host",
+            "https://points.topapii.com/host/",
+            "https://ml.theapii.org/host/",
+            "https://cdn.hub4u.cloud/host/"
+        )
+        for (api in hostApis) {
+            val found = runCatching {
+                val req = Request.Builder()
+                    .url(api)
+                    .header("User-Agent", MOBILE_CHROME_UA)
+                    .header("Referer", "$HDHUB4U_BASE/")
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val raw = resp.body?.string().orEmpty()
+                    val obj = json.parseToJsonElement(raw).jsonObject
+                    val b64 = obj["c"]?.jsonPrimitive?.contentOrNull ?: return@use null
+                    val decoded = String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8).trim()
+                    if (decoded.startsWith("http", ignoreCase = true)) {
+                        val u = URI(decoded)
                         "${u.scheme}://${u.authority}"
-                    }
-                    else -> HDHUB4U_BASE
+                    } else null
                 }
-            }
-        }.getOrDefault(HDHUB4U_BASE)
+            }.getOrNull()
+            if (!found.isNullOrBlank()) return found
+        }
+        return "https://new19.hdhub4u.cl"
     }
 
     private fun scrapeHdHub4u(

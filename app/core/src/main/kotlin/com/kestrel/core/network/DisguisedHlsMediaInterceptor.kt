@@ -217,6 +217,43 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
         }
 
+        // If HTTP 403 occurs and a Cloudflare/session cookie exists for this host or its base domain
+        // (e.g. solved in plugin settings), retry once with matching Cookie + User-Agent before probing.
+        if (canProbeHeaders && response.code == 403 && !isStrictSigned && !chain.call().isCanceled()) {
+            val baseDomain = runCatching {
+                val parts = hostLower.split('.')
+                if (parts.size >= 3 && !isMultiTenantCdn) parts.takeLast(2).joinToString(".") else hostLower
+            }.getOrDefault(hostLower)
+            val cookieHdr = runCatching {
+                val cm = android.webkit.CookieManager.getInstance()
+                val exact = cm.getCookie(urlStr).orEmpty()
+                if (exact.contains("cf_clearance=")) exact
+                else if (baseDomain != hostLower) cm.getCookie("https://$baseDomain/").orEmpty()
+                else exact
+            }.getOrDefault("")
+            val solvedUa = KestrelCookieJar.getUserAgentForHost(urlStr)
+                ?: KestrelCookieJar.getUserAgentForHost("https://$baseDomain/")
+            val missingCookie = cookieHdr.isNotBlank() && initialReq.header("Cookie") != cookieHdr
+            val mismatchedUa = !solvedUa.isNullOrBlank() && initialReq.header("User-Agent") != solvedUa
+            if (missingCookie || mismatchedUa) {
+                val cfSessionReq = initialReq.newBuilder().apply {
+                    if (!solvedUa.isNullOrBlank()) header("User-Agent", KestrelHeaderSanitizer.sanitizeValue(solvedUa))
+                    if (cookieHdr.isNotBlank()) header("Cookie", KestrelHeaderSanitizer.sanitizeValue(cookieHdr))
+                }.build()
+                val cfSessionResp = runCatching {
+                    proceedWithProbeFlag(chain, cfSessionReq, markProbe = true)
+                }.getOrNull()
+                if (cfSessionResp != null) {
+                    if (cfSessionResp.isSuccessful) {
+                        response.close()
+                        response = cfSessionResp
+                    } else {
+                        cfSessionResp.close()
+                    }
+                }
+            }
+        }
+
         // Probe fallback header strategies on CDN hotlink 403/401/400 (bounded to avoid 429 storms).
         if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&

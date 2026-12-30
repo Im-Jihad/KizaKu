@@ -65,6 +65,13 @@ object KestrelCookieJar : CookieJar {
         if (host.startsWith("www.") && host.length > 4) {
             hostUserAgents[host.removePrefix("www.")] = ua
         }
+        if (!KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(host)) {
+            val parts = host.split('.')
+            if (parts.size >= 3) {
+                val base = parts.takeLast(2).joinToString(".")
+                hostUserAgents[base] = ua
+            }
+        }
     }
 
     fun hasCfClearanceCookie(url: String?): Boolean {
@@ -100,13 +107,23 @@ object KestrelCookieJar : CookieJar {
         if (host.startsWith("www.") && host.length > 4) {
             hostUserAgents[host.removePrefix("www.")]?.let { return it }
         }
-        // Only fall back to parent domain for non-shared hosts with > 2 labels,
-        // so unrelated tenants on workers.dev/pages.dev/r2.dev/b-cdn.net never pollute each other.
+        // Share solved User-Agent across subdomains of the same registrable domain
+        // (e.g. huh.xdmovies.wtf <-> xdmovies.wtf <-> links.xdmovies.wtf) while isolating
+        // unrelated tenants on shared CDNs (workers.dev, pages.dev, r2.dev, b-cdn.net).
         if (!KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(host)) {
             val parts = host.split('.')
-            if (parts.size == 3 && parts[1].length > 3) {
-                val parent = parts.takeLast(2).joinToString(".")
-                hostUserAgents[parent]?.let { return it }
+            if (parts.size >= 3) {
+                val base = parts.takeLast(2).joinToString(".")
+                if (parts[parts.size - 2].length > 3 || parts.size == 3) {
+                    hostUserAgents[base]?.let { return it }
+                }
+                hostUserAgents.entries.firstOrNull { (k, _) ->
+                    k == base || k.endsWith(".$base")
+                }?.value?.let { return it }
+            } else if (parts.size == 2) {
+                hostUserAgents.entries.firstOrNull { (k, _) ->
+                    k.endsWith(".$host")
+                }?.value?.let { return it }
             }
         }
         return null
