@@ -81,17 +81,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.kestrel.core.designsystem.GlassBackdrop
+import com.kestrel.core.designsystem.LiquidGlassUiConfig
+import com.kestrel.core.designsystem.liquidGlassSurface
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 internal val TubeRed = Color(0xFFFF0033)
-internal val TubeGlassFillTop = Color(0xD81B1D22)
-internal val TubeGlassFillBottom = Color(0xEB0D0E11)
-internal val TubeGlassRimTop = Color(0x3DFFFFFF)
-internal val TubeGlassRimMid = Color(0x14FFFFFF)
-internal val TubeGlassRimBottom = Color(0x22FFFFFF)
+internal val TubeGlassFillTop = Color(0x7A8B93A1)
+internal val TubeGlassFillBottom = Color(0x9A343942)
+internal val TubeGlassRimTop = Color(0x66FFFFFF)
+internal val TubeGlassRimMid = Color(0x20FFFFFF)
+internal val TubeGlassRimBottom = Color(0x36FFFFFF)
 
 /**
  * Official-style YouTube rounded rectangle emblem with centered white play triangle.
@@ -123,19 +126,21 @@ internal fun TubeYouTubeLogoMark(
 }
 
 /**
- * Floating MeeTube-style top bar with the real YouTube logo pill (tap to switch Video <-> Music mode),
- * right glass action pill (Music toggle, Cast, Bell), and circular Cross (X) exit button.
+ * Floating MeeTube-style top bar with REAL frosted glass backdrop blur, real YouTube logo pill
+ * (tap to toggle Video <-> Music), right glass action pill (Music/Cast/Bell), and Cross (X) exit button.
  */
 @Composable
 internal fun TubeFloatingTopBar(
     visible: Boolean,
     mode: TubeAppMode,
+    backdrop: GlassBackdrop? = null,
     onToggleMode: () -> Unit,
     onCastClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onExitToKizaku: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val glassCfg = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 68) }
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(180)) + slideInVertically(
@@ -152,20 +157,23 @@ internal fun TubeFloatingTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left floating pill: Real YouTube logo + "Kizaku YouTube" / "YT Music"
+            // Left floating frosted pill: Real YouTube logo + "YouTube" / "YT Music"
             Row(
                 modifier = Modifier
-                    .height(40.dp)
-                    .shadow(12.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                    .height(42.dp)
+                    .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                     .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
-                    .border(
-                        width = 0.85.dp,
-                        brush = Brush.verticalGradient(listOf(TubeGlassRimTop, TubeGlassRimMid, TubeGlassRimBottom)),
-                        shape = CircleShape
+                    .then(
+                        if (backdrop != null) {
+                            Modifier.liquidGlassSurface(24.dp, true, Color(0xFFB5BCCB), backdrop, glassCfg, bar = true)
+                        } else {
+                            Modifier
+                                .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
+                                .border(0.85.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        }
                     )
                     .clickable(onClick = onToggleMode)
-                    .padding(horizontal = 13.dp),
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -189,14 +197,17 @@ internal fun TubeFloatingTopBar(
             ) {
                 Row(
                     modifier = Modifier
-                        .height(40.dp)
-                        .shadow(12.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .height(42.dp)
+                        .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                         .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
-                        .border(
-                            width = 0.85.dp,
-                            brush = Brush.verticalGradient(listOf(TubeGlassRimTop, TubeGlassRimMid, TubeGlassRimBottom)),
-                            shape = CircleShape
+                        .then(
+                            if (backdrop != null) {
+                                Modifier.liquidGlassSurface(24.dp, true, Color(0xFFB5BCCB), backdrop, glassCfg, bar = true)
+                            } else {
+                                Modifier
+                                    .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
+                                    .border(0.85.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            }
                         )
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -206,7 +217,7 @@ internal fun TubeFloatingTopBar(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(if (mode == TubeAppMode.MUSIC) TubeRed.copy(alpha = 0.25f) else Color.Transparent)
+                            .background(if (mode == TubeAppMode.MUSIC) TubeRed.copy(alpha = 0.28f) else Color.Transparent)
                             .clickable(onClick = onToggleMode),
                         contentAlignment = Alignment.Center
                     ) {
@@ -218,56 +229,30 @@ internal fun TubeFloatingTopBar(
                         )
                     }
                     Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onCastClick),
+                        modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onCastClick),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Cast,
-                            contentDescription = "Cast",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Outlined.Cast, "Cast", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onNotificationsClick),
+                        modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onNotificationsClick),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Notifications,
-                            contentDescription = "Notifications",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        Icon(Icons.Outlined.Notifications, "Notifications", tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                 }
 
-                // Exit Cross (X) circular glass button -> returns to primary Kizaku
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .shadow(12.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .size(42.dp)
+                        .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                         .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(Color(0xD82F1B20), Color(0xEB170E11))))
-                        .border(
-                            width = 0.85.dp,
-                            brush = Brush.verticalGradient(listOf(TubeGlassRimTop, TubeGlassRimMid)),
-                            shape = CircleShape
-                        )
+                        .background(Brush.verticalGradient(listOf(Color(0xD8351C22), Color(0xEB170D10))))
+                        .border(0.85.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                         .clickable(onClick = onExitToKizaku),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Exit to Kizaku",
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Icon(Icons.Outlined.Close, "Exit to Kizaku", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -275,13 +260,17 @@ internal fun TubeFloatingTopBar(
 }
 
 /**
- * MeeTube-style sleek floating frosted-glass capsule bottom bar with smooth spring sliding pill
- * and an optional side-by-side circular Search orb (aligned cleanly beside the bar, zero overlap!).
+ * Exact MeeTube frosted liquid-glass bottom bar (`Screenrecording_20261231_124839.mp4`):
+ * - Uses REAL RenderEffect backdrop blur (`liquidGlassSurface`) so video/poster colors glow right through!
+ * - Collapses smoothly on scroll down, leaving ONLY the floating frosted Search circle at bottom-right!
+ * - Side-by-side circular Search orb when visible (never overlapping tabs or cards!).
  */
 @Composable
 internal fun TubeLiquidGlassBottomBar(
     selectedTab: TubeTab,
     onSelectTab: (TubeTab) -> Unit,
+    backdrop: GlassBackdrop? = null,
+    barHiddenByScroll: Boolean = false,
     showSearchOrb: Boolean = false,
     onSearchOrbClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -291,6 +280,7 @@ internal fun TubeLiquidGlassBottomBar(
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val glassCfg = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 72) }
 
     val leftEdge = remember { Animatable(selectedIndex.toFloat()) }
     val rightEdge = remember { Animatable((selectedIndex + 1).toFloat()) }
@@ -325,9 +315,19 @@ internal fun TubeLiquidGlassBottomBar(
     }
 
     val barScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.015f else 1f,
+        targetValue = if (isDragging) 1.02f else 1f,
         animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
         label = "tube_bar_scale"
+    )
+    val hideY by animateDpAsState(
+        targetValue = if (barHiddenByScroll) 110.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        label = "tube_bar_hide_y"
+    )
+    val hideAlpha by animateFloatAsState(
+        targetValue = if (barHiddenByScroll) 0f else 1f,
+        animationSpec = tween(200),
+        label = "tube_bar_hide_alpha"
     )
 
     Box(
@@ -335,7 +335,7 @@ internal fun TubeLiquidGlassBottomBar(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.CenterEnd
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -345,23 +345,28 @@ internal fun TubeLiquidGlassBottomBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(58.dp)
+                    .height(62.dp)
                     .graphicsLayer {
+                        translationY = hideY.toPx()
+                        alpha = hideAlpha
                         scaleX = barScale
                         scaleY = barScale
                     }
             ) {
-                // Sleek dark frosted capsule matching MeeTube screenshots
+                // REAL frosted translucent acrylic glass capsule (colors behind glow through!)
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .shadow(16.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .shadow(16.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.48f))
                         .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
-                        .border(
-                            width = 0.85.dp,
-                            brush = Brush.verticalGradient(listOf(TubeGlassRimTop, TubeGlassRimMid, TubeGlassRimBottom)),
-                            shape = CircleShape
+                        .then(
+                            if (backdrop != null) {
+                                Modifier.liquidGlassSurface(32.dp, true, Color(0xFFC2CAD8), backdrop, glassCfg, bar = true)
+                            } else {
+                                Modifier
+                                    .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
+                                    .border(0.9.dp, Brush.verticalGradient(listOf(TubeGlassRimTop, TubeGlassRimMid, TubeGlassRimBottom)), CircleShape)
+                            }
                         )
                 )
 
@@ -416,7 +421,7 @@ internal fun TubeLiquidGlassBottomBar(
                     val pillWidthDp = slotWidth * (visualRight - visualLeft)
                     val expand = lensExpand.value.coerceIn(0f, 1.0f)
 
-                    // Smooth frosted circular sliding pill tucked neatly inside the capsule
+                    // Bright milky frosted sliding bubble matching MeeTube active tab indicator
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
@@ -426,26 +431,26 @@ internal fun TubeLiquidGlassBottomBar(
                             .fillMaxHeight()
                             .padding(vertical = 2.dp)
                             .graphicsLayer {
-                                scaleX = 1f + 0.06f * expand
-                                scaleY = 1f + 0.08f * expand
+                                scaleX = 1f + 0.08f * expand
+                                scaleY = 1f + 0.10f * expand
                             }
                             .clip(CircleShape)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.24f + 0.08f * expand),
-                                        Color.White.copy(alpha = 0.14f + 0.05f * expand),
-                                        Color.White.copy(alpha = 0.18f + 0.06f * expand)
+                                        Color.White.copy(alpha = 0.34f + 0.10f * expand),
+                                        Color.White.copy(alpha = 0.18f + 0.06f * expand),
+                                        Color.White.copy(alpha = 0.24f + 0.08f * expand)
                                     )
                                 )
                             )
                             .border(
-                                width = 0.8.dp,
+                                width = 0.85.dp,
                                 brush = Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.36f + 0.14f * expand),
-                                        Color.White.copy(alpha = 0.09f),
-                                        Color.White.copy(alpha = 0.16f)
+                                        Color.White.copy(alpha = 0.56f + 0.16f * expand),
+                                        Color.White.copy(alpha = 0.16f),
+                                        Color.White.copy(alpha = 0.28f)
                                     )
                                 ),
                                 shape = CircleShape
@@ -453,9 +458,7 @@ internal fun TubeLiquidGlassBottomBar(
                     )
 
                     Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(3f),
+                        modifier = Modifier.fillMaxSize().zIndex(3f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val activeIdx = if (isDragging) lastHovered else selectedIndex
@@ -469,11 +472,6 @@ internal fun TubeLiquidGlassBottomBar(
                                 },
                                 animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
                                 label = "tube_tab_scale_$idx"
-                            )
-                            val iconOffsetY by animateDpAsState(
-                                targetValue = if (selected && isDragging) (-1.5).dp else 0.dp,
-                                animationSpec = spring(dampingRatio = 0.54f, stiffness = 420f),
-                                label = "tube_tab_offset_$idx"
                             )
                             val icon = when (tab) {
                                 TubeTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
@@ -497,23 +495,22 @@ internal fun TubeLiquidGlassBottomBar(
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(1.5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                     modifier = Modifier.graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
-                                        translationY = iconOffsetY.toPx()
                                     }
                                 ) {
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = tab.label,
-                                        tint = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
-                                        modifier = Modifier.size(20.dp)
+                                        tint = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(21.dp)
                                     )
                                     Text(
                                         text = tab.label,
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.64f),
-                                        fontSize = 9.sp,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.74f),
+                                        fontSize = 9.5.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1
                                     )
@@ -524,28 +521,25 @@ internal fun TubeLiquidGlassBottomBar(
                 }
             }
 
-            // Side-by-side floating circular Search orb (never overlaps the bottom bar!)
             if (showSearchOrb && onSearchOrbClick != null) {
                 Box(
                     modifier = Modifier
-                        .size(58.dp)
-                        .shadow(16.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .size(62.dp)
+                        .shadow(16.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.48f))
                         .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
-                        .border(
-                            width = 0.85.dp,
-                            brush = Brush.verticalGradient(listOf(TubeGlassRimTop, TubeGlassRimMid, TubeGlassRimBottom)),
-                            shape = CircleShape
+                        .then(
+                            if (backdrop != null) {
+                                Modifier.liquidGlassSurface(32.dp, true, Color(0xFFC2CAD8), backdrop, glassCfg, bar = true)
+                            } else {
+                                Modifier
+                                    .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
+                                    .border(0.9.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                            }
                         )
                         .clickable(onClick = onSearchOrbClick),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = "Search videos",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Icon(Icons.Outlined.Search, "Search videos", tint = Color.White, modifier = Modifier.size(23.dp))
                 }
             }
         }
@@ -553,7 +547,7 @@ internal fun TubeLiquidGlassBottomBar(
 }
 
 /**
- * Compact glass mini-player pill docked above the bottom bar when a video is minimized.
+ * Compact frosted glass mini-player pill docked above the bottom bar when a video is minimized.
  */
 @Composable
 internal fun TubeMiniPlayerPill(
@@ -561,52 +555,42 @@ internal fun TubeMiniPlayerPill(
     channelName: String,
     isPlaying: Boolean,
     progressFraction: Float,
+    backdrop: GlassBackdrop? = null,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val glassCfg = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 72) }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
-            .shadow(14.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .shadow(16.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
             .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(Color(0xE81C1E23), Color(0xF20D0E12))))
-            .border(0.85.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .then(
+                if (backdrop != null) {
+                    Modifier.liquidGlassSurface(30.dp, true, Color(0xFF1F232C), backdrop, glassCfg, bar = true)
+                } else {
+                    Modifier
+                        .background(Brush.verticalGradient(listOf(Color(0xE81C1E23), Color(0xF20D0E12))))
+                        .border(0.85.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                }
+            )
             .clickable(onClick = onExpand)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             TubeYouTubeLogoMark(modifier = Modifier.size(width = 20.dp, height = 16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = channelName,
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(channelName, color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .clickable(onClick = onTogglePlayPause),
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).clickable(onClick = onTogglePlayPause),
                 contentAlignment = Alignment.Center
             ) {
                 if (isPlaying) {
@@ -615,31 +599,18 @@ internal fun TubeMiniPlayerPill(
                         Box(Modifier.size(width = 3.dp, height = 12.dp).background(Color.White, CircleShape))
                     }
                 } else {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
             Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClose),
+                modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onClose),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Close, contentDescription = "Close mini player", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Close, "Close mini player", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(Color.White.copy(alpha = 0.10f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .background(TubeRed)
-            )
+        Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.12f))) {
+            Box(modifier = Modifier.fillMaxWidth(progressFraction.coerceIn(0f, 1f)).fillMaxHeight().background(TubeRed))
         }
     }
 }

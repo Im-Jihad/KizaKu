@@ -86,6 +86,11 @@ import com.kestrel.core.designsystem.AtelierBackdropLayer
 import com.kestrel.core.designsystem.AtelierConfigurableNavBar
 import com.kestrel.core.designsystem.AtelierImmersiveModeEffect
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.LiquidGlassUiConfig
+import com.kestrel.core.designsystem.LocalGlassBackdrop
+import com.kestrel.core.designsystem.LocalLiquidGlassUi
+import com.kestrel.core.designsystem.glassBackdropSource
+import com.kestrel.core.designsystem.rememberGlassBackdrop
 import com.kestrel.core.designsystem.KizakuLiveRecommendationsStore
 import com.kestrel.core.designsystem.KizakuLiveSignalStore
 import com.kestrel.core.designsystem.LocalKestrelColors
@@ -400,6 +405,18 @@ fun KestrelAnisuShellHost(
         }
     }
 
+    val anisuGlassBackdrop = rememberGlassBackdrop(preBlurred = false)
+    val anisuGlassConfig = remember(settings.frostedBlur.blurRadiusDp) {
+        LiquidGlassUiConfig(
+            enabled = true,
+            blurPercent = (settings.frostedBlur.blurRadiusDp * 2.5f).toInt().coerceIn(55, 88)
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalGlassBackdrop provides anisuGlassBackdrop,
+        LocalLiquidGlassUi provides anisuGlassConfig
+    ) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -439,6 +456,15 @@ fun KestrelAnisuShellHost(
                 animeCount = trackedAnimeCount
             )
         } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .glassBackdropSource(
+                        backdrop = anisuGlassBackdrop,
+                        enabled = !homeInFullscreenSubscreen && !showingNotifications && !showingMusicOverlay,
+                        bottomStripDp = 98.dp
+                    )
+            ) {
             if (composedTabName == selectedTabName) when (selectedTab) {
                 AtelierNavTabId.HOME -> renderActiveHome()
                 AtelierNavTabId.SEARCH -> {
@@ -639,6 +665,7 @@ fun KestrelAnisuShellHost(
                     }
                     renderActiveHome()
                 }
+            }
             }
 
             // Configurable Aura Glass / MeeTube Liquid Capsule Bottom Navigation Bar
@@ -890,6 +917,7 @@ fun KestrelAnisuShellHost(
                 onBack = { showingNotifications = false }
             )
         }
+    }
     }
 }
 

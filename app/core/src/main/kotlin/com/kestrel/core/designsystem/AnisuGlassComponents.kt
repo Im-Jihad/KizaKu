@@ -580,8 +580,8 @@ fun AnisuFloatingGlassNavBar(
     )
 
     val barScale = navSettings.barScale.coerceIn(0.75f, 1.35f)
-    val barHeightDp = (58f * barScale).dp
-    val iconSizeDp = (21f * barScale).dp
+    val barHeightDp = (62f * barScale).dp
+    val iconSizeDp = (22f * barScale).dp
     val containerShape = CircleShape
     val isBigBox = false
     val indicatorShape = CircleShape
@@ -681,49 +681,52 @@ fun AnisuFloatingGlassNavBar(
                     }
             ) {
                 val isHikariStyle = navSettings.hikariIndicatorStyle
-                // Layer 1: MeeTube-style sleek dark smoked frosted glass capsule
+                // Layer 1: REAL MeeTube-style frosted translucent liquid glass (blurs poster/video colors behind!)
+                val realBackdrop = LocalGlassBackdrop.current
+                val realGlassCfg = LocalLiquidGlassUi.current
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .shadow(
-                            elevation = 16.dp,
+                            elevation = 14.dp,
                             shape = containerShape,
-                            ambientColor = Color.Black.copy(alpha = 0.55f),
-                            spotColor = Color.Black.copy(alpha = 0.72f)
+                            ambientColor = Color.Black.copy(alpha = 0.36f),
+                            spotColor = Color.Black.copy(alpha = 0.45f)
                         )
                         .clip(containerShape)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = if (isLightTheme) {
-                                    listOf(
-                                        Color(0xF0FFFFFF),
-                                        Color(0xE8EEF2F6)
+                        .then(
+                            if (realBackdrop != null && realGlassCfg.enabled) {
+                                Modifier.liquidGlassSurface(
+                                    cornerRadius = 32.dp,
+                                    elevated = true,
+                                    tint = if (isLightTheme) Color.White else Color(0xFFBDC5D4),
+                                    backdrop = realBackdrop,
+                                    config = realGlassCfg.copy(blurPercent = 72),
+                                    bar = true
+                                )
+                            } else {
+                                Modifier
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = if (isLightTheme) {
+                                                listOf(Color(0xD8FFFFFF), Color(0xCCEEF2F6))
+                                            } else {
+                                                listOf(Color(0x6E8B93A1), Color(0x883C424D))
+                                            }
+                                        )
                                     )
-                                } else {
-                                    listOf(
-                                        Color(0xD81B1D22),
-                                        Color(0xEB0D0E11)
+                                    .border(
+                                        width = 0.9.dp,
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.White.copy(alpha = 0.42f),
+                                                Color.White.copy(alpha = 0.14f),
+                                                Color.White.copy(alpha = 0.24f)
+                                            )
+                                        ),
+                                        shape = containerShape
                                     )
-                                }
-                            )
-                        )
-                        .border(
-                            width = 0.85.dp,
-                            brush = Brush.verticalGradient(
-                                colors = if (isLightTheme) {
-                                    listOf(
-                                        Color(0xFF0F172A).copy(alpha = 0.14f),
-                                        Color(0xFF0F172A).copy(alpha = 0.06f)
-                                    )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.White.copy(alpha = 0.07f),
-                                        Color.White.copy(alpha = 0.12f)
-                                    )
-                                }
-                            ),
-                            shape = containerShape
+                            }
                         )
                 )
 
@@ -947,32 +950,30 @@ fun AnisuFloatingGlassNavBar(
                 }
             }
         }
-            // Side-by-side floating circular Search orb (aligned cleanly beside the bottom capsule bar!)
+                // Side-by-side REAL frosted glass circular Search orb (exact MeeTube look!)
             if (showSearchOrb && onSearchOrbClick != null) {
+                val orbBackdrop = LocalGlassBackdrop.current
+                val orbCfg = LocalLiquidGlassUi.current
                 Box(
                     modifier = Modifier
                         .size(barHeightDp)
-                        .shadow(16.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.36f), spotColor = Color.Black.copy(alpha = 0.45f))
                         .clip(CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = if (isLightTheme) {
-                                    listOf(Color(0xF0FFFFFF), Color(0xE8EEF2F6))
-                                } else {
-                                    listOf(Color(0xD81B1D22), Color(0xEB0D0E11))
-                                }
-                            )
-                        )
-                        .border(
-                            width = 0.85.dp,
-                            brush = Brush.verticalGradient(
-                                colors = if (isLightTheme) {
-                                    listOf(Color(0xFF0F172A).copy(alpha = 0.14f), Color(0xFF0F172A).copy(alpha = 0.06f))
-                                } else {
-                                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
-                                }
-                            ),
-                            shape = CircleShape
+                        .then(
+                            if (orbBackdrop != null && orbCfg.enabled) {
+                                Modifier.liquidGlassSurface(
+                                    cornerRadius = 32.dp,
+                                    elevated = true,
+                                    tint = if (isLightTheme) Color.White else Color(0xFFBDC5D4),
+                                    backdrop = orbBackdrop,
+                                    config = orbCfg.copy(blurPercent = 72),
+                                    bar = true
+                                )
+                            } else {
+                                Modifier
+                                    .background(Brush.verticalGradient(listOf(Color(0x788B93A1), Color(0x8E3C424D))))
+                                    .border(0.9.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                            }
                         )
                         .clickable(onClick = onSearchOrbClick),
                     contentAlignment = Alignment.Center
@@ -981,7 +982,7 @@ fun AnisuFloatingGlassNavBar(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Search",
                         tint = if (isLightTheme) Color(0xFF0F172A) else Color.White,
-                        modifier = Modifier.size((22f * barScale).dp)
+                        modifier = Modifier.size((23f * barScale).dp)
                     )
                 }
             }

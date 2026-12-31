@@ -20,6 +20,7 @@ enum class TubeSubPage {
     NONE,
     SETTINGS,
     ACCOUNTS,
+    CHANNEL,
     HISTORY,
     WATCH_LATER,
     LIKED,
@@ -36,28 +37,38 @@ data class TubeCategoryChip(
 )
 
 val DefaultTubeCategories = listOf(
-    TubeCategoryChip("subscriptions", "Subscriptions", "popular new videos today"),
-    TubeCategoryChip("all", "All", "trending videos 2026"),
-    TubeCategoryChip("music", "Music", "official music videos trending"),
-    TubeCategoryChip("gaming", "Gaming", "gaming highlights trending"),
-    TubeCategoryChip("news", "News", "world news latest"),
+    TubeCategoryChip("all", "All", "popular videos 2026"),
+    TubeCategoryChip("subscriptions", "Subscriptions", "new videos today"),
+    TubeCategoryChip("music", "Music", "official music videos 2026"),
+    TubeCategoryChip("gaming", "Gaming", "gaming highlights 2026"),
+    TubeCategoryChip("news", "News", "world news today"),
     TubeCategoryChip("live", "Live", "live stream now"),
-    TubeCategoryChip("sports", "Sports", "sports highlights latest"),
-    TubeCategoryChip("movies", "Movies", "movie trailers official 4k"),
-    TubeCategoryChip("kids", "Kids", "fun kids animation videos"),
-    TubeCategoryChip("hype", "Hype", "viral trending today"),
+    TubeCategoryChip("sports", "Sports", "sports highlights"),
+    TubeCategoryChip("movies", "Movies", "official movie trailer 4k"),
+    TubeCategoryChip("anime", "Anime", "anime highlights 4k"),
+    TubeCategoryChip("kids", "Kids", "kids animation fun"),
     TubeCategoryChip("tech", "Tech", "smartphone tech review 4k")
 )
 
 val DefaultTubeMusicChips = listOf(
-    TubeCategoryChip("all", "All", "top songs official music video"),
-    TubeCategoryChip("trending", "Trending", "trending music videos 2026"),
-    TubeCategoryChip("lofi", "Lo-Fi", "lofi hip hop chill beats"),
-    TubeCategoryChip("pop", "Pop", "pop hits official audio"),
-    TubeCategoryChip("hiphop", "Hip-Hop", "hip hop rap hits official"),
-    TubeCategoryChip("bangla", "Bangla", "bangla new song official"),
-    TubeCategoryChip("hindi", "Hindi", "hindi bollywood new song official"),
-    TubeCategoryChip("phonk", "Phonk", "phonk drift music mix")
+    TubeCategoryChip("all", "All", "official music video hits"),
+    TubeCategoryChip("energize", "Energize", "workout hype music hits"),
+    TubeCategoryChip("relax", "Relax", "relaxing chill music"),
+    TubeCategoryChip("bangla", "Bangla", "new bangla song official"),
+    TubeCategoryChip("hindi", "Hindi", "new hindi song official"),
+    TubeCategoryChip("lofi", "Lo-Fi", "lofi hip hop beats"),
+    TubeCategoryChip("pop", "Pop", "pop hits 2026"),
+    TubeCategoryChip("hiphop", "Hip-Hop", "hip hop rap hits"),
+    TubeCategoryChip("phonk", "Phonk", "phonk drift bass boosted")
+)
+
+@Immutable
+data class TubeAccountInfo(
+    val isSignedIn: Boolean = false,
+    val displayName: String = "Kizaku YouTube",
+    val handle: String = "",
+    val email: String = "",
+    val avatarUrl: String? = null
 )
 
 @Immutable
@@ -65,6 +76,7 @@ data class TubeVideo(
     val id: String,
     val title: String,
     val channelName: String,
+    val channelId: String = "",
     val channelAvatarUrl: String? = null,
     val thumbnailUrl: String,
     val durationLabel: String = "",
@@ -76,7 +88,40 @@ data class TubeVideo(
 )
 
 @Immutable
+data class TubeFeedPage(
+    val videos: List<TubeVideo> = emptyList(),
+    val shorts: List<TubeVideo> = emptyList(),
+    val continuationToken: String? = null,
+    val fromBrowse: Boolean = false
+)
+
+@Immutable
+data class TubeChannelPage(
+    val channelId: String,
+    val name: String,
+    val handle: String = "",
+    val subscriberCountLabel: String = "",
+    val videoCountLabel: String = "",
+    val avatarUrl: String? = null,
+    val bannerUrl: String? = null,
+    val description: String = "",
+    val isSubscribed: Boolean = false,
+    val videos: List<TubeVideo> = emptyList(),
+    val shorts: List<TubeVideo> = emptyList(),
+    val continuationToken: String? = null
+)
+
+@Immutable
+data class TubeSubscribedChannel(
+    val channelId: String,
+    val name: String,
+    val avatarUrl: String? = null,
+    val subscriberLabel: String = ""
+)
+
+@Immutable
 data class TubeQualityStream(
+    val itag: Int = 0,
     val qualityLabel: String,
     val height: Int,
     val url: String,
@@ -85,42 +130,90 @@ data class TubeQualityStream(
     val isHls: Boolean = false,
     val isMuxed: Boolean = true,
     val audioOnly: Boolean = false,
-    val bitrate: Int = 0
-)
+    val bitrate: Int = 0,
+    val sampleRate: Int = 0,
+    val contentLength: Long = 0L
+) {
+    val isAvc1: Boolean get() = mimeType.contains("avc1", ignoreCase = true)
+    val isMp4: Boolean get() = mimeType.contains("mp4", ignoreCase = true)
+    val isOpus: Boolean get() = mimeType.contains("opus", ignoreCase = true)
+
+    val audioSpecLabel: String
+        get() {
+            val codec = when {
+                isOpus -> "OPUS"
+                mimeType.contains("mp4a", ignoreCase = true) -> "AAC"
+                else -> "AUDIO"
+            }
+            val kbps = if (bitrate > 0) "${bitrate / 1000} kbps" else ""
+            val khz = if (sampleRate > 0) {
+                val k = sampleRate / 1000.0
+                if (k == k.toInt().toDouble()) "${k.toInt()} kHz" else "${String.format(java.util.Locale.US, "%.1f", k)} kHz"
+            } else ""
+            return listOf(codec, kbps, khz).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+}
 
 @Immutable
 data class TubeResolvedPlayback(
     val videoId: String,
     val title: String,
     val channelName: String,
+    val channelId: String = "",
     val thumbnailUrl: String,
     val durationSeconds: Long = 0L,
     val viewCountLabel: String = "",
     val description: String = "",
+    val clientTag: String = "",
     val clientUserAgent: String = "",
     val hlsUrl: String? = null,
     val muxedStreams: List<TubeQualityStream> = emptyList(),
     val adaptiveVideoStreams: List<TubeQualityStream> = emptyList(),
-    val audioStream: TubeQualityStream? = null,
-    val commentsContinuation: String? = null
+    val audioStreams: List<TubeQualityStream> = emptyList(),
+    val commentsContinuation: String? = null,
+    val createCommentParams: String? = null
 ) {
-    /**
-     * All selectable video quality options (never falls back to audio-only unless no video exists).
-     */
     val videoStreams: List<TubeQualityStream>
         get() = (muxedStreams + adaptiveVideoStreams)
             .distinctBy { it.qualityLabel }
             .sortedWith(
                 compareByDescending<TubeQualityStream> { it.height }
+                    .thenByDescending { it.isAvc1 }
+                    .thenByDescending { it.isMp4 }
                     .thenByDescending { it.isMuxed }
-                    .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) }
             )
 
-    val bestVideoStream: TubeQualityStream?
-        get() = hlsUrl?.let {
-            TubeQualityStream(
+    val audioStream: TubeQualityStream?
+        get() = audioStreams
+            .sortedWith(
+                compareByDescending<TubeQualityStream> { it.mimeType.contains("mp4a.40.2", ignoreCase = true) }
+                    .thenByDescending { it.isOpus }
+                    .thenByDescending { it.bitrate }
+            )
+            .firstOrNull()
+
+    /**
+     * Picks the most reliable hardware-decoded stream first (avc1 MP4 720p/1080p/480p/360p)
+     * so playback starts immediately on every Android device.
+     */
+    fun pickVideoStream(preferredHeightLabel: String = "Auto"): TubeQualityStream? {
+        if (preferredHeightLabel != "Auto") {
+            val wanted = preferredHeightLabel.filter { it.isDigit() }.toIntOrNull()
+            if (wanted != null) {
+                videoStreams.firstOrNull { it.height == wanted && it.isAvc1 }?.let { return it }
+                videoStreams.firstOrNull { it.height == wanted }?.let { return it }
+            }
+        }
+        // Prefer AVC1 MP4 adaptive streams (guaranteed hardware decode) merged with AAC/OPUS audio
+        adaptiveVideoStreams.firstOrNull { it.height == 720 && it.isAvc1 }?.let { return it }
+        adaptiveVideoStreams.firstOrNull { it.height == 1080 && it.isAvc1 }?.let { return it }
+        muxedStreams.maxByOrNull { it.height }?.let { return it }
+        adaptiveVideoStreams.firstOrNull { it.isAvc1 }?.let { return it }
+        adaptiveVideoStreams.firstOrNull { it.isMp4 }?.let { return it }
+        hlsUrl?.let {
+            return TubeQualityStream(
                 qualityLabel = "Auto",
-                height = 1080,
+                height = 720,
                 url = it,
                 mimeType = "application/x-mpegURL",
                 userAgent = clientUserAgent,
@@ -128,13 +221,11 @@ data class TubeResolvedPlayback(
                 isMuxed = true
             )
         }
-            ?: muxedStreams.maxByOrNull { it.height }
-            ?: adaptiveVideoStreams.firstOrNull { it.height in 480..1080 && it.mimeType.contains("mp4", ignoreCase = true) }
-            ?: adaptiveVideoStreams.firstOrNull { it.mimeType.contains("mp4", ignoreCase = true) }
-            ?: adaptiveVideoStreams.firstOrNull()
+        return adaptiveVideoStreams.firstOrNull()
+    }
 
-    val bestStream: TubeQualityStream?
-        get() = bestVideoStream ?: audioStream
+    val bestVideoStream: TubeQualityStream? get() = pickVideoStream("Auto")
+    val bestStream: TubeQualityStream? get() = bestVideoStream ?: audioStream
 }
 
 @Immutable
@@ -144,6 +235,12 @@ data class TubeCommentItem(
     val timeLabel: String,
     val text: String,
     val likeLabel: String = ""
+)
+
+@Immutable
+data class TubeLyricLine(
+    val timeMs: Long,
+    val text: String
 )
 
 @Immutable
