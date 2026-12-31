@@ -684,6 +684,7 @@ fun KestrelAnisuShellHost(
                 settings = settings,
                 hidden = homeInFullscreenSubscreen || scrollState.isNavHidden || showingNotifications || showingMusicOverlay || showingDrawer,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                backdrop = anisuGlassBackdrop,
                 navBarStyle = navBarStyle,
                 navBarGlassGlow = navBarGlassGlow,
                 showSearchOrb = selectedTab == AtelierNavTabId.HOME && !homeInFullscreenSubscreen && !showingNotifications && !showingMusicOverlay && !showingDrawer,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.music.tube
 
+import com.kestrel.core.designsystem.GlassDockItem
+import com.kestrel.core.designsystem.PosterGlassDock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -138,7 +140,8 @@ internal fun TubeFloatingTopBar(
     onCastClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onExitToKizaku: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    below: @Composable () -> Unit = {}
 ) {
     val glassCfg = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 68) }
     AnimatedVisibility(
@@ -149,10 +152,10 @@ internal fun TubeFloatingTopBar(
         exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it },
         modifier = modifier
     ) {
+        androidx.compose.foundation.layout.Column(Modifier.statusBarsPadding()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -160,12 +163,12 @@ internal fun TubeFloatingTopBar(
             // Left floating frosted pill: Real YouTube logo + "YouTube" / "YT Music"
             Row(
                 modifier = Modifier
-                    .height(42.dp)
+                    .height(50.dp)
                     .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                     .clip(CircleShape)
                     .then(
                         if (backdrop != null) {
-                            Modifier.liquidGlassSurface(24.dp, true, Color(0xFFB5BCCB), backdrop, glassCfg, bar = true)
+                            Modifier.liquidGlassSurface(24.dp, true, Color(0xFF2A2C33), backdrop, glassCfg, bar = true).background(Color(0x59101116))
                         } else {
                             Modifier
                                 .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
@@ -178,13 +181,13 @@ internal fun TubeFloatingTopBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TubeYouTubeLogoMark(
-                    modifier = Modifier.size(width = 24.dp, height = 20.dp),
+                    modifier = Modifier.size(width = 32.dp, height = 27.dp),
                     tint = if (mode == TubeAppMode.MUSIC) Color(0xFFFF2D55) else TubeRed
                 )
                 Text(
                     text = if (mode == TubeAppMode.MUSIC) "YT Music" else "YouTube",
                     color = Color.White,
-                    fontSize = 15.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -197,12 +200,12 @@ internal fun TubeFloatingTopBar(
             ) {
                 Row(
                     modifier = Modifier
-                        .height(42.dp)
+                        .height(50.dp)
                         .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                         .clip(CircleShape)
                         .then(
                             if (backdrop != null) {
-                                Modifier.liquidGlassSurface(24.dp, true, Color(0xFFB5BCCB), backdrop, glassCfg, bar = true)
+                                Modifier.liquidGlassSurface(24.dp, true, Color(0xFF2A2C33), backdrop, glassCfg, bar = true).background(Color(0x59101116))
                             } else {
                                 Modifier
                                     .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
@@ -215,7 +218,7 @@ internal fun TubeFloatingTopBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(if (mode == TubeAppMode.MUSIC) TubeRed.copy(alpha = 0.28f) else Color.Transparent)
                             .clickable(onClick = onToggleMode),
@@ -225,26 +228,26 @@ internal fun TubeFloatingTopBar(
                             imageVector = if (mode == TubeAppMode.MUSIC) Icons.Outlined.SmartDisplay else Icons.Outlined.MusicNote,
                             contentDescription = "Switch Video / Music",
                             tint = if (mode == TubeAppMode.MUSIC) Color(0xFFFF6D8F) else Color.White,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                     Box(
-                        modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onCastClick),
+                        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onCastClick),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Cast, "Cast", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Cast, "Cast", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                     Box(
-                        modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onNotificationsClick),
+                        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onNotificationsClick),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Notifications, "Notifications", tint = Color.White, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Outlined.Notifications, "Notifications", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(50.dp)
                         .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                         .clip(CircleShape)
                         .background(Brush.verticalGradient(listOf(Color(0xD8351C22), Color(0xEB170D10))))
@@ -252,9 +255,11 @@ internal fun TubeFloatingTopBar(
                         .clickable(onClick = onExitToKizaku),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Outlined.Close, "Exit to Kizaku", tint = Color.White, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Outlined.Close, "Exit to Kizaku", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
             }
+        }
+        below()
         }
     }
 }
@@ -275,275 +280,22 @@ internal fun TubeLiquidGlassBottomBar(
     onSearchOrbClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val tabs = remember { TubeTab.entries }
-    val safeCount = tabs.size
-    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val glassCfg = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 72) }
-
-    val leftEdge = remember { Animatable(selectedIndex.toFloat()) }
-    val rightEdge = remember { Animatable((selectedIndex + 1).toFloat()) }
-    val lensExpand = remember { Animatable(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
-    var lastHovered by remember { mutableIntStateOf(selectedIndex) }
-
-    LaunchedEffect(selectedIndex, isDragging) {
-        if (!isDragging) {
-            val targetLeft = selectedIndex.toFloat()
-            val targetRight = (selectedIndex + 1).toFloat()
-            val movingRight = targetLeft >= leftEdge.value
-            val fast = spring<Float>(dampingRatio = 0.62f, stiffness = 480f)
-            val lag = spring<Float>(dampingRatio = 0.56f, stiffness = 260f)
-            if (movingRight) {
-                launch { rightEdge.animateTo(targetRight, fast) }
-                launch { leftEdge.animateTo(targetLeft, lag) }
-            } else {
-                launch { leftEdge.animateTo(targetLeft, fast) }
-                launch { rightEdge.animateTo(targetRight, lag) }
-            }
-            if (abs(targetLeft - leftEdge.value) > 0.08f) {
-                launch {
-                    lensExpand.animateTo(0.45f, spring(dampingRatio = 0.64f, stiffness = 620f))
-                    lensExpand.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = 360f))
-                }
-            } else {
-                launch { lensExpand.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = 360f)) }
-            }
-        }
-    }
-
-    val barScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.02f else 1f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
-        label = "tube_bar_scale"
+    val tabs = TubeTab.entries
+    PosterGlassDock(
+        items = tabs.map { GlassDockItem(it.name, it.label, when (it) {
+            TubeTab.HOME -> Icons.Outlined.Home
+            TubeTab.SHORTS -> Icons.Outlined.SmartDisplay
+            TubeTab.SEARCH -> Icons.Outlined.Search
+            TubeTab.DOWNLOADS -> Icons.Outlined.Download
+            TubeTab.YOU -> Icons.Outlined.Person
+        }) },
+        selectedIndex = tabs.indexOf(selectedTab),
+        onSelect = { onSelectTab(tabs[it]) },
+        hidden = barHiddenByScroll,
+        onSearch = { onSearchOrbClick?.invoke() ?: onSelectTab(TubeTab.SEARCH) },
+        backdrop = backdrop,
+        modifier = modifier.navigationBarsPadding()
     )
-    val hideY by animateDpAsState(
-        targetValue = if (barHiddenByScroll) 110.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
-        label = "tube_bar_hide_y"
-    )
-    val hideAlpha by animateFloatAsState(
-        targetValue = if (barHiddenByScroll) 0f else 1f,
-        animationSpec = tween(200),
-        label = "tube_bar_hide_alpha"
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.CenterEnd
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(62.dp)
-                    .graphicsLayer {
-                        translationY = hideY.toPx()
-                        alpha = hideAlpha
-                        scaleX = barScale
-                        scaleY = barScale
-                    }
-            ) {
-                // REAL frosted translucent acrylic glass capsule (colors behind glow through!)
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .shadow(16.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.48f))
-                        .clip(CircleShape)
-                        .then(
-                            if (backdrop != null) {
-                                Modifier.liquidGlassSurface(32.dp, true, Color(0xFFC2CAD8), backdrop, glassCfg, bar = true)
-                            } else {
-                                Modifier
-                                    .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
-                                    .border(0.9.dp, Brush.verticalGradient(listOf(TubeGlassRimTop, TubeGlassRimMid, TubeGlassRimBottom)), CircleShape)
-                            }
-                        )
-                )
-
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(4.dp)
-                        .pointerInput(safeCount) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    isDragging = true
-                                    val slotPx = (size.width.toFloat() / safeCount).coerceAtLeast(1f)
-                                    val idxFloat = (offset.x / slotPx - 0.5f).coerceIn(0f, (safeCount - 1).toFloat())
-                                    dragFraction = idxFloat
-                                    lastHovered = (idxFloat + 0.5f).toInt().coerceIn(0, safeCount - 1)
-                                    scope.launch {
-                                        launch { lensExpand.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 480f)) }
-                                        launch { leftEdge.animateTo(idxFloat, spring(dampingRatio = 0.68f, stiffness = 700f)) }
-                                        launch { rightEdge.animateTo(idxFloat + 1f, spring(dampingRatio = 0.68f, stiffness = 700f)) }
-                                    }
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val slotPx = (size.width.toFloat() / safeCount).coerceAtLeast(1f)
-                                    val idxFloat = (change.position.x / slotPx - 0.5f).coerceIn(0f, (safeCount - 1).toFloat())
-                                    dragFraction = idxFloat
-                                    val hovered = (idxFloat + 0.5f).toInt().coerceIn(0, safeCount - 1)
-                                    if (hovered != lastHovered) {
-                                        lastHovered = hovered
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    val stretch = (dragAmount / slotPx).coerceIn(-0.16f, 0.16f)
-                                    scope.launch {
-                                        leftEdge.snapTo((idxFloat + min(0f, stretch)).coerceIn(0f, (safeCount - 1).toFloat()))
-                                        rightEdge.snapTo((idxFloat + 1f + max(0f, stretch)).coerceIn(0.85f, safeCount.toFloat()))
-                                    }
-                                },
-                                onDragEnd = {
-                                    val target = (dragFraction + 0.5f).toInt().coerceIn(0, safeCount - 1)
-                                    isDragging = false
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectTab(tabs[target])
-                                },
-                                onDragCancel = { isDragging = false }
-                            )
-                        }
-                ) {
-                    val slotWidth: Dp = maxWidth / safeCount
-                    val visualLeft = min(leftEdge.value, rightEdge.value - 0.5f).coerceIn(0f, (safeCount - 1).toFloat())
-                    val visualRight = max(rightEdge.value, visualLeft + 0.88f).coerceIn(0.88f, safeCount.toFloat())
-                    val pillStartDp = slotWidth * visualLeft
-                    val pillWidthDp = slotWidth * (visualRight - visualLeft)
-                    val expand = lensExpand.value.coerceIn(0f, 1.0f)
-
-                    // Bright milky frosted sliding bubble matching MeeTube active tab indicator
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .zIndex(1f)
-                            .offset(x = pillStartDp + 2.dp)
-                            .width((pillWidthDp - 4.dp).coerceAtLeast(36.dp))
-                            .fillMaxHeight()
-                            .padding(vertical = 2.dp)
-                            .graphicsLayer {
-                                scaleX = 1f + 0.08f * expand
-                                scaleY = 1f + 0.10f * expand
-                            }
-                            .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.34f + 0.10f * expand),
-                                        Color.White.copy(alpha = 0.18f + 0.06f * expand),
-                                        Color.White.copy(alpha = 0.24f + 0.08f * expand)
-                                    )
-                                )
-                            )
-                            .border(
-                                width = 0.85.dp,
-                                brush = Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.56f + 0.16f * expand),
-                                        Color.White.copy(alpha = 0.16f),
-                                        Color.White.copy(alpha = 0.28f)
-                                    )
-                                ),
-                                shape = CircleShape
-                            )
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxSize().zIndex(3f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val activeIdx = if (isDragging) lastHovered else selectedIndex
-                        tabs.forEachIndexed { idx, tab ->
-                            val selected = idx == activeIdx
-                            val iconScale by animateFloatAsState(
-                                targetValue = when {
-                                    selected && isDragging -> 1.18f
-                                    selected -> 1.08f
-                                    else -> 0.94f
-                                },
-                                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-                                label = "tube_tab_scale_$idx"
-                            )
-                            val icon = when (tab) {
-                                TubeTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
-                                TubeTab.SHORTS -> if (selected) Icons.Rounded.VideoLibrary else Icons.Outlined.SmartDisplay
-                                TubeTab.SEARCH -> if (selected) Icons.Filled.Search else Icons.Outlined.Search
-                                TubeTab.DOWNLOADS -> if (selected) Icons.Filled.Download else Icons.Outlined.Download
-                                TubeTab.YOU -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectTab(tab)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier.graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = tab.label,
-                                        tint = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                    Text(
-                                        text = tab.label,
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.74f),
-                                        fontSize = 9.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showSearchOrb && onSearchOrbClick != null) {
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .shadow(16.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.48f))
-                        .clip(CircleShape)
-                        .then(
-                            if (backdrop != null) {
-                                Modifier.liquidGlassSurface(32.dp, true, Color(0xFFC2CAD8), backdrop, glassCfg, bar = true)
-                            } else {
-                                Modifier
-                                    .background(Brush.verticalGradient(listOf(TubeGlassFillTop, TubeGlassFillBottom)))
-                                    .border(0.9.dp, Color.White.copy(alpha = 0.34f), CircleShape)
-                            }
-                        )
-                        .clickable(onClick = onSearchOrbClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Search, "Search videos", tint = Color.White, modifier = Modifier.size(23.dp))
-                }
-            }
-        }
-    }
 }
 
 /**

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.music.tube
 
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import com.kestrel.core.designsystem.liquidGlassSurface
 import android.content.Context
 import android.os.Build
 import android.view.ViewGroup
@@ -569,6 +573,10 @@ fun KizakuTubeScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF060709)).nestedScroll(scrollHideConnection)) {
+        if (activeSubPage != TubeSubPage.NONE || selectedTab == TubeTab.YOU || selectedTab == TubeTab.DOWNLOADS) {
+            AsyncImage(model = homeVideos.firstOrNull()?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(64.dp))
+            Box(Modifier.fillMaxSize().background(Color(0xB3060709)))
+        }
         // Real backdrop capture source for Android 12+ frosted glass bars!
         Box(
             modifier = Modifier
@@ -777,7 +785,12 @@ fun KizakuTubeScreen(
                 onCastClick = { Toast.makeText(context, "Cast ready on same Wi-Fi", Toast.LENGTH_SHORT).show() },
                 onNotificationsClick = { Toast.makeText(context, "All caught up", Toast.LENGTH_SHORT).show() },
                 onExitToKizaku = onExitToKizaku,
-                modifier = Modifier.align(Alignment.TopCenter)
+                modifier = Modifier.align(Alignment.TopCenter),
+                below = {
+                    if (selectedTab == TubeTab.HOME && appMode == TubeAppMode.VIDEO && activeSubPage == TubeSubPage.NONE) {
+                        TubeGlassChips(activeCategory, glassBackdrop, { activeCategory = it })
+                    }
+                }
             )
         }
 
@@ -1017,32 +1030,10 @@ private fun TubeHomeFeedView(
     PullToRefreshBox(isRefreshing = isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().background(Color(0xFF060709)),
-            contentPadding = PaddingValues(top = 64.dp, bottom = 120.dp),
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+            contentPadding = PaddingValues(top = 128.dp + WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "tube_chips") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(DefaultTubeCategories, key = { it.id }) { chip ->
-                        val sel = chip.id == activeCategory.id
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (sel) Color.White else Color(0xFF1D1F24))
-                                .border(0.75.dp, if (sel) Color.White else Color.White.copy(alpha = 0.12f), CircleShape)
-                                .clickable { onSelectCategory(chip) }
-                                .padding(horizontal = 15.dp, vertical = 8.dp)
-                        ) {
-                            Text(chip.label, color = if (sel) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
-                        }
-                    }
-                }
-            }
-
             if (isLoading && videos.isEmpty()) {
                 item { Box(Modifier.fillMaxWidth().padding(vertical = 100.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = TubeRed) } }
             } else {
@@ -1080,9 +1071,9 @@ private fun TubeHomeFeedView(
 }
 
 @Composable
-private fun TubeVideoFeedCard(video: TubeVideo, onClick: () -> Unit, onChannelClick: () -> Unit = {}) {
-    Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF17191E))) {
+internal fun TubeVideoFeedCard(video: TubeVideo, onClick: () -> Unit, onChannelClick: () -> Unit = {}) {
+    Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp)).background(Color(0xFF17191E))) {
             AsyncImage(model = video.thumbnailUrl, contentDescription = video.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (video.durationLabel.isNotBlank()) {
                 Box(modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).clip(RoundedCornerShape(6.dp)).background(if (video.isLive) TubeRed else Color.Black.copy(alpha = 0.80f)).padding(horizontal = 7.dp, vertical = 3.dp)) {
@@ -1091,22 +1082,22 @@ private fun TubeVideoFeedCard(video: TubeVideo, onClick: () -> Unit, onChannelCl
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            Box(modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0xFF262A34)).clickable(onClick = onChannelClick), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(42.dp).clip(CircleShape).background(Color(0xFF262A34)).clickable(onClick = onChannelClick), contentAlignment = Alignment.Center) {
                 if (!video.channelAvatarUrl.isNullOrBlank()) AsyncImage(model = video.channelAvatarUrl, contentDescription = video.channelName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 else Text(video.channelName.take(1).uppercase(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(video.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, lineHeight = 20.sp, overflow = TextOverflow.Ellipsis)
+                Text(video.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, lineHeight = 20.sp, overflow = TextOverflow.Ellipsis)
                 Text(
-                    text = listOfNotNull(video.channelName.takeIf { it.isNotBlank() }, video.viewCountLabel.takeIf { it.isNotBlank() }, video.publishedLabel.takeIf { it.isNotBlank() }).joinToString(" · "),
+                    text = listOfNotNull(video.channelName.takeIf { it.isNotBlank() }, video.viewCountLabel.takeIf { it.isNotBlank() }, video.publishedLabel.takeIf { it.isNotBlank() }).joinToString(" • "),
                     color = Color.White.copy(alpha = 0.62f),
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable(onClick = onChannelClick)
                 )
             }
-            Icon(Icons.Outlined.MoreVert, "More", tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(20.dp))
+            Icon(Icons.Outlined.MoreVert, "More", tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -1302,8 +1293,8 @@ private fun TubeShortsPagerView(
 @Composable
 private fun ShortRailButton(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.clickable(onClick = onClick)) {
-        Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.36f)).border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
+        Box(modifier = Modifier.size(50.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.36f)).border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = tint, modifier = Modifier.size(30.dp))
         }
         Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
@@ -1321,7 +1312,7 @@ private fun TubeChannelPageView(
     onBack: () -> Unit
 ) {
     var tab by remember { mutableStateOf("Videos") }
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Color(0xFF060709)), contentPadding = PaddingValues(bottom = 116.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().background(Color.Transparent), contentPadding = PaddingValues(bottom = 116.dp)) {
         item {
             Box(modifier = Modifier.fillMaxWidth().height(160.dp).background(Color(0xFF14161D))) {
                 if (!channel?.bannerUrl.isNullOrBlank()) AsyncImage(model = channel?.bannerUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1395,7 +1386,7 @@ private fun TubeMeeTuneMusicHomeView(
                 items(chips, key = { it.id }) { chip ->
                     val sel = chip.id == activeChip.id
                     Box(modifier = Modifier.clip(CircleShape).background(if (sel) Color.White else Color.White.copy(alpha = 0.12f)).clickable { onSelectChip(chip) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(chip.label, color = if (sel) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                        Text(chip.label, color = if (sel) Color.Black else Color.White, fontSize = 15.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
             }
@@ -1583,7 +1574,7 @@ private fun TubeYouMeeTubeView(
                         Text(if (account.isSignedIn && account.handle.isNotBlank()) account.handle else "Ad-free · v$moduleVersion · $moduleSizeLabel", color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp)
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xFF141214)).border(0.75.dp, Color.White.copy(alpha = 0.12f), CircleShape).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.fillMaxWidth().clip(CircleShape).background(Color(0x1FFFFFFF)).border(0.75.dp, Color.White.copy(alpha = 0.12f), CircleShape).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(modifier = Modifier.weight(1f).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable(onClick = onOpenAccounts).padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
                         Text("Accounts", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -1618,11 +1609,11 @@ private fun TubeYouMeeTubeView(
 
 @Composable
 private fun TubeTileGridCard(tiles: List<Pair<ImageVector, String>>, onTileClick: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF100F11)).border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0x1FFFFFFF)).border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tiles.chunked(4).forEach { rowItems ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowItems.forEach { (icon, label) ->
-                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color(0xFF171618)).border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).clickable { onTileClick(label) }.padding(vertical = 14.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF)).border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).clickable { onTileClick(label) }.padding(vertical = 14.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp))
                         Text(label, color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
@@ -1635,10 +1626,10 @@ private fun TubeTileGridCard(tiles: List<Pair<ImageVector, String>>, onTileClick
 
 @Composable
 private fun TubeAccountsSubPage(account: TubeAccountInfo, onSignIn: () -> Unit, onSignOut: () -> Unit, onSyncNow: () -> Unit, onBack: () -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Color(0xFF060709)).statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onBack)); Text("Accounts", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) } }
         item {
-            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color(0xFF14161B)).border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color(0x1FFFFFFF)).border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (account.isSignedIn) "Signed in as ${account.displayName}" else "Use without account", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(if (account.isSignedIn) "Subscriptions, Watch History, Likes, and Comments sync with your real YouTube account." else "Sign in with Google to sync your real YouTube subscriptions, history, liked videos, and post comments.", color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp, lineHeight = 18.sp)
                 if (account.isSignedIn) {
@@ -1656,7 +1647,7 @@ private fun TubeAccountsSubPage(account: TubeAccountInfo, onSignIn: () -> Unit, 
 
 @Composable
 private fun TubeSubscriptionsSubPage(channels: List<TubeSubscribedChannel>, isSignedIn: Boolean, onSignIn: () -> Unit, onOpenChannel: (TubeSubscribedChannel) -> Unit, onBack: () -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Color(0xFF060709)).statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onBack)); Text("Subscriptions", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) } }
         if (!isSignedIn) {
             item {
@@ -1669,7 +1660,7 @@ private fun TubeSubscriptionsSubPage(channels: List<TubeSubscribedChannel>, isSi
             item { Text("No channels loaded yet. Pull to refresh or sign in again.", color = Color.White.copy(alpha = 0.6f), modifier = Modifier.padding(top = 20.dp)) }
         } else {
             items(channels, key = { it.channelId }) { ch ->
-                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF14161B)).clickable { onOpenChannel(ch) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x1FFFFFFF)).clickable { onOpenChannel(ch) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF252932)), contentAlignment = Alignment.Center) {
                         if (!ch.avatarUrl.isNullOrBlank()) AsyncImage(model = ch.avatarUrl, contentDescription = ch.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         else Text(ch.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
@@ -1705,7 +1696,7 @@ private fun TubeSettingsSubPage(
     onExitToKizaku: () -> Unit,
     onBack: () -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Color(0xFF060709)).statusBarsPadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onBack)); Text("YouTube Settings", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) } }
         item { TubeSettingActionRow(if (account.isSignedIn) "Account: ${account.displayName}" else "Sign in to YouTube", if (account.isSignedIn) "Tap to sign out" else "Sync subscriptions, history & comments", if (account.isSignedIn) onSignOut else onOpenSignIn) }
         item { TubeSettingActionRow("Default playback quality", if (defaultQuality == "Auto") "Auto (720p/1080p H.264)" else "${defaultQuality}p", onCycleQuality) }
@@ -1722,7 +1713,7 @@ private fun TubeSettingsSubPage(
 
 @Composable
 private fun TubeSettingToggleRow(title: String, subtitle: String, checked: Boolean, onToggle: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF14161B)).border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF)).border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text(subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp) }
         Switch(checked = checked, onCheckedChange = { onToggle() }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = TubeRed))
     }
@@ -1730,7 +1721,7 @@ private fun TubeSettingToggleRow(title: String, subtitle: String, checked: Boole
 
 @Composable
 private fun TubeSettingActionRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF14161B)).border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF)).border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text(subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp) }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color.White.copy(alpha = 0.5f))
     }
@@ -1738,7 +1729,7 @@ private fun TubeSettingActionRow(title: String, subtitle: String, onClick: () ->
 
 @Composable
 private fun TubeSimpleListSubPage(title: String, emptyText: String, videos: List<TubeVideo>, isLoading: Boolean = false, onOpenVideo: (TubeVideo) -> Unit, onOpenChannel: (String, String, String?) -> Unit, onBack: () -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize().background(Color(0xFF060709)).statusBarsPadding(), contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding(), contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onBack)); Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) } }
         when {
             isLoading -> item { Box(Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = TubeRed) } }
@@ -1774,7 +1765,7 @@ private fun TubeSearchView(
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF000000)).statusBarsPadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onBack))
-            Row(modifier = Modifier.weight(1f).height(42.dp).clip(CircleShape).background(Color(0xFF17181C)).border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.weight(1f).height(42.dp).clip(CircleShape).background(Color(0x1FFFFFFF)).border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(modifier = Modifier.weight(1f)) {
                     BasicTextField(value = query, onValueChange = onQueryChange, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(TubeRed), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSubmit(query) }), modifier = Modifier.fillMaxWidth().focusRequester(focusRequester), decorationBox = { inner -> if (query.isEmpty()) Text("Search for videos", color = Color.White.copy(alpha = 0.48f), fontSize = 15.sp); inner() })
                 }
@@ -1829,7 +1820,7 @@ private fun TubeDownloadsView(downloads: List<TubeSavedDownload>, moduleVersion:
         }
         if (downloads.isEmpty()) item { Column(modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { Icon(Icons.Outlined.Download, null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(40.dp)); Text("No offline videos yet", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold); Text("Tap Save inside any video to keep it offline.", color = Color.White.copy(alpha = 0.58f), fontSize = 12.5.sp) } }
         else items(downloads, key = { it.video.id }) { item ->
-            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF14161B)).clickable { onPlayOffline(item) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x1FFFFFFF)).clickable { onPlayOffline(item) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AsyncImage(model = item.video.thumbnailUrl, contentDescription = item.video.title, contentScale = ContentScale.Crop, modifier = Modifier.width(104.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
                 Column(modifier = Modifier.weight(1f)) { Text(item.video.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis); Text("${item.qualityLabel} · ${KizakuModulesStore.formatBytes(item.sizeBytes)}", color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp) }
                 Icon(Icons.Outlined.DeleteOutline, null, tint = Color(0xFFFF6B81), modifier = Modifier.size(22.dp).clickable { onDeleteDownload(item) })
@@ -1843,4 +1834,26 @@ private fun loadTubeHistory(context: Context, key: String): List<String> =
 
 private fun saveTubeHistory(context: Context, key: String, items: List<String>) {
     context.getSharedPreferences("kizaku_tube_prefs", Context.MODE_PRIVATE).edit().putString(key, items.joinToString("\n")).apply()
+}
+
+@Composable
+private fun TubeGlassChips(active: TubeCategoryChip, backdrop: com.kestrel.core.designsystem.GlassBackdrop, onSelect: (TubeCategoryChip) -> Unit) {
+    val shape = RoundedCornerShape(28.dp)
+    val config = remember { com.kestrel.core.designsystem.LiquidGlassUiConfig(enabled = true, blurPercent = 72) }
+    LazyRow(
+        modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().height(52.dp).clip(shape)
+            .liquidGlassSurface(28.dp, true, Color(0xFF2A2C33), backdrop, config, bar = true)
+            .background(Color(0x59101116)),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items(DefaultTubeCategories, key = { it.id }) { chip ->
+            val selected = chip.id == active.id
+            val fill by androidx.compose.animation.animateColorAsState(if (selected) Color.White else Color.Transparent, label = "chip")
+            Box(Modifier.clip(CircleShape).background(fill).clickable { onSelect(chip) }.padding(horizontal = 16.dp, vertical = 9.dp)) {
+                Text(chip.label, color = if (selected) Color.Black else Color.White, fontSize = 15.sp)
+            }
+        }
+    }
 }

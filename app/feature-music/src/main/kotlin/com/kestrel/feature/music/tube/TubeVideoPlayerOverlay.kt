@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.music.tube
 
+import androidx.compose.foundation.layout.offset
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -226,6 +227,7 @@ internal fun TubeVideoPlayerOverlay(
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showCaptionSheet by remember { mutableStateOf(false) }
     var relatedFilter by remember { mutableStateOf("All") }
     var seekFeedbackText by remember { mutableStateOf<String?>(null) }
 
@@ -294,6 +296,7 @@ internal fun TubeVideoPlayerOverlay(
         when {
             showCommentsSheet -> showCommentsSheet = false
             showMoreVideosSheet -> showMoreVideosSheet = false
+            showCaptionSheet -> showCaptionSheet = false
             showSettingsSheet -> showSettingsSheet = false
             showQualitySheet -> showQualitySheet = false
             showAudioQualitySheet -> showAudioQualitySheet = false
@@ -335,9 +338,9 @@ internal fun TubeVideoPlayerOverlay(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color(0xCC060709),
-                                0.35f to Color(0xD80A0C10),
-                                1.0f to Color(0xF5050608)
+                                0.0f to Color(0x55060709),
+                                0.35f to Color(0x8C0A0C10),
+                                1.0f to Color(0xD9050608)
                             )
                         )
                     )
@@ -546,7 +549,7 @@ internal fun TubeVideoPlayerOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0xFF23262E)),
+                                        modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF23262E)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (!video.channelAvatarUrl.isNullOrBlank()) {
@@ -601,25 +604,25 @@ internal fun TubeVideoPlayerOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color.White.copy(alpha = 0.11f))
                                 .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
                                 .clickable { onRequestComments(); showCommentsSheet = true }
-                                .padding(13.dp),
+                                .padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Comments", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                Text(if (comments.isNotEmpty()) "${comments.size} comments" else "Open", color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp)
+                                Text("Comments", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                Text(if (comments.isNotEmpty()) "${comments.size} comments" else "Open", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
                             }
                             val top = comments.firstOrNull()
                             if (top != null) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(Color(0xFF282C35)), contentAlignment = Alignment.Center) {
+                                    Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF282C35)), contentAlignment = Alignment.Center) {
                                         if (!top.avatarUrl.isNullOrBlank()) AsyncImage(model = top.avatarUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                         else Text(top.author.take(1).uppercase(), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     }
-                                    Text(top.text, color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(top.text, color = Color.White.copy(alpha = 0.88f), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 }
                             } else {
                                 Text(if (isLoadingComments) "Loading live YouTube comments…" else "Tap to read & post comments.", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
@@ -629,23 +632,8 @@ internal fun TubeVideoPlayerOverlay(
 
                     // Related filter chips
                     item {
-                        val channelName = playback?.channelName ?: video.channelName
-                        val chips = listOf("All", "From $channelName", "Related")
-                        LazyRow(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(chips, key = { it }) { chip ->
-                                val key = if (chip.startsWith("From ")) "From" else chip
-                                val sel = relatedFilter == key
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (sel) Color.White else Color.White.copy(alpha = 0.10f))
-                                        .clickable { relatedFilter = key }
-                                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                                ) {
-                                    Text(chip, color = if (sel) Color.Black else Color.White, fontSize = 12.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-                                }
-                            }
-                        }
+                        Text("Up next", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        TubeUpNextSwitch(playback?.channelName ?: video.channelName, relatedFilter == "From") { relatedFilter = if (it) "From" else "All" }
                     }
 
                     val baseList = relatedVideos.ifEmpty { queue.filter { it.id != video.id } }
@@ -654,30 +642,7 @@ internal fun TubeVideoPlayerOverlay(
                         else -> baseList
                     }
                     items(nextList, key = { it.id }) { item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onSelectVideo(item) }.padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(modifier = Modifier.width(154.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1C22))) {
-                                AsyncImage(model = item.thumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                if (item.durationLabel.isNotBlank()) {
-                                    Box(modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.8f)).padding(horizontal = 5.dp, vertical = 1.dp)) {
-                                        Text(item.durationLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(item.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    text = listOfNotNull(item.channelName.takeIf { it.isNotBlank() }, item.viewCountLabel.takeIf { it.isNotBlank() }).joinToString(" · "),
-                                    color = Color.White.copy(alpha = 0.62f),
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Box(Modifier.padding(vertical = 8.dp)) { TubeVideoFeedCard(item, { onSelectVideo(item) }) }
                     }
                 }
             }
@@ -756,9 +721,18 @@ internal fun TubeVideoPlayerOverlay(
                 onDismiss = { showSpeedMenu = false }
             )
         }
-        if (showSettingsSheet) {
+        if (showCaptionSheet) {
             TubeGlassOptionDialog(
-                title = "Player settings",
+                title = "Subtitles",
+                options = listOf("Turn off subtitles" to !captionsEnabled, "Captions on" to captionsEnabled),
+                onSelect = { captionsEnabled = it == 1; showCaptionSheet = false },
+                onDismiss = { showCaptionSheet = false }
+            )
+        }
+
+        if (showSettingsSheet) {
+            TubeSettingsSheet(
+                thumbnailUrl = video.thumbnailUrl,
                 options = listOf(
                     "Video quality: $selectedQualityLabel" to false,
                     "Audio quality: ${selectedAudioLabel.ifBlank { "Auto" }}" to false,
@@ -776,7 +750,7 @@ internal fun TubeVideoPlayerOverlay(
                         2 -> showSpeedMenu = true
                         3 -> ambientGlow = !ambientGlow
                         4 -> onToggleAudioOnly()
-                        5 -> captionsEnabled = !captionsEnabled
+                        5 -> showCaptionSheet = true
                         6 -> isLocked = !isLocked
                     }
                 },
@@ -1112,42 +1086,25 @@ private fun GlassPillChip(label: String, onClick: () -> Unit) {
 @Composable
 private fun WatchGlassPill(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = Color.White) {
     Row(
-        modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.11f)).border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.11f)).border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(16.dp))
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp))
+        Text(label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 @Composable
 private fun TubeGlassOptionDialog(title: String, options: List<Pair<String, Boolean>>, onSelect: (Int) -> Unit, onDismiss: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-        Column(
-            modifier = Modifier.width(292.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xE8161922)).border(0.95.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(24.dp)).clickable(enabled = false) {}.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-            options.forEachIndexed { idx, (label, selected) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) TubeRed.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.07f)).border(0.8.dp, if (selected) TubeRed.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(14.dp)).clickable { onSelect(idx) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(label, color = Color.White, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                    if (selected) Box(Modifier.size(8.dp).clip(CircleShape).background(TubeRed))
-                }
-            }
-        }
-    }
+    TubeSettingsSheet(null, options, onSelect, onDismiss, title)
 }
 
 @Composable
 private fun TubeInfoBottomSheet(title: String, channel: String, views: String, description: String, onDismiss: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.56f)).clickable(onClick = onDismiss), contentAlignment = Alignment.BottomCenter) {
         Column(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Color(0xF014161D)).border(0.9.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).navigationBarsPadding().clickable(enabled = false) {}.padding(18.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Color(0xCC14161D)).border(0.9.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).navigationBarsPadding().clickable(enabled = false) {}.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1164,7 +1121,7 @@ private fun TubeInfoBottomSheet(title: String, channel: String, views: String, d
 @Composable
 private fun TubeMoreVideosDrawer(videos: List<TubeVideo>, onSelect: (TubeVideo) -> Unit, onDismiss: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Color(0xE812141A)).border(0.9.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).padding(14.dp),
+        modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Color(0xCC12141A)).border(0.9.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1174,7 +1131,7 @@ private fun TubeMoreVideosDrawer(videos: List<TubeVideo>, onSelect: (TubeVideo) 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(videos, key = { it.id }) { item ->
                 Column(modifier = Modifier.width(176.dp).clickable { onSelect(item) }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    AsyncImage(model = item.thumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E2128)))
+                    AsyncImage(model = item.thumbnailUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color(0xCC1E2128)))
                     Text(item.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1206,4 +1163,23 @@ private tailrec fun Context.findTubeActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findTubeActivity()
     else -> null
+}
+
+@Composable
+private fun TubeUpNextSwitch(channel: String, fromChannel: Boolean, onChange: (Boolean) -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().height(50.dp).clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.35f)).border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape).padding(4.dp)
+    ) {
+        val half = maxWidth / 2
+        val x by androidx.compose.animation.core.animateDpAsState(if (fromChannel) half else 0.dp, label = "upNext")
+        Box(Modifier.offset(x = x).width(half).fillMaxHeight().clip(CircleShape).background(Color.White))
+        Row(Modifier.fillMaxSize()) {
+            listOf("All" to false, "From $channel" to true).forEach { (label, value) ->
+                Box(Modifier.weight(1f).fillMaxHeight().clickable { onChange(value) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(label, color = if (value == fromChannel) Color.Black else Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
 }

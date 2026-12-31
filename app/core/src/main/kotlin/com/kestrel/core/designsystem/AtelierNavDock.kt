@@ -93,7 +93,8 @@ fun AtelierConfigurableNavBar(
     navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
     navBarGlassGlow: Boolean = true,
     showSearchOrb: Boolean = false,
-    onSearchOrbClick: (() -> Unit)? = null
+    onSearchOrbClick: (() -> Unit)? = null,
+    backdrop: GlassBackdrop? = null
 ) {
     val atelier by KestrelAtelierStore.state.collectAsStateWithLifecycle()
     val dock = atelier.canvasDock
@@ -110,6 +111,17 @@ fun AtelierConfigurableNavBar(
         )
     }
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    if (hidden && !showSearchOrb) return
+    PosterGlassDock(
+        items = tabs.map { GlassDockItem(it.name, it.displayLabel, it.iconVector()) },
+        selectedIndex = selectedIndex,
+        onSelect = { onSelectTab(tabs[it]) },
+        hidden = hidden,
+        onSearch = { onSearchOrbClick?.invoke() },
+        backdrop = backdrop,
+        modifier = modifier.navigationBarsPadding()
+    )
+    return
     val accent = rememberAtelierAccentColor(settings)
     val onAccent = computeOnAccent(accent)
     val haptic = LocalHapticFeedback.current

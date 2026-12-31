@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.app.navigation
 
+import com.kestrel.core.designsystem.rememberGlassBackdrop
+import com.kestrel.core.designsystem.glassBackdropSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -74,6 +76,7 @@ fun KestrelAtelierShellHost(
         }
     }
 
+    val dockBackdrop = rememberGlassBackdrop(preBlurred = false)
     Box(modifier = modifier.fillMaxSize()) {
         AtelierBackdropLayer(
             settings = settings,
@@ -95,7 +98,7 @@ fun KestrelAtelierShellHost(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().glassBackdropSource(backdrop = dockBackdrop, bottomStripDp = 96.dp)) {
                 when (selectedTab) {
                     AtelierNavTabId.HOME -> homeTabContent()
                     AtelierNavTabId.SEARCH -> searchTabContent()
@@ -121,6 +124,7 @@ fun KestrelAtelierShellHost(
                 onSelectTab = { nextTab -> selectedTab = nextTab },
                 settings = settings,
                 hidden = hideBottomNavBar,
+                backdrop = dockBackdrop,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }

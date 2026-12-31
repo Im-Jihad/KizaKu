@@ -78,6 +78,7 @@ import com.kestrel.core.designsystem.StyledBottomNavBar
 import com.kestrel.core.designsystem.kestrelScreenEnterTransition
 import com.kestrel.core.designsystem.kestrelScreenExitTransition
 import com.kestrel.core.designsystem.LiquidGlassUiConfig
+import com.kestrel.core.designsystem.PosterGlassDock
 import com.kestrel.core.designsystem.glassBackdropSource
 import com.kestrel.core.designsystem.rememberGlassBackdrop
 import com.kestrel.core.designsystem.HubTopBar
@@ -386,8 +387,8 @@ fun KestrelAppShell(
     val liquidDockVisible = !isTvLayout &&
         !isAnisuGlass &&
         (isTopLevelModern || isSettingsRoute)
-    val enableScrollShrink = liquidDockVisible && !isSettingsRoute && customize.navBarStyle == NavBarStyleMode.ADAPTIVE
-    val enableBackdropCapture = liquidDockVisible && !isSettingsRoute && isLiquidGlassDockStyle
+    val enableScrollShrink = liquidDockVisible && !isSettingsRoute
+    val enableBackdropCapture = liquidDockVisible && !isSettingsRoute
     val liquidGlassConfig = remember(customize.liquidGlassBlurPercent) {
         LiquidGlassUiConfig(enabled = true, blurPercent = customize.liquidGlassBlurPercent)
     }
@@ -978,43 +979,15 @@ fun KestrelAppShell(
                     6 -> openSettingsAt(SettingsDestination.HUB)
                 }
             }
-            if (isLiquidGlassDockStyle) {
-                val effectiveShrunk = when (customize.navBarStyle) {
-                    NavBarStyleMode.ALWAYS_COMPACT -> true
-                    NavBarStyleMode.ALWAYS_EXPANDED -> false
-                    else -> liquidDockShrunk
-                }
-                LiquidGlassDock(
-                    items = liquidItems,
-                    selectedIndex = liquidSelectedIndex,
-                    onSelect = handleDockSelect,
-                    shrunk = effectiveShrunk,
-                    backdrop = liquidBackdrop,
-                    config = liquidGlassConfig,
-                    barScale = customize.navBarScale,
-                    bottomPadding = customize.navBottomMarginDp.coerceIn(0, 32).dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                )
-            } else {
-                StyledBottomNavBar(
-                    items = liquidItems,
-                    selectedIndex = liquidSelectedIndex,
-                    onSelect = handleDockSelect,
-                    style = customize.navBarStyle,
-                    glassGlow = customize.navBarGlassGlow,
-                    bottomPadding = customize.navBottomMarginDp.coerceIn(0, 32).dp,
-                    barScale = customize.navBarScale,
-                    modifier = if (customize.navBarStyle == NavBarStyleMode.CLASSIC) {
-                        Modifier.align(Alignment.BottomCenter)
-                    } else {
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                    }
-                )
-            }
+            PosterGlassDock(
+                items = liquidItems,
+                selectedIndex = liquidSelectedIndex,
+                onSelect = handleDockSelect,
+                hidden = liquidDockShrunk,
+                onSearch = { navigateToTopTab(searchRoute()) },
+                backdrop = liquidBackdrop,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+            )
         }
 
                 if (showTvProfilePicker) {
