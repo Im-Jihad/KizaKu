@@ -3,11 +3,18 @@ package com.kestrel.app.navigation
 
 import androidx.compose.runtime.CompositionLocalProvider
 import com.kestrel.feature.manga.LocalResumeManga
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.platform.LocalContext
+import com.kestrel.core.preferences.KizakuModulesStore
+import com.kestrel.feature.music.tube.KizakuTubeScreen
+import com.kestrel.feature.music.ui.AuraMusicScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -347,7 +354,10 @@ fun KestrelAppShell(
     var settingsNavNonce by remember { mutableIntStateOf(0) }
     var showUpdateDialogManually by remember { mutableStateOf(false) }
 
+    val shellContext = LocalContext.current
+    val isTubeOpen by KizakuModulesStore.isTubeOpen.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
+        KizakuModulesStore.ensureInitialized(shellContext)
         // Defer update check so cold start stays zero-lag.
         kotlinx.coroutines.delay(2_500L)
         shellViewModel.checkForUpdates(manual = false)
@@ -1188,6 +1198,32 @@ fun KestrelAppShell(
         if (showStudioEqualizerModal) {
             StudioEqualizerHostPage(
                 onBack = { showStudioEqualizerModal = false }
+            )
+        }
+
+        // Full-screen Kizaku YouTube overlay: hides all primary Kizaku UI until user taps Cross (X)
+        AnimatedVisibility(
+            visible = isTubeOpen,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 16 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 16 },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            KizakuTubeScreen(
+                onExitToKizaku = { KizakuModulesStore.closeTube() },
+                onOpenKizakuDownloads = {
+                    KizakuModulesStore.closeTube()
+                    navigateToTopTab(KestrelRoute.Library.route)
+                },
+                musicModeContent = { onBackToVideo ->
+                    AuraMusicScreen(
+                        activeProfile = activeProfile,
+                        settings = customize.anisuRedesign,
+                        onClose = onBackToVideo,
+                        onOpenStudioEqualizer = { showStudioEqualizerModal = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                },
+                modifier = Modifier.fillMaxSize()
             )
         }
     }

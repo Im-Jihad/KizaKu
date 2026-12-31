@@ -698,14 +698,14 @@ fun AnisuFloatingGlassNavBar(
                                 )
                             } else {
                                 listOf(
-                                    Color(0xB8282C34),
-                                    Color(0xCC12151B)
+                                    Color(0xC2282B31),
+                                    Color(0xD414161B)
                                 )
                             }
                         )
                     )
                     .border(
-                        width = 1.25.dp,
+                        width = 1.15.dp,
                         brush = Brush.verticalGradient(
                             colors = if (isLightTheme) {
                                 listOf(
@@ -714,9 +714,9 @@ fun AnisuFloatingGlassNavBar(
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = 0.44f),
-                                    Color.White.copy(alpha = 0.18f),
-                                    Color.White.copy(alpha = 0.30f)
+                                    Color.White.copy(alpha = 0.48f),
+                                    Color.White.copy(alpha = 0.16f),
+                                    Color.White.copy(alpha = 0.32f)
                                 )
                             }
                         ),

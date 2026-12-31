@@ -7,6 +7,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.kestrel.core.designsystem.KizakuHomeSkeleton
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import com.kestrel.core.preferences.KizakuModulesStore
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -340,6 +344,29 @@ fun AnisuHomeScreen(
         val pullRefreshState = rememberPullToRefreshState()
         val effectiveRefreshing = isRefreshing || (isLoading && orderedRows.isEmpty())
         val homeListState = rememberLazyListState()
+        val tubeInstalled by KizakuModulesStore.isTubeInstalled.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { KizakuModulesStore.ensureInitialized(context) }
+
+        var floatingTopBarVisible by remember { mutableStateOf(true) }
+        var lastScrollIdx by remember { mutableIntStateOf(0) }
+        var lastScrollOffset by remember { mutableIntStateOf(0) }
+        LaunchedEffect(homeListState) {
+            snapshotFlow {
+                homeListState.firstVisibleItemIndex to homeListState.firstVisibleItemScrollOffset
+            }.distinctUntilChanged().collect { (idx, off) ->
+                if (idx == 0 && off < 60) {
+                    floatingTopBarVisible = true
+                } else {
+                    val scrollingDown = idx > lastScrollIdx || (idx == lastScrollIdx && off > lastScrollOffset + 12)
+                    val scrollingUp = idx < lastScrollIdx || (idx == lastScrollIdx && off < lastScrollOffset - 12)
+                    if (scrollingDown) floatingTopBarVisible = false
+                    else if (scrollingUp) floatingTopBarVisible = true
+                }
+                lastScrollIdx = idx
+                lastScrollOffset = off
+            }
+        }
+        val isHomeScrolledPastHero = homeListState.firstVisibleItemIndex > 0 || homeListState.firstVisibleItemScrollOffset > 140
         val scrollGate = remember { ScrollActivityGate() }
         // Hold incoming provider row updates until active scroll/fling settles so scrolling never sticks.
         val settledRows = rememberSettledValue(orderedRows, scrollGate, homeListState)
@@ -897,6 +924,179 @@ fun AnisuHomeScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 114.dp)
             )
+
+            // MeeTube-style floating glass top bar that hides on scroll down and reveals on scroll up
+            // (Automatically excluded when inside FranchiseTimelineScreen or CategoryGridScreen!)
+            AnimatedVisibility(
+                visible = floatingTopBarVisible && isHomeScrolledPastHero,
+                enter = fadeIn(tween(180)) + slideInVertically { -it },
+                exit = fadeOut(tween(150)) + slideOutVertically { -it },
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left glass pill: Menu + Provider selector
+                    Row(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.16f))),
+                                CircleShape
+                            )
+                            .clickable(onClick = onOpenProviderPicker)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        if (onOpenMenu != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "Menu",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .clickable(onClick = onOpenMenu)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Text(
+                            text = activeProviderName?.takeIf { it.isNotBlank() } ?: "Kizaku",
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 124.dp)
+                        )
+                    }
+
+                    // Right glass pill: optional YT pill (only after download) + Search + Bell
+                    Row(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.16f))),
+                                CircleShape
+                            )
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (tubeInstalled) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFF2B4A).copy(alpha = 0.24f))
+                                    .border(0.75.dp, Color(0xFFFF2B4A).copy(alpha = 0.6f), CircleShape)
+                                    .clickable { KizakuModulesStore.openTube() }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Open Kizaku YouTube",
+                                    tint = Color(0xFFFF4B66),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "YT",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenSearch),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenNotifications),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = "Notifications",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            if (unreadNotificationCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 6.dp, end = 6.dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Search orb (matches MeeTube scrolled Home feed)
+            AnimatedVisibility(
+                visible = isHomeScrolledPastHero && !floatingTopBarVisible,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(140)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 18.dp, bottom = 104.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                        .border(
+                            1.1.dp,
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.16f))),
+                            CircleShape
+                        )
+                        .clickable(onClick = onOpenSearch),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
 
             if (showHomeSkeleton) {
                 KizakuHomeSkeleton()
@@ -1520,18 +1720,49 @@ private fun HeroTopRightControls(
     onOpenNotifications: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tubeInstalled by KizakuModulesStore.isTubeInstalled.collectAsStateWithLifecycle()
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (tubeInstalled) {
+            Row(
+                modifier = Modifier
+                    .height(42.dp)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                    .border(1.dp, Color(0xFFFF2B4A).copy(alpha = 0.65f), CircleShape)
+                    .clickable { KizakuModulesStore.openTube() }
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Open Kizaku YouTube",
+                    tint = Color(0xFFFF4B66),
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "YT",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
         // Provider Selector Pill right next to Notification Bell
         Row(
             modifier = Modifier
                 .height(42.dp)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.52f))
-                .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.16f))),
+                    CircleShape
+                )
                 .clickable(onClick = onOpenProviderPicker)
                 .padding(horizontal = 13.dp),
             verticalAlignment = Alignment.CenterVertically,

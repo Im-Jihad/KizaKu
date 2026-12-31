@@ -78,6 +78,8 @@ import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.core.download.HighSpeedDownloadManager
+import com.kestrel.core.preferences.KIZAKU_MODULE_TUBE_ID
+import com.kestrel.core.preferences.KizakuModulesStore
 import com.kestrel.domain.model.AppDeviceMode
 import com.kestrel.domain.model.DownloadStatus
 import com.kestrel.domain.model.DownloadTask
@@ -124,6 +126,12 @@ fun LibraryScreen(
     val onAccent = if (state.isAnisuGlass) state.anisuSettings.colorSwatch.onPrimaryColor() else colors.onAccent
     val navClearance = kestrelNavClearance()
     var searchQuery by remember { mutableStateOf("") }
+    val libContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { KizakuModulesStore.ensureInitialized(libContext) }
+    val modulesMap by KizakuModulesStore.modules.collectAsStateWithLifecycle()
+    val installedModules = remember(modulesMap) {
+        KizakuModulesStore.moduleList(modulesMap).filter { it.isInstalled }
+    }
 
     val filteredDownloads = remember(state.downloads, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -305,6 +313,86 @@ fun LibraryScreen(
                 }
 
                 if (effectiveTab == LibraryTab.DOWNLOADS) {
+                    if (installedModules.isNotEmpty()) {
+                        item(key = "downloads_installed_modules_header") {
+                            Text(
+                                text = "INSTALLED MODULES",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                            )
+                        }
+                        items(installedModules, key = { "mod_${it.spec.id}" }) { mod ->
+                            val modAccent = Color(mod.spec.accentHex)
+                            AnisuFrostedCard(
+                                blurSettings = blur,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, modAccent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        if (mod.spec.id == KIZAKU_MODULE_TUBE_ID) {
+                                            KizakuModulesStore.openTube()
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(modAccent.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.PlayArrow,
+                                            contentDescription = null,
+                                            tint = modAccent,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mod.spec.name,
+                                            color = Color.White,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${mod.spec.badge} · v${mod.installedVersion ?: mod.spec.version} · ${KizakuModulesStore.formatBytes(mod.downloadedBytes)}",
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(modAccent)
+                                            .clickable {
+                                                if (mod.spec.id == KIZAKU_MODULE_TUBE_ID) {
+                                                    KizakuModulesStore.openTube()
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = "Open",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (filteredDownloads.isEmpty()) {
                         item(key = "downloads_empty") {
                             AnisuFrostedCard(

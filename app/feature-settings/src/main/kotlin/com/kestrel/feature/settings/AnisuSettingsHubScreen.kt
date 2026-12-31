@@ -246,6 +246,7 @@ enum class AuraSettingsRoute {
     UNIVERSAL_SCRAPER,
     HOME_SERVERS,
     KESTREL_PLUG,
+    KIZAKU_MODULES,
     KIZAKU_REPOS,
     DOWNLOADS,
     NET_SHIELD,
@@ -337,6 +338,7 @@ fun AnisuSettingsHubScreen(
             ModernSettingsSearchItem("scraper", "Universal Scraper", "Extensions & Repositories", "website custom source adblock", AuraSettingsRoute.UNIVERSAL_SCRAPER),
             ModernSettingsSearchItem("home_servers", "Home Servers", "Extensions & Repositories", "jellyfin emby plex komga kavita webdav", AuraSettingsRoute.HOME_SERVERS),
             ModernSettingsSearchItem("kestrel_plug", "KestrelPlug Visual Packs", "Extensions & Repositories", "liquid glass packs", AuraSettingsRoute.KESTREL_PLUG),
+            ModernSettingsSearchItem("kizaku_modules", "Kizaku Modules", "Extensions & Repositories", "modules apps youtube tube shorts ad-free download", AuraSettingsRoute.KIZAKU_MODULES),
             ModernSettingsSearchItem("content_catalog", "Content & Catalog", "Settings", "episode metadata unified library adult blocker", AuraSettingsRoute.CONTENT_CATALOG),
             ModernSettingsSearchItem("downloads", "Downloads", "Settings", "parallel queues hls wifi guard", AuraSettingsRoute.DOWNLOADS),
             ModernSettingsSearchItem("net_shield", "Net Shield", "Settings", "doh dns proxy socks5 http user agent", AuraSettingsRoute.NET_SHIELD),
@@ -410,6 +412,7 @@ fun AnisuSettingsHubScreen(
             AuraSettingsRoute.UNIVERSAL_SCRAPER,
             AuraSettingsRoute.HOME_SERVERS,
             AuraSettingsRoute.KESTREL_PLUG,
+            AuraSettingsRoute.KIZAKU_MODULES,
             AuraSettingsRoute.KIZAKU_REPOS -> AuraSettingsRoute.EXTENSIONS_HUB
             AuraSettingsRoute.REPO_DETAIL,
             AuraSettingsRoute.PLUGIN_DOWNLOAD -> AuraSettingsRoute.REPO_INSTALLS
@@ -987,6 +990,13 @@ fun AnisuSettingsHubScreen(
                     )
                 }
 
+                AuraSettingsRoute.KIZAKU_MODULES -> KizakuModulesPage(
+                    settings = settings,
+                    accent = accent,
+                    onAccent = onAccent,
+                    onBack = ::navigateUp
+                )
+
                 AuraSettingsRoute.KESTREL_PLUG -> WithSettingsVm(settingsViewModel) { vm ->
                     val settingsState by vm.uiState.collectAsStateWithLifecycle()
                     KestrelPlugPage(
@@ -1301,7 +1311,8 @@ private fun ExtensionsHubContent(
             Triple(Icons.Outlined.MenuBook, "Manga & Novel", "$mangaRepoCount repos") to AuraSettingsRoute.MANGA_NOVEL_HUB,
             Triple(Icons.Outlined.AutoStories, "Web Scraper", "Custom sites") to AuraSettingsRoute.UNIVERSAL_SCRAPER,
             Triple(Icons.Outlined.Dns, "Home Servers", "Jellyfin / Plex") to AuraSettingsRoute.HOME_SERVERS,
-            Triple(Icons.Outlined.ColorLens, "Visual Packs", "KestrelPlug") to AuraSettingsRoute.KESTREL_PLUG
+            Triple(Icons.Outlined.ColorLens, "Visual Packs", "KestrelPlug") to AuraSettingsRoute.KESTREL_PLUG,
+            Triple(Icons.Rounded.Widgets, "Kizaku Modules", "Apps & Hubs") to AuraSettingsRoute.KIZAKU_MODULES
         ).filter { (meta, _) ->
             searchQuery.isBlank() ||
                 meta.second.contains(searchQuery, ignoreCase = true) ||
@@ -1554,6 +1565,14 @@ private fun ExtensionsHubContent(
                         subtitle = "Download & manage Liquid Glass and visual style packs",
                         accent = accent,
                         onClick = { onNavigate(AuraSettingsRoute.KESTREL_PLUG) }
+                    )
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    SettingsNavRow(
+                        icon = Icons.Rounded.Widgets,
+                        title = "Kizaku Modules",
+                        subtitle = "Downloadable engines & standalone media hubs (20 MB+)",
+                        accent = accent,
+                        onClick = { onNavigate(AuraSettingsRoute.KIZAKU_MODULES) }
                     )
                 }
             }
