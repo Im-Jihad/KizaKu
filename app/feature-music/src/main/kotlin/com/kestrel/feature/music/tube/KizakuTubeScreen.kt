@@ -283,7 +283,7 @@ fun KizakuTubeScreen(
 
     fun fallbackNextClient(video: TubeVideo, forceAudio: Boolean) {
         val nextTried = triedClients + (activePlayback?.clientTag?.takeIf { it.isNotBlank() } ?: "IOS")
-        if (nextTried.size >= 4) {
+        if (nextTried.size >= 5) {
             playerError = "Stream unavailable. Tap Retry."
             isResolvingStream = false
             return
@@ -455,11 +455,12 @@ fun KizakuTubeScreen(
             runCatching {
                 val dir = File(context.filesDir, "kizaku_tube_downloads").apply { mkdirs() }
                 val outFile = File(dir, "${vid.id}.mp4")
-                val req = Request.Builder().url(target.url).header("User-Agent", target.userAgent).build()
-                TubeInnerTubeClient.streamOkHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    resp.body?.byteStream()?.use { input -> FileOutputStream(outFile).use { output -> input.copyTo(output) } }
-                }
+                TubeInnerTubeClient.downloadStreamChunked(
+                    url = target.url,
+                    userAgent = target.userAgent,
+                    contentLengthHint = target.contentLength,
+                    dest = outFile
+                )
                 withContext(Dispatchers.Main) {
                     savedDownloads.removeAll { it.video.id == vid.id }
                     savedDownloads.add(0, TubeSavedDownload(vid, outFile.absolutePath, outFile.length(), target.qualityLabel, System.currentTimeMillis()))
@@ -1172,7 +1173,7 @@ private fun TubeShortsPagerView(
             override fun onPlayerError(error: PlaybackException) {
                 val active = shorts.getOrNull(activeShortIndex) ?: return
                 val nextTried = triedClients + currentClientTag
-                if (nextTried.size < 4) {
+                if (nextTried.size < 5) {
                     triedClients = nextTried
                     loadShort(active, nextTried)
                 } else { shortBuffering = false; shortError = true }

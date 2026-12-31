@@ -20,6 +20,7 @@ import com.kestrel.pluginhost.compat.SmartTubeAudioResolver
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageData
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.extractorApis
 import kotlinx.coroutines.CancellationException
@@ -273,7 +274,7 @@ class CloudStreamAdapter(
             sandbox.execute(pluginId = pluginId, timeoutMs = 35_000L) {
                 BackgroundThreadPriority.runWithElevatedPriority {
                     val loaded = try {
-                        api.load(url)
+                        api.load(api.fixUrl(url))
                     } catch (_: NotImplementedError) {
                         throw UnsupportedOperationException("$name does not implement details lookup")
                     } ?: error("$name returned no details for $url")
@@ -321,6 +322,19 @@ class CloudStreamAdapter(
         var droppedCount = 0
         var blockedCount = 0
         var loadLinksReturned: Boolean? = null
+        val pendingEmbedPages = Collections.synchronizedList(mutableListOf<StreamSource>())
+        val safeData = run {
+            val trimmed = data.trim()
+            if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                runCatching {
+                    val obj = org.json.JSONObject(trimmed)
+                    if (obj.has("id") && obj.optString("id").isBlank()) {
+                        obj.put("id", api.mainUrl)
+                        obj.toString()
+                    } else data
+                }.getOrDefault(data)
+            } else data
+        }
 
         val result = ProviderCompatGuard.executeGuarded(
             providerId = providerId,
@@ -336,133 +350,230 @@ class CloudStreamAdapter(
                 maxRetries = 0
             ) {
                 BackgroundThreadPriority.runWithElevatedPriority {
+                    val subCb: (com.lagradost.cloudstream3.SubtitleFile) -> Unit = { sub ->
+                        runCatching {
+                            val mapped = CloudStreamMappers.mapSubtitleFile(sub)
+                            val cleanUrl = mapped.url.trim().let { u ->
+                                if (u.startsWith("//")) "https:$u" else u
+                            }
+                            if (cleanUrl.isNotBlank() && seenSubKeys.add("$cleanUrl|${mapped.language}")) {
+                                val safeHeaders = KestrelHeaderSanitizer.sanitizeMap(mapped.headers)
+                                val normalized = mapped.copy(url = cleanUrl, headers = safeHeaders)
+                                collectedSubtitles.add(normalized)
+                                onSubtitle(normalized)
+                            }
+                        }.onFailure { err ->
+                            android.util.Log.w("CloudStreamAdapter", "Dropped malformed subtitle from $name: ${err.message}")
+                            KestrelCrashAndLogcatManager.logDiagnostic(
+                                component = "CS3Adapter",
+                                provider = name,
+                                operation = "subtitleCallback",
+                                status = "DROPPED",
+                                details = err.message.orEmpty(),
+                                error = err
+                            )
+                        }
+                    }
+
+                    val linkCb: (ExtractorLink) -> Unit = { link ->
+                        runCatching {
+                            val mapped = CloudStreamMappers.mapExtractorLink(link, providerId, name)
+                            if (mapped.url.isBlank() ||
+                                mapped.url == api.mainUrl ||
+                                !HikariEmbedAndFallbackResolver.isStreamableScheme(mapped.url) ||
+                                HikariEmbedAndFallbackResolver.isGarbageUrl(mapped.url)
+                            ) {
+                                droppedCount++
+                                return@runCatching
+                            }
+                            if (com.kestrel.core.network.KizakuLiveProviderPatcher.applyToStream(
+                                    mapped.url, name, mapped.extractorName, mapped.headers, mapped.referer
+                                ).blocked
+                            ) {
+                                blockedCount++
+                                KestrelCrashAndLogcatManager.logDiagnostic(
+                                    component = "CS3Adapter",
+                                    provider = name,
+                                    operation = "loadLinks.callback",
+                                    status = "BLOCKED_BY_PATCH",
+                                    details = "extractor=${mapped.extractorName} url=${KestrelHeaderSanitizer.redactUrl(mapped.url)}"
+                                )
+                                return@runCatching
+                            }
+                            // Queue un-extracted HubCloud/GDFlix/GDLink/MixDrop/Pixeldrain page URLs so we
+                            // resolve them to playable direct streams just like Hikari's EmbedFileResolver.
+                            if (HikariEmbedAndFallbackResolver.isEmbedOrFileHostPage(mapped.url)) {
+                                pendingEmbedPages.add(mapped)
+                                return@runCatching
+                            }
+                            if (!seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) return@runCatching
+
+                            resolveVideoInterceptor(api, link)?.let { interceptor ->
+                                VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
+                            }
+                            mapped.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", true) }?.let { compAudio ->
+                                val safeCompHeaders = SmartTubeAudioResolver.prepareCompanionAudioHeaders(
+                                    compAudio, mapped.headers, mapped.referer
+                                )
+                                SmartTubeAudioResolver.registerCompanionHeaders(compAudio, safeCompHeaders)
+                            }
+                            collectedStreams.add(mapped)
+
+                            if (SmartTubeAudioResolver.isAudioOnly(mapped)) {
+                                val safeAudioHeaders = SmartTubeAudioResolver.prepareCompanionAudioHeaders(
+                                    mapped.url, mapped.headers, mapped.referer
+                                )
+                                SmartTubeAudioResolver.registerCompanionHeaders(mapped.url, safeAudioHeaders)
+                                collectedAudio.add(mapped)
+                                val waiting = synchronized(pendingVideoOnly) {
+                                    pendingVideoOnly.toList().also { pendingVideoOnly.clear() }
+                                }
+                                val audioSnapshot = collectedAudio.toList()
+                                waiting.forEach { v ->
+                                    val matchedAudio = SmartTubeAudioResolver.pickBestAudioForVideo(v, audioSnapshot)
+                                    emitPaired(
+                                        v.copy(
+                                            companionAudioUrl = matchedAudio.url,
+                                            audioTags = (v.audioTags + matchedAudio.audioTags + listOfNotNull(
+                                                matchedAudio.qualityLabel.takeIf { it.isNotBlank() }
+                                            )).distinct()
+                                        )
+                                    )
+                                }
+                                return@runCatching
+                            }
+
+                            if (SmartTubeAudioResolver.isVideoOnly(mapped) && mapped.companionAudioUrl.isNullOrBlank()) {
+                                val audioSnapshot = collectedAudio.toList()
+                                if (audioSnapshot.isNotEmpty()) {
+                                    val matchedAudio = SmartTubeAudioResolver.pickBestAudioForVideo(mapped, audioSnapshot)
+                                    emitPaired(
+                                        mapped.copy(
+                                            companionAudioUrl = matchedAudio.url,
+                                            audioTags = (mapped.audioTags + matchedAudio.audioTags + listOfNotNull(
+                                                matchedAudio.qualityLabel.takeIf { it.isNotBlank() }
+                                            )).distinct()
+                                        )
+                                    )
+                                } else {
+                                    pendingVideoOnly.add(mapped)
+                                }
+                            } else {
+                                emitPaired(mapped)
+                            }
+                        }.onFailure { err ->
+                            droppedCount++
+                            android.util.Log.w("CloudStreamAdapter", "Dropped malformed stream from $name: ${err.message}")
+                            KestrelCrashAndLogcatManager.logDiagnostic(
+                                component = "CS3Adapter",
+                                provider = name,
+                                operation = "loadLinks.callback",
+                                status = "DROPPED",
+                                details = err.message.orEmpty(),
+                                error = err
+                            )
+                        }
+                    }
+
                     try {
                         loadLinksReturned = api.loadLinks(
-                            data = data,
+                            data = safeData,
                             isCasting = false,
-                            subtitleCallback = { sub ->
-                                runCatching {
-                                    val mapped = CloudStreamMappers.mapSubtitleFile(sub)
-                                    val cleanUrl = mapped.url.trim().let { u ->
-                                        if (u.startsWith("//")) "https:$u" else u
-                                    }
-                                    if (cleanUrl.isNotBlank() && seenSubKeys.add("$cleanUrl|${mapped.language}")) {
-                                        val safeHeaders = KestrelHeaderSanitizer.sanitizeMap(mapped.headers)
-                                        val normalized = mapped.copy(url = cleanUrl, headers = safeHeaders)
-                                        collectedSubtitles.add(normalized)
-                                        onSubtitle(normalized)
-                                    }
-                                }.onFailure { err ->
-                                    android.util.Log.w("CloudStreamAdapter", "Dropped malformed subtitle from $name: ${err.message}")
-                                    KestrelCrashAndLogcatManager.logDiagnostic(
-                                        component = "CS3Adapter",
-                                        provider = name,
-                                        operation = "subtitleCallback",
-                                        status = "DROPPED",
-                                        details = err.message.orEmpty(),
-                                        error = err
-                                    )
-                                }
-                            },
-                            callback = { link ->
-                                runCatching {
-                                    val mapped = CloudStreamMappers.mapExtractorLink(link, providerId, name)
-                                    if (mapped.url.isBlank()) {
-                                        droppedCount++
-                                        return@runCatching
-                                    }
-                                    if (com.kestrel.core.network.KizakuLiveProviderPatcher.applyToStream(
-                                            mapped.url, name, mapped.extractorName, mapped.headers, mapped.referer
-                                        ).blocked
-                                    ) {
-                                        blockedCount++
-                                        KestrelCrashAndLogcatManager.logDiagnostic(
-                                            component = "CS3Adapter",
-                                            provider = name,
-                                            operation = "loadLinks.callback",
-                                            status = "BLOCKED_BY_PATCH",
-                                            details = "extractor=${mapped.extractorName} url=${KestrelHeaderSanitizer.redactUrl(mapped.url)}"
-                                        )
-                                        return@runCatching
-                                    }
-                                    if (!seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) return@runCatching
-
-                                    resolveVideoInterceptor(api, link)?.let { interceptor ->
-                                        VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
-                                    }
-                                    // Register companion headers immediately when ExtractorLink.audioTracks
-                                    // supplied a separate audio track so ExoPlayer inherits auth/cookies.
-                                    mapped.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", true) }?.let { compAudio ->
-                                        val safeCompHeaders = SmartTubeAudioResolver.prepareCompanionAudioHeaders(
-                                            compAudio, mapped.headers, mapped.referer
-                                        )
-                                        SmartTubeAudioResolver.registerCompanionHeaders(compAudio, safeCompHeaders)
-                                    }
-                                    collectedStreams.add(mapped)
-
-                                    // Real-time SmartTube audio+video pairing:
-                                    if (SmartTubeAudioResolver.isAudioOnly(mapped)) {
-                                        val safeAudioHeaders = SmartTubeAudioResolver.prepareCompanionAudioHeaders(
-                                            mapped.url, mapped.headers, mapped.referer
-                                        )
-                                        SmartTubeAudioResolver.registerCompanionHeaders(mapped.url, safeAudioHeaders)
-                                        collectedAudio.add(mapped)
-                                        // Flush any adaptive video streams waiting for audio!
-                                        val waiting = synchronized(pendingVideoOnly) {
-                                            pendingVideoOnly.toList().also { pendingVideoOnly.clear() }
-                                        }
-                                        val audioSnapshot = collectedAudio.toList()
-                                        waiting.forEach { v ->
-                                            val matchedAudio = SmartTubeAudioResolver.pickBestAudioForVideo(v, audioSnapshot)
-                                            emitPaired(
-                                                v.copy(
-                                                    companionAudioUrl = matchedAudio.url,
-                                                    audioTags = (v.audioTags + matchedAudio.audioTags + listOfNotNull(
-                                                        matchedAudio.qualityLabel.takeIf { it.isNotBlank() }
-                                                    )).distinct()
-                                                )
-                                            )
-                                        }
-                                        return@runCatching
-                                    }
-
-                                    // Shared single source of truth covering modern VP9/AV1/HDR video-only itags (605..701).
-                                    if (SmartTubeAudioResolver.isVideoOnly(mapped) && mapped.companionAudioUrl.isNullOrBlank()) {
-                                        val audioSnapshot = collectedAudio.toList()
-                                        if (audioSnapshot.isNotEmpty()) {
-                                            val matchedAudio = SmartTubeAudioResolver.pickBestAudioForVideo(mapped, audioSnapshot)
-                                            emitPaired(
-                                                mapped.copy(
-                                                    companionAudioUrl = matchedAudio.url,
-                                                    audioTags = (mapped.audioTags + matchedAudio.audioTags + listOfNotNull(
-                                                        matchedAudio.qualityLabel.takeIf { it.isNotBlank() }
-                                                    )).distinct()
-                                                )
-                                            )
-                                        } else {
-                                            // Hold back until audio arrives so silent video is never selected first!
-                                            pendingVideoOnly.add(mapped)
-                                        }
-                                    } else {
-                                        emitPaired(mapped)
-                                    }
-                                }.onFailure { err ->
-                                    droppedCount++
-                                    android.util.Log.w("CloudStreamAdapter", "Dropped malformed stream from $name: ${err.message}")
-                                    KestrelCrashAndLogcatManager.logDiagnostic(
-                                        component = "CS3Adapter",
-                                        provider = name,
-                                        operation = "loadLinks.callback",
-                                        status = "DROPPED",
-                                        details = err.message.orEmpty(),
-                                        error = err
-                                    )
-                                }
-                            }
+                            subtitleCallback = subCb,
+                            callback = linkCb
                         )
+                        // Hikari parity: retry once when a plugin exits empty quickly (cold cookie/session init).
+                        val elapsed = System.currentTimeMillis() - startMs
+                        if ((loadLinksReturned != true || (collectedStreams.isEmpty() && pendingEmbedPages.isEmpty())) &&
+                            elapsed < 15_000L
+                        ) {
+                            loadLinksReturned = api.loadLinks(
+                                data = safeData,
+                                isCasting = false,
+                                subtitleCallback = subCb,
+                                callback = linkCb
+                            )
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: NotImplementedError) {
                         throw UnsupportedOperationException("$name does not implement link extraction")
+                    } catch (t: Throwable) {
+                        android.util.Log.w("CloudStreamAdapter", "loadLinks threw for $name: ${t.message}")
+                        KestrelCrashAndLogcatManager.logDiagnostic(
+                            component = "CS3Adapter",
+                            provider = name,
+                            operation = "loadLinks.error",
+                            status = "PLUGIN_ERROR_TRYING_FALLBACK",
+                            details = t.message.orEmpty(),
+                            error = t
+                        )
                     }
+
+                    // Resolve any HubCloud / GDFlix / GDLink / MixDrop / Pixeldrain embed pages returned by the plugin.
+                    val embedSnapshot = synchronized(pendingEmbedPages) {
+                        pendingEmbedPages.distinctBy { it.url }.take(10).also { pendingEmbedPages.clear() }
+                    }
+                    if (embedSnapshot.isNotEmpty()) {
+                        coroutineScope {
+                            embedSnapshot.map { embed ->
+                                async {
+                                    val resolved = withTimeoutOrNull(18_000L) {
+                                        HikariEmbedAndFallbackResolver.resolveEmbedPage(
+                                            url = embed.url,
+                                            referer = embed.referer,
+                                            providerId = providerId,
+                                            providerName = name
+                                        )
+                                    }.orEmpty()
+                                    val toEmit = if (resolved.isNotEmpty()) {
+                                        resolved.map { r ->
+                                            r.copy(
+                                                qualityLabel = if (r.qualityLabel == "Auto" && embed.qualityLabel != "Auto") {
+                                                    embed.qualityLabel
+                                                } else r.qualityLabel,
+                                                qualityScore = maxOf(r.qualityScore, embed.qualityScore),
+                                                extractorName = if (embed.extractorName.isNotBlank() &&
+                                                    !r.extractorName.contains(embed.extractorName, ignoreCase = true)
+                                                ) {
+                                                    "${embed.extractorName} · ${r.extractorName}".take(56)
+                                                } else r.extractorName
+                                            )
+                                        }
+                                    } else {
+                                        listOf(embed)
+                                    }
+                                    toEmit.forEach { src ->
+                                        if (seenStreamKeys.add("${src.url}|${src.extractorName}")) {
+                                            collectedStreams.add(src)
+                                            emitPaired(src)
+                                        }
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+
+                    // Hikari safety net: if the plugin still produced zero streams on an http(s) page,
+                    // run FallbackResolver + UniversalExtractor + loadExtractor automatically.
+                    if (collectedStreams.isEmpty() && safeData.startsWith("http", ignoreCase = true)) {
+                        val (fbStreams, fbSubs) = withTimeoutOrNull(20_000L) {
+                            HikariEmbedAndFallbackResolver.resolveFallback(safeData, providerId, name)
+                        } ?: (emptyList<StreamSource>() to emptyList())
+                        fbSubs.forEach { sub ->
+                            if (seenSubKeys.add("${sub.url}|${sub.language}")) {
+                                collectedSubtitles.add(sub)
+                                onSubtitle(sub)
+                            }
+                        }
+                        fbStreams.forEach { src ->
+                            if (seenStreamKeys.add("${src.url}|${src.extractorName}")) {
+                                collectedStreams.add(src)
+                                emitPaired(src)
+                            }
+                        }
+                    }
+
                     val pairedStreams = SmartTubeAudioResolver.attachCompanionAudio(collectedStreams.toList())
                     pairedStreams.forEach { emitPaired(it) }
                     KestrelCrashAndLogcatManager.logDiagnostic(

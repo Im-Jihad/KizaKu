@@ -114,6 +114,8 @@ class Cs3PluginLoader @Inject constructor(
             LoadResponse.malIdPrefix = "mal"
             LoadResponse.kitsuIdPrefix = "kitsu"
             LoadResponse.aniListIdPrefix = "anilist"
+            runCatching { HikariExtractorRegistry.register() }
+                .onFailure { Log.w(TAG, "HikariExtractorRegistry init skipped: ${it.message}") }
         }
     }
 
@@ -197,7 +199,9 @@ class Cs3PluginLoader @Inject constructor(
 
                     val bySourcePlugin = APIHolder.allProviders.filter { it.sourcePlugin == file.absolutePath }
                     val newlyAdded = APIHolder.allProviders.filter { it !in beforeApis }
-                    val matchingApis = (bySourcePlugin + newlyAdded).distinct()
+                    val matchingApis = (bySourcePlugin + newlyAdded).distinct().ifEmpty {
+                        scanInstanceForProviders(instance, file.absolutePath)
+                    }
 
                     if (loadErr != null) {
                         val isUiWindowErr = loadErr is android.view.WindowManager.BadTokenException ||
@@ -608,6 +612,35 @@ class Cs3PluginLoader @Inject constructor(
                 version = record.metadata.version
             )
         }
+    }
+
+    private fun scanInstanceForProviders(
+        instance: BasePlugin,
+        path: String
+    ): List<MainAPI> {
+        val found = ArrayList<MainAPI>()
+        runCatching {
+            var c: Class<*>? = instance.javaClass
+            while (c != null && c != Any::class.java) {
+                for (f in c.declaredFields) {
+                    runCatching {
+                        f.isAccessible = true
+                        when (val v = f.get(instance)) {
+                            is MainAPI -> found.add(v)
+                            is Collection<*> -> v.filterIsInstance<MainAPI>().forEach { found.add(it) }
+                            is Array<*> -> v.filterIsInstance<MainAPI>().forEach { found.add(it) }
+                        }
+                    }
+                }
+                c = c.superclass
+            }
+        }
+        if (found.isEmpty()) return emptyList()
+        found.forEach { api ->
+            runCatching { api.sourcePlugin = path }
+            runCatching { APIHolder.allProviders.add(api) }
+        }
+        return found.distinctBy { "${it.javaClass.name}#${it.name}" }
     }
 
     private fun readManifest(loader: ClassLoader, file: File): ParsedCs3Manifest {

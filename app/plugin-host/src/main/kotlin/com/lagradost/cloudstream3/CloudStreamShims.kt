@@ -51,8 +51,7 @@ open class CloudStreamApp : Application() {
     }
 
     companion object {
-        private const val BROWSER_UA =
-            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+        private const val BROWSER_UA = KestrelHeaderSanitizer.CHROME_DESKTOP_UA
 
         @Volatile
         private var _context: WeakReference<Context>? = null
@@ -176,59 +175,63 @@ open class CloudStreamApp : Application() {
             var updatedClient: OkHttpClient? = null
             runCatching {
                 val mainApiKt = Class.forName("com.lagradost.cloudstream3.MainAPIKt")
-                val getApp = mainApiKt.methods.firstOrNull { it.name == "getApp" && it.parameterCount == 0 }
-                val requestsObj = getApp?.invoke(null) ?: return@runCatching
-                val reqClass = requestsObj.javaClass
+                for (getterName in listOf("getApp", "getInsecureApp")) {
+                    val getter = mainApiKt.methods.firstOrNull { it.name == getterName && it.parameterCount == 0 }
+                    val requestsObj = getter?.invoke(null) ?: continue
+                    val reqClass = requestsObj.javaClass
 
-                runCatching {
-                    val setHeaders = reqClass.methods.firstOrNull {
-                        it.name == "setDefaultHeaders" && it.parameterCount == 1
-                    }
-                    setHeaders?.invoke(
-                        requestsObj,
-                        mapOf(
-                            "User-Agent" to BROWSER_UA,
-                            "Accept-Language" to "en-US,en;q=0.9"
+                    runCatching {
+                        val setHeaders = reqClass.methods.firstOrNull {
+                            it.name == "setDefaultHeaders" && it.parameterCount == 1
+                        }
+                        setHeaders?.invoke(
+                            requestsObj,
+                            mapOf(
+                                "User-Agent" to BROWSER_UA,
+                                "Accept-Language" to "en-US,en;q=0.9"
+                            )
                         )
-                    )
-                }
+                    }
 
-                runCatching {
-                    val getBaseClient = reqClass.methods.firstOrNull {
-                        it.name == "getBaseClient" && it.parameterCount == 0
-                    }
-                    val setBaseClient = reqClass.methods.firstOrNull {
-                        it.name == "setBaseClient" && it.parameterCount == 1
-                    }
-                    val client = getBaseClient?.invoke(requestsObj) as? OkHttpClient
-                    if (client != null && setBaseClient != null) {
-                        val csDispatcher = Dispatcher().apply {
-                            maxRequests = 96
-                            maxRequestsPerHost = 16
+                    runCatching {
+                        val getBaseClient = reqClass.methods.firstOrNull {
+                            it.name == "getBaseClient" && it.parameterCount == 0
                         }
-                        val builder = KestrelNetShieldRuntime.applyNetShield(client.newBuilder())
-                            .dispatcher(csDispatcher)
-                            .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
-                            .dns(KestrelDohDns)
-                            .cookieJar(KestrelCookieJar)
-                            .cache(null)
-                            .connectTimeout(14, TimeUnit.SECONDS)
-                            .readTimeout(28, TimeUnit.SECONDS)
-                            .writeTimeout(15, TimeUnit.SECONDS)
-                            .retryOnConnectionFailure(true)
-                            .followRedirects(true)
-                            .followSslRedirects(true)
-                        builder.interceptors().removeAll {
-                            it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
-                                it === KestrelGlobalInterceptors.cloudflareBypass ||
-                                it.javaClass.simpleName == "DisguisedHlsMediaInterceptor"
+                        val setBaseClient = reqClass.methods.firstOrNull {
+                            it.name == "setBaseClient" && it.parameterCount == 1
                         }
-                        val updated = builder
-                            .addInterceptor(KestrelGlobalInterceptors.acceptEncodingSanitizer)
-                            .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
-                            .build()
-                        setBaseClient.invoke(requestsObj, updated)
-                        updatedClient = updated
+                        val client = getBaseClient?.invoke(requestsObj) as? OkHttpClient
+                        if (client != null && setBaseClient != null) {
+                            val csDispatcher = Dispatcher().apply {
+                                maxRequests = 128
+                                maxRequestsPerHost = 24
+                            }
+                            val builder = KestrelNetShieldRuntime.applyNetShield(client.newBuilder())
+                                .dispatcher(csDispatcher)
+                                .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+                                .dns(KestrelDohDns)
+                                .cookieJar(KestrelCookieJar)
+                                .cache(null)
+                                .connectTimeout(16, TimeUnit.SECONDS)
+                                .readTimeout(30, TimeUnit.SECONDS)
+                                .writeTimeout(15, TimeUnit.SECONDS)
+                                .retryOnConnectionFailure(true)
+                                .followRedirects(true)
+                                .followSslRedirects(true)
+                            builder.interceptors().removeAll {
+                                it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                                    it === KestrelGlobalInterceptors.cloudflareBypass ||
+                                    it.javaClass.simpleName == "DisguisedHlsMediaInterceptor"
+                            }
+                            val updated = builder
+                                .addInterceptor(KestrelGlobalInterceptors.acceptEncodingSanitizer)
+                                .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
+                                .build()
+                            setBaseClient.invoke(requestsObj, updated)
+                            if (getterName == "getApp") {
+                                updatedClient = updated
+                            }
+                        }
                     }
                 }
             }.onFailure {

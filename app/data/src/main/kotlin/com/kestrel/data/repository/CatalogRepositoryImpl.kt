@@ -1040,11 +1040,13 @@ class CatalogRepositoryImpl @Inject constructor(
                 // Give interactive Cloudflare/Turnstile CloudStream origin providers (e.g. XDMovies,
                 // HDMovie2, AnimeDekho) at least 90s when queried directly so manual verification
                 // never times out mid-challenge at 45s.
-                val timeoutMs = if (
-                    provider.repoType == RepoType.CLOUDSTREAM &&
-                    (provider.providerId == target.originProviderId || candidates.size == 1)
-                ) {
-                    maxOf(baseTimeoutMs, 90_000L)
+                val timeoutMs = if (provider.repoType == RepoType.CLOUDSTREAM) {
+                    if (provider.providerId == target.originProviderId || candidates.size == 1) {
+                        maxOf(baseTimeoutMs, 90_000L)
+                    } else {
+                        // CloudStream secondary lookups run search() + load() + loadLinks() + embed resolvers sequentially.
+                        maxOf(baseTimeoutMs, 60_000L)
+                    }
                 } else {
                     baseTimeoutMs
                 }

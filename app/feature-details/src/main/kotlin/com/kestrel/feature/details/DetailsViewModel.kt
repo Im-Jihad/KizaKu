@@ -506,8 +506,9 @@ class DetailsViewModel @Inject constructor(
             !settings.alwaysShowServerList &&
             playbackPrefs.autoSource
 
-        val openSheetImmediately = !allowAutoSource ||
-            (!playbackPrefs.fasterStart && settings.playbackStartMode == PlaybackStartMode.WAIT_FOR_MORE)
+        // Default behavior: NEVER pop up the server sheet first — show the full-screen
+        // Finding Sources poster screen and auto-start the best server as soon as it resolves.
+        val openSheetImmediately = !allowAutoSource
 
         val waitForAutoPlay = allowAutoSource
 

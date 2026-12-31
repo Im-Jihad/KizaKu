@@ -407,11 +407,11 @@ internal fun TvPlaybackAndServersPage(
 
         item(key = "tv_srv_always_list") {
             TvServerSwitchRow(
-                title = "Always show server list",
+                title = "Show server sheet",
                 subtitle = if (s.alwaysShowServerList) {
-                    "Pick a stream quality manually before playing"
+                    "On — Open server sheet to select server manually"
                 } else {
-                    "Auto-play best stream without opening server drawer"
+                    "Off — Auto-find best server and play directly"
                 },
                 checked = s.alwaysShowServerList,
                 enabled = true,

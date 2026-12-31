@@ -123,7 +123,8 @@ object TubeInnerTubeClient {
         val embedUrl: String? = null
     )
 
-    // Ordered by live reliability (tested 2026-12-31): IOS & ANDROID return 2160p/1080p/720p avc1 + HTTP 206!
+    // Ordered by live reliability (tested 2026-12-31): IOS & ANDROID return 2160p/1080p/720p avc1 + AAC (HTTP 206 with bounded <=1 MiB Range)!
+    // ANDROID_VR 1.65.10 and TV_EMBED now return HTTP 403; ANDROID_VR 1.60.19 and VISIONOS work as fallbacks for non-music videos.
     private val playerClients = listOf(
         PlayerClientSpec(
             tag = "IOS",
@@ -147,26 +148,99 @@ object TubeInnerTubeClient {
             osVersion = "14"
         ),
         PlayerClientSpec(
+            tag = "IOS_ALT",
+            clientName = "IOS",
+            clientVersion = "20.03.02",
+            clientId = "5",
+            userAgent = "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X)",
+            deviceModel = "iPhone16,2",
+            osName = "iPhone",
+            osVersion = "18.2.1.22C161"
+        ),
+        PlayerClientSpec(
             tag = "ANDROID_VR",
             clientName = "ANDROID_VR",
-            clientVersion = "1.65.10",
+            clientVersion = "1.60.19",
             clientId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; GB) gzip",
             androidSdk = 32,
             deviceModel = "Quest 3",
             osName = "Android",
-            osVersion = "12L"
+            osVersion = "12"
         ),
         PlayerClientSpec(
-            tag = "TV_EMBED",
-            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            clientVersion = "2.0",
-            clientId = "85",
-            userAgent = WEB_UA,
-            clientScreen = "EMBED",
-            embedUrl = "https://www.youtube.com"
+            tag = "VISIONOS",
+            clientName = "VISIONOS",
+            clientVersion = "1.02",
+            clientId = "101",
+            userAgent = "com.google.visionos.youtube/1.02 (Apple Vision Pro; U; visionOS 2.3)"
         )
     )
+
+    internal const val GOOGLE_VIDEO_CHUNK_BYTES = 512L * 1024L
+
+    /**
+     * Downloads a YouTube `googlevideo.com` URL using bounded 512 KiB HTTP Range chunks.
+     * Google rejects open-ended and >1 MiB Range requests with HTTP 403 Forbidden.
+     */
+    fun downloadStreamChunked(
+        url: String,
+        userAgent: String,
+        contentLengthHint: Long,
+        dest: java.io.File
+    ): Long {
+        val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true) ||
+            url.contains("videoplayback?", ignoreCase = true)
+        if (!isGoogleVideo) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept-Encoding", "identity")
+                .build()
+            streamOkHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val body = resp.body ?: error("Empty body")
+                dest.outputStream().use { out -> return body.byteStream().copyTo(out) }
+            }
+        }
+        var offset = 0L
+        var totalLength = contentLengthHint.takeIf { it > 0L } ?: -1L
+        dest.outputStream().use { out ->
+            while (totalLength < 0L || offset < totalLength) {
+                val endInclusive = if (totalLength > 0L) {
+                    minOf(offset + GOOGLE_VIDEO_CHUNK_BYTES - 1L, totalLength - 1L)
+                } else {
+                    offset + GOOGLE_VIDEO_CHUNK_BYTES - 1L
+                }
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", userAgent)
+                    .header("Accept-Encoding", "identity")
+                    .header("Range", "bytes=$offset-$endInclusive")
+                    .build()
+                streamOkHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        if (offset > 0L && resp.code == 416) {
+                            return offset
+                        }
+                        error("HTTP ${resp.code}")
+                    }
+                    val contentRange = resp.header("Content-Range")
+                    if (totalLength < 0L && !contentRange.isNullOrBlank()) {
+                        totalLength = contentRange.substringAfter('/', "").trim().toLongOrNull() ?: -1L
+                    }
+                    val body = resp.body ?: return offset
+                    val copied = body.byteStream().copyTo(out)
+                    if (copied <= 0L) return offset
+                    offset += copied
+                    if (resp.code == 200 && totalLength < 0L) {
+                        return offset
+                    }
+                }
+            }
+        }
+        return offset
+    }
 
     // ───────────────────────── HOME & INFINITE SCROLL ─────────────────────────
 

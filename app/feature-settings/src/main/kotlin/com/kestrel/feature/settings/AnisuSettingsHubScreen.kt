@@ -3365,8 +3365,12 @@ private fun PlaybackSettingsContent(
                 )
                 KizakuMintDivider(palette)
                 KizakuMintSwitchRow(
-                    title = "Always show server list",
-                    subtitle = "Show all resolved mirrors before playback",
+                    title = "Show server sheet",
+                    subtitle = if (srv.alwaysShowServerList) {
+                        "On — Open server sheet to select a server manually"
+                    } else {
+                        "Off — Auto-find the best server and play directly"
+                    },
                     checked = srv.alwaysShowServerList,
                     palette = palette,
                     onCheckedChange = { v ->
@@ -3776,6 +3780,18 @@ private fun ServerSearchSettingsContent(
                         valueRange = 5f..45f,
                         palette = palette,
                         onValueChange = { v -> settingsViewModel.setGlobalSearchTimeoutSec(v.roundToInt()) }
+                    )
+                    KizakuMintDivider(palette)
+                    KizakuMintSwitchRow(
+                        title = "Show server sheet",
+                        subtitle = if (srv.alwaysShowServerList) {
+                            "On — Opens server sheet so you can pick manually"
+                        } else {
+                            "Off — Finds the best server automatically and plays directly"
+                        },
+                        checked = srv.alwaysShowServerList,
+                        palette = palette,
+                        onCheckedChange = settingsViewModel::setAlwaysShowServerList
                     )
                     Text("Start mode", color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

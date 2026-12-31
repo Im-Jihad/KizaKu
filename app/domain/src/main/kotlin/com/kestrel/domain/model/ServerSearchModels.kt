@@ -35,8 +35,8 @@ data class ServerSearchSettings(
     val sameSearchTimeForAll: Boolean = true,
     val globalSearchTimeoutSec: Int = 35,
     val perExtensionTimeoutsSec: Map<String, Int> = emptyMap(),
-    val playbackStartMode: PlaybackStartMode = PlaybackStartMode.WAIT_FOR_MORE,
-    val alwaysShowServerList: Boolean = true,
+    val playbackStartMode: PlaybackStartMode = PlaybackStartMode.FIRST_FOUND,
+    val alwaysShowServerList: Boolean = false,
     val askWhereToPlay: Boolean = false
 )
 

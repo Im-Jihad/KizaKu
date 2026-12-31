@@ -1383,33 +1383,22 @@ fun PlayerScreen(
                     softReloadCounter++
                 } else if (hasExternalSubs) {
                     disableExternalSubtitles = true
-                } else if (isCapsOrDecoder && !isTvLayout && decoderCompatMode == DecoderCompatMode.STANDARD) {
+                } else if (isCapsOrDecoder && decoderCompatMode == DecoderCompatMode.STANDARD) {
                     // Always escalate to SurfaceView + Jellyfin FFmpeg+ software decoder on ANY HEVC /
-                    // 10-bit / Dolby Vision / H.264 MediaCodec error while preserving playback position!
+                    // 10-bit / Dolby Vision / H.264 MediaCodec error (e.g. c2.mtk.avc.decoder 0xfffffff92)
+                    // while preserving playback position!
                     val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
                     pendingEngineResumePosRef[0] = savedAt
                     lastGoodPositionRef[0] = savedAt
-                    forceSurfaceView = true
+                    if (!isTvLayout) forceSurfaceView = true
                     decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
                     playerError = null
                     isBuffering = true
-                } else if (isCapsOrDecoder && !isTvLayout && decoderCompatMode == DecoderCompatMode.SOFTWARE_HEVC_FALLBACK) {
+                } else if (isCapsOrDecoder && decoderCompatMode == DecoderCompatMode.SOFTWARE_HEVC_FALLBACK) {
                     val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
                     pendingEngineResumePosRef[0] = savedAt
                     lastGoodPositionRef[0] = savedAt
-                    forceSurfaceView = true
-                    decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
-                    playerError = null
-                    isBuffering = true
-                } else if (isCapsOrDecoder && isLocalOrSingle && decoderCompatMode == DecoderCompatMode.STANDARD) {
-                    val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
-                    pendingEngineResumePosRef[0] = savedAt
-                    decoderCompatMode = DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
-                    playerError = null
-                    isBuffering = true
-                } else if (isCapsOrDecoder && isLocalOrSingle && decoderCompatMode == DecoderCompatMode.SOFTWARE_HEVC_FALLBACK) {
-                    val savedAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
-                    pendingEngineResumePosRef[0] = savedAt
+                    if (!isTvLayout) forceSurfaceView = true
                     decoderCompatMode = DecoderCompatMode.RELAXED_CAPABILITIES
                     playerError = null
                     isBuffering = true

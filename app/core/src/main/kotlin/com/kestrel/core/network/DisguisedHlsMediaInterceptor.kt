@@ -36,9 +36,12 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         ORIGINAL,
         NO_ORIGIN,
         REFERER_ONLY,
+        APEX_REFERER,
         UA_ONLY,
         REFERER_ORIGIN,
-        STREAM_ORIGIN
+        STREAM_ORIGIN,
+        SELF_BROWSER,
+        PLAYER_UA
     }
 
     private const val TS_SYNC_BYTE: Byte = 0x47
@@ -68,7 +71,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     )
 
     private const val MAX_RETRY_AFTER_MS = 3_000L
-    private const val MAX_HEADER_FALLBACK_PROBES = 5
+    private const val MAX_HEADER_FALLBACK_PROBES = 6
 
     private val hostStrategyCache = ConcurrentHashMap<String, HeaderStrategy>()
 
@@ -254,31 +257,41 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
         }
 
-        // Probe fallback header strategies on CDN hotlink 403/401/400 (bounded to avoid 429 storms).
-        if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
+        // Probe fallback header strategies on CDN hotlink refusals (403/401/400) and masked
+        // refusals (404/406/418 matching Hikari's HeaderLadder.HINT_CODES) while bounded to avoid storms.
+        val isAccessRefusal = response.code in listOf(403, 401, 400)
+        val isMaskedHintCode = isExplicitMediaRequest && response.code in listOf(404, 406, 418)
+        if (canProbeHeaders && (isAccessRefusal || isMaskedHintCode) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
             !isStrictSigned && !chain.call().isCanceled()
         ) {
-            if (cachedStrategy != null) {
+            if (cachedStrategy != null && isAccessRefusal) {
                 hostStrategyCache.remove(cacheKey, cachedStrategy)
             }
             val hadReferer = !originalReq.header("Referer").isNullOrBlank()
             val candidateOrder = if (hadReferer) {
                 listOf(
+                    HeaderStrategy.APEX_REFERER,
                     HeaderStrategy.NO_ORIGIN,
                     HeaderStrategy.REFERER_ONLY,
                     HeaderStrategy.UA_ONLY,
                     HeaderStrategy.STREAM_ORIGIN,
-                    HeaderStrategy.REFERER_ORIGIN
+                    HeaderStrategy.SELF_BROWSER,
+                    HeaderStrategy.REFERER_ORIGIN,
+                    HeaderStrategy.PLAYER_UA
                 )
             } else {
                 listOf(
+                    HeaderStrategy.APEX_REFERER,
                     HeaderStrategy.STREAM_ORIGIN,
+                    HeaderStrategy.SELF_BROWSER,
+                    HeaderStrategy.PLAYER_UA,
                     HeaderStrategy.UA_ONLY,
                     HeaderStrategy.ORIGINAL
                 )
             }
-            val fallbacks = candidateOrder.filter { it != startStrategy }.take(MAX_HEADER_FALLBACK_PROBES)
+            val maxProbes = if (isMaskedHintCode) 3 else MAX_HEADER_FALLBACK_PROBES
+            val fallbacks = candidateOrder.filter { it != startStrategy }.take(maxProbes)
 
             for (strategy in fallbacks) {
                 if (chain.call().isCanceled()) break
@@ -291,7 +304,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     val isHtmlPage = ct.contains("text/html") || ct.contains("application/xhtml")
                     response.close()
                     // Never poison cache with an HTML error page or strip Referer globally on shared CDNs.
-                    if (!isHtmlPage && !(isMultiTenantCdn && strategy == HeaderStrategy.UA_ONLY)) {
+                    if (!isHtmlPage && !isMaskedHintCode && !(isMultiTenantCdn && strategy == HeaderStrategy.UA_ONLY)) {
                         hostStrategyCache[cacheKey] = strategy
                     }
                     KestrelCrashAndLogcatManager.logDiagnostic(
@@ -718,6 +731,19 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 builder.removeHeader("Origin")
                 builder.removeHeader("Referer")
             }
+            HeaderStrategy.APEX_REFERER -> {
+                val apex = runCatching {
+                    val u = URI(urlStr)
+                    val host = u.host?.lowercase(Locale.US).orEmpty()
+                    val parts = host.split('.')
+                    val base = if (parts.size >= 3) parts.takeLast(2).joinToString(".") else host
+                    if (base.isNotBlank()) "https://$base" else null
+                }.getOrNull()
+                builder.removeHeader("Origin")
+                if (!apex.isNullOrBlank()) {
+                    builder.header("Referer", apex)
+                }
+            }
             HeaderStrategy.STREAM_ORIGIN -> {
                 val streamOrigin = runCatching {
                     val u = URI(urlStr)
@@ -728,6 +754,27 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     builder.header("Referer", "$streamOrigin/")
                     builder.header("Origin", streamOrigin)
                 }
+            }
+            HeaderStrategy.SELF_BROWSER -> {
+                val streamOrigin = runCatching {
+                    val u = URI(urlStr)
+                    val p = u.port
+                    if (p > 0 && p != 80 && p != 443) "${u.scheme}://${u.host}:$p" else "${u.scheme}://${u.host}"
+                }.getOrNull()
+                builder.header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                if (!streamOrigin.isNullOrBlank()) {
+                    builder.header("Referer", "$streamOrigin/")
+                    builder.header("Origin", streamOrigin)
+                    builder.header("Sec-Fetch-Site", "same-origin")
+                    builder.header("Sec-Fetch-Mode", "cors")
+                    builder.header("Sec-Fetch-Dest", "empty")
+                }
+            }
+            HeaderStrategy.PLAYER_UA -> {
+                builder.removeHeader("Sec-Fetch-Site")
+                builder.removeHeader("Sec-Fetch-Mode")
+                builder.removeHeader("Sec-Fetch-Dest")
+                builder.header("User-Agent", "ExoPlayerLib/1.7.1")
             }
         }
         return builder.build()

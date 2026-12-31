@@ -3085,6 +3085,17 @@ private fun PlaybackAndServersPage(
                                     inactiveTrackColor = KestrelTheme.colors.surfaceHigh
                                 )
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OledSwitchRow(
+                                title = "Show server sheet",
+                                subtitle = if (s.alwaysShowServerList) {
+                                    "On — Open server sheet to select server manually"
+                                } else {
+                                    "Off — Auto-find best server and play directly"
+                                },
+                                checked = s.alwaysShowServerList,
+                                onCheckedChange = onToggleAlwaysShowList
+                            )
                         }
                     }
 
@@ -3183,11 +3194,11 @@ private fun PlaybackAndServersPage(
                     HorizontalDivider(color = DividerLine)
 
                     OledSwitchRow(
-                        title = "Always show the server list",
+                        title = "Show server sheet",
                         subtitle = if (s.alwaysShowServerList) {
-                            "On — Play opens the server list"
+                            "On — Play opens the server sheet to pick manually"
                         } else {
-                            "Off — Auto-plays straight away on first match"
+                            "Off — Auto-finds the best server and starts playing"
                         },
                         checked = s.alwaysShowServerList,
                         onCheckedChange = onToggleAlwaysShowList

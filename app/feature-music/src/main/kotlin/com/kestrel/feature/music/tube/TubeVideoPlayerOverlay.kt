@@ -107,12 +107,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -122,15 +126,216 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import java.io.IOException
 import java.util.Locale
 
 private val GlassControlBg = Color(0x8A262A33)
 private val GlassControlBorder = Color(0x3EFFFFFF)
 
 /**
+ * Bounded-Range DataSource for YouTube `googlevideo.com` progressive & adaptive streams.
+ *
+ * Google's CDN rejects open-ended requests (no Range header or `Range: bytes=0-`) and ranges
+ * larger than 1 MiB with HTTP 403 Forbidden. This wrapper transparently fetches `googlevideo.com`
+ * streams in bounded 512 KiB `Range: bytes=start-end` slices, reports total stream length from
+ * `Content-Range` so ExoPlayer seeking and duration work seamlessly, and delegates non-GoogleVideo
+ * URLs (offline files, HLS manifests) untouched to [DefaultDataSource].
+ */
+@OptIn(UnstableApi::class)
+private class TubeChunkedGoogleVideoDataSource(
+    private val context: Context,
+    private val httpFactory: OkHttpDataSource.Factory,
+    private val fallbackFactory: DataSource.Factory,
+    private val contentLengthHint: Long = -1L
+) : DataSource {
+
+    class Factory(
+        private val context: Context,
+        private val httpFactory: OkHttpDataSource.Factory,
+        private val contentLengthHint: Long = -1L
+    ) : DataSource.Factory {
+        private val fallbackFactory = DefaultDataSource.Factory(context, httpFactory)
+        override fun createDataSource(): DataSource =
+            TubeChunkedGoogleVideoDataSource(context, httpFactory, fallbackFactory, contentLengthHint)
+    }
+
+    private val transferListeners = mutableListOf<TransferListener>()
+    private var delegate: DataSource? = null
+    private var currentDataSpec: DataSpec? = null
+    private var chunkedMode = false
+    private var chunkHttpSource: OkHttpDataSource? = null
+    private var currentUri: android.net.Uri? = null
+    private var nextReadPosition = 0L
+    private var remainingRequested = C.LENGTH_UNSET.toLong()
+    private var totalContentLength = C.LENGTH_UNSET.toLong()
+    private var currentChunkRemaining = 0L
+    private var currentResponseHeaders: Map<String, List<String>> = emptyMap()
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        transferListeners.add(transferListener)
+        delegate?.addTransferListener(transferListener)
+        chunkHttpSource?.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val url = dataSpec.uri.toString()
+        val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true) ||
+            url.contains("videoplayback?", ignoreCase = true)
+        val isHls = url.contains(".m3u8", ignoreCase = true) ||
+            url.contains("/hls_playlist/", ignoreCase = true) ||
+            url.contains("manifest/hls", ignoreCase = true)
+        if (!isGoogleVideo || isHls) {
+            chunkedMode = false
+            val ds = fallbackFactory.createDataSource()
+            transferListeners.forEach { ds.addTransferListener(it) }
+            delegate = ds
+            currentUri = dataSpec.uri
+            return ds.open(dataSpec)
+        }
+
+        chunkedMode = true
+        currentDataSpec = dataSpec
+        currentUri = dataSpec.uri
+        nextReadPosition = dataSpec.position
+        remainingRequested = dataSpec.length
+        totalContentLength = contentLengthHint.takeIf { it > 0L } ?: run {
+            runCatching { dataSpec.uri.getQueryParameter("clen")?.toLongOrNull() }.getOrNull()
+                ?.takeIf { it > 0L } ?: C.LENGTH_UNSET.toLong()
+        }
+        currentChunkRemaining = 0L
+
+        val firstChunkLen = openNextChunk(dataSpec, isInitial = true)
+        if (firstChunkLen == C.RESULT_END_OF_INPUT.toLong()) {
+            return 0L
+        }
+        return when {
+            remainingRequested != C.LENGTH_UNSET.toLong() -> remainingRequested
+            totalContentLength != C.LENGTH_UNSET.toLong() ->
+                (totalContentLength - nextReadPosition).coerceAtLeast(0L)
+            else -> C.LENGTH_UNSET.toLong()
+        }
+    }
+
+    private fun openNextChunk(baseSpec: DataSpec, isInitial: Boolean): Long {
+        closeCurrentChunk()
+        if (remainingRequested == 0L) return C.RESULT_END_OF_INPUT.toLong()
+        if (totalContentLength != C.LENGTH_UNSET.toLong() && nextReadPosition >= totalContentLength) {
+            return C.RESULT_END_OF_INPUT.toLong()
+        }
+        val maxChunk = TubeInnerTubeClient.GOOGLE_VIDEO_CHUNK_BYTES
+        var desired = if (remainingRequested != C.LENGTH_UNSET.toLong()) {
+            minOf(maxChunk, remainingRequested)
+        } else {
+            maxChunk
+        }
+        if (totalContentLength != C.LENGTH_UNSET.toLong()) {
+            val avail = totalContentLength - nextReadPosition
+            if (avail <= 0L) return C.RESULT_END_OF_INPUT.toLong()
+            desired = minOf(desired, avail)
+        }
+        if (desired <= 0L) return C.RESULT_END_OF_INPUT.toLong()
+
+        val ds = httpFactory.createDataSource()
+        if (isInitial) {
+            transferListeners.forEach { ds.addTransferListener(it) }
+        }
+        val chunkSpec = baseSpec.buildUpon()
+            .setPosition(nextReadPosition)
+            .setLength(desired)
+            .build()
+        val openedLen = ds.open(chunkSpec)
+        chunkHttpSource = ds
+        currentResponseHeaders = ds.responseHeaders
+        if (totalContentLength == C.LENGTH_UNSET.toLong()) {
+            val crHeader = currentResponseHeaders.entries
+                .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
+                ?.value?.firstOrNull()
+            if (!crHeader.isNullOrBlank()) {
+                crHeader.substringAfter('/', "").trim().toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?.let { totalContentLength = it }
+            }
+        }
+        currentChunkRemaining = if (openedLen != C.LENGTH_UNSET.toLong()) openedLen else desired
+        return openedLen
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (!chunkedMode) {
+            return delegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+        }
+        if (remainingRequested == 0L) return C.RESULT_END_OF_INPUT
+        val baseSpec = currentDataSpec ?: return C.RESULT_END_OF_INPUT
+
+        while (true) {
+            if (chunkHttpSource == null || currentChunkRemaining == 0L) {
+                if (totalContentLength != C.LENGTH_UNSET.toLong() && nextReadPosition >= totalContentLength) {
+                    return C.RESULT_END_OF_INPUT
+                }
+                val opened = try {
+                    openNextChunk(baseSpec, isInitial = false)
+                } catch (e: IOException) {
+                    throw e
+                }
+                if (opened == C.RESULT_END_OF_INPUT.toLong() || currentChunkRemaining == 0L) {
+                    return C.RESULT_END_OF_INPUT
+                }
+            }
+            val src = chunkHttpSource ?: return C.RESULT_END_OF_INPUT
+            val toRead = if (remainingRequested != C.LENGTH_UNSET.toLong()) {
+                minOf(length.toLong(), remainingRequested).toInt()
+            } else {
+                length
+            }
+            val bytesRead = src.read(buffer, offset, toRead)
+            if (bytesRead == C.RESULT_END_OF_INPUT) {
+                closeCurrentChunk()
+                if (totalContentLength != C.LENGTH_UNSET.toLong() && nextReadPosition >= totalContentLength) {
+                    return C.RESULT_END_OF_INPUT
+                }
+                continue
+            }
+            nextReadPosition += bytesRead
+            if (remainingRequested != C.LENGTH_UNSET.toLong()) {
+                remainingRequested = (remainingRequested - bytesRead).coerceAtLeast(0L)
+            }
+            if (currentChunkRemaining > 0L) {
+                currentChunkRemaining = (currentChunkRemaining - bytesRead).coerceAtLeast(0L)
+            }
+            return bytesRead
+        }
+    }
+
+    override fun getUri(): android.net.Uri? = if (chunkedMode) currentUri else delegate?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        if (chunkedMode) currentResponseHeaders else delegate?.responseHeaders.orEmpty()
+
+    private fun closeCurrentChunk() {
+        runCatching { chunkHttpSource?.close() }
+        chunkHttpSource = null
+        currentChunkRemaining = 0L
+    }
+
+    override fun close() {
+        currentDataSpec = null
+        if (chunkedMode) {
+            closeCurrentChunk()
+            chunkedMode = false
+        } else {
+            runCatching { delegate?.close() }
+            delegate = null
+        }
+        currentUri = null
+    }
+}
+
+/**
  * Builds a Media3 [MediaSource] using the matched InnerTube User-Agent on our dedicated
- * cookie-free OkHttpClient (NO callTimeout!), explicit MIME types, and [MergingMediaSource]
- * for separate adaptive HD video + audio streams.
+ * cookie-free OkHttpClient (NO callTimeout!), bounded 512 KiB Range chunking for
+ * `googlevideo.com`, explicit MIME types, and [MergingMediaSource] for separate adaptive
+ * HD video + audio streams.
  */
 @OptIn(UnstableApi::class)
 internal fun createTubeMediaSource(
@@ -143,8 +348,10 @@ internal fun createTubeMediaSource(
     }
     val httpFactory = OkHttpDataSource.Factory(TubeInnerTubeClient.streamOkHttpClient)
         .setUserAgent(ua)
-    val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-    val factory = DefaultMediaSourceFactory(dataSourceFactory)
+        .setDefaultRequestProperties(mapOf("Accept-Encoding" to "identity"))
+    val mainFactory = DefaultMediaSourceFactory(
+        TubeChunkedGoogleVideoDataSource.Factory(context, httpFactory, stream.contentLength)
+    )
 
     val mainMime = when {
         stream.isHls -> MimeTypes.APPLICATION_M3U8
@@ -156,9 +363,16 @@ internal fun createTubeMediaSource(
         .setUri(stream.url)
         .apply { if (mainMime != null) setMimeType(mainMime) }
         .build()
-    val mainSource = factory.createMediaSource(mainItem)
+    val mainSource = mainFactory.createMediaSource(mainItem)
 
     if (!stream.isMuxed && !stream.isHls && !stream.audioOnly && audioStream != null) {
+        val audioUa = audioStream.userAgent.ifBlank { ua }
+        val audioHttpFactory = OkHttpDataSource.Factory(TubeInnerTubeClient.streamOkHttpClient)
+            .setUserAgent(audioUa)
+            .setDefaultRequestProperties(mapOf("Accept-Encoding" to "identity"))
+        val audioFactory = DefaultMediaSourceFactory(
+            TubeChunkedGoogleVideoDataSource.Factory(context, audioHttpFactory, audioStream.contentLength)
+        )
         val audMime = when {
             audioStream.mimeType.contains("webm", ignoreCase = true) -> MimeTypes.AUDIO_WEBM
             audioStream.mimeType.contains("mp4", ignoreCase = true) -> MimeTypes.AUDIO_MP4
@@ -168,8 +382,8 @@ internal fun createTubeMediaSource(
             .setUri(audioStream.url)
             .apply { if (audMime != null) setMimeType(audMime) }
             .build()
-        val audioSource = factory.createMediaSource(audioItem)
-        return MergingMediaSource(mainSource, audioSource)
+        val audioSource = audioFactory.createMediaSource(audioItem)
+        return MergingMediaSource(true, false, mainSource, audioSource)
     }
     return mainSource
 }

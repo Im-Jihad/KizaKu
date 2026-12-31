@@ -207,18 +207,42 @@ internal object CloudStreamMappers {
         providerId: String,
         providerName: String
     ): StreamSource {
+        val decodedUrl = HikariEmbedAndFallbackResolver.normalizeDriveUrl(link.url)
         val rawUrl = when {
-            link.url.startsWith("//") -> "https:${link.url}"
-            else -> link.url
+            decodedUrl.startsWith("//") -> "https:$decodedUrl"
+            else -> decodedUrl
         }
         val extractorName = link.name.ifBlank { link.source }
+        val decodedHeaders = LinkedHashMap<String, String>()
+        link.headers.forEach { (k, v) ->
+            val cleanVal = HikariEmbedAndFallbackResolver.decodeHtmlEntities(v)
+            if (k.isNotBlank() && cleanVal.isNotBlank()) decodedHeaders[k] = cleanVal
+        }
+        val decodedReferer = link.referer
+            ?.let { HikariEmbedAndFallbackResolver.decodeHtmlEntities(it) }
+            ?.takeIf { it.isNotBlank() }
         val patched = com.kestrel.core.network.KizakuLiveProviderPatcher.applyToStream(
             rawUrl = rawUrl,
             providerName = providerName,
             extractorName = extractorName,
-            rawHeaders = link.headers,
-            rawReferer = link.referer
+            rawHeaders = decodedHeaders,
+            rawReferer = decodedReferer
         )
+        // Enrich missing hotlink headers (Fastream, StreamRuby, VidHide, StreamWish, FileMoon,
+        // Lulu, Dood, MixDrop, etc.) just like Hikari, without overriding explicit plugin headers
+        // or re-adding headers onto strictly headerless signed cloud storage URLs.
+        val enrichedHeaders = LinkedHashMap<String, String>(patched.headers)
+        val wasStrippedByPatch = patched.referer == null &&
+            decodedReferer != null &&
+            patched.headers.keys.none { it.equals("Referer", true) }
+        if (!wasStrippedByPatch) {
+            HikariEmbedAndFallbackResolver.enrichHotlinkHeaders(patched.url, enrichedHeaders)
+        }
+        val finalReferer = patched.referer?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() }
+            ?: if (!wasStrippedByPatch) {
+                enrichedHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+                    ?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() }
+            } else null
         // Check URL hints even when link.type == ExtractorLinkType.VIDEO (the default in
         // CloudStream's newExtractorLink), and keep ambiguous/extension-less links as OTHER
         // so ExoPlayer + DisguisedHlsMediaInterceptor auto-sniff HLS/DASH/MP4/MKV/TS cleanly.
@@ -238,7 +262,7 @@ internal object CloudStreamMappers {
         val qualityLabel = Qualities.entries.firstOrNull { it.value == link.quality }?.let {
             if (it == Qualities.Unknown) "Auto" else "${it.value}p"
         } ?: if (link.quality > 0) "${link.quality}p" else "Auto"
-        val safeHeaders = KestrelHeaderSanitizer.sanitizeMap(patched.headers)
+        val safeHeaders = KestrelHeaderSanitizer.sanitizeMap(enrichedHeaders)
         // Match official CloudStream CS3IPlayer: inspect ExtractorLink.audioTracks reflectively
         // so separate adaptive audio tracks (SmartTube / YouTube / multi-audio HLS/DASH plugins)
         // are NEVER silently dropped during mapping.
@@ -255,7 +279,7 @@ internal object CloudStreamMappers {
             qualityScore = link.quality,
             format = format,
             headers = safeHeaders,
-            referer = patched.referer?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() },
+            referer = finalReferer,
             companionAudioUrl = companionAudioUrl,
             audioTags = audioTags
         )
@@ -289,9 +313,8 @@ internal object CloudStreamMappers {
     }.getOrDefault(emptyList())
 
     fun mapSubtitleFile(sub: SubtitleFile): SubtitleTrack {
-        val normalizedUrl = sub.url.trim().let { u ->
-            if (u.startsWith("//")) "https:$u" else u
-        }
+        val decoded = HikariEmbedAndFallbackResolver.decodeHtmlEntities(sub.url).trim()
+        val normalizedUrl = if (decoded.startsWith("//")) "https:$decoded" else decoded
         return SubtitleTrack(
             url = normalizedUrl,
             language = sub.langTag ?: sub.lang,

@@ -1116,6 +1116,17 @@ fun DetailsScreen(
             }
         }
 
+        if (state.isWaitingForAutoPlay && state.details != null && !state.isSourceSheetOpen) {
+            FindingSourcesOverlay(
+                details = state.details!!,
+                episode = state.resolvingEpisode,
+                completedCount = state.completedServerCount,
+                totalCount = state.totalServerCount,
+                foundStreamCount = state.resolvedLinks?.streams?.size ?: 0,
+                onCancel = viewModel::dismissSourcePicker
+            )
+        }
+
         if (state.isSourceSheetOpen) {
             // Host ServerSelectionSheet in a non-draggable bottom-anchored Dialog instead of a
             // draggable ModalBottomSheet so scrolling all the way to the top never fights the

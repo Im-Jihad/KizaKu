@@ -159,6 +159,7 @@ fun TvDetailsScreen(
     }
     val overlayOpen = showFullPlotDialog ||
         episodeMenuTarget != null ||
+        state.isWaitingForAutoPlay ||
         state.isSourceSheetOpen ||
         state.isAskWhereToPlayOpen ||
         state.selectedCastName != null ||
@@ -1445,6 +1446,18 @@ fun TvDetailsScreen(
                     }
                 }
             }
+        }
+
+        // Full-screen "Finding sources..." poster overlay while auto-selecting the best server
+        if (state.isWaitingForAutoPlay && state.details != null && !state.isSourceSheetOpen) {
+            FindingSourcesOverlay(
+                details = state.details!!,
+                episode = state.resolvingEpisode,
+                completedCount = state.completedServerCount,
+                totalCount = state.totalServerCount,
+                foundStreamCount = state.resolvedLinks?.streams?.size ?: 0,
+                onCancel = viewModel::dismissSourcePicker
+            )
         }
 
         // Right-Side Glass Stream Source Drawer (Calls onPlayStarted after startPlayback!)
