@@ -406,10 +406,10 @@ fun KestrelAnisuShellHost(
     }
 
     val anisuGlassBackdrop = rememberGlassBackdrop(preBlurred = false)
-    val anisuGlassConfig = remember(settings.frostedBlur.blurRadiusDp) {
+    val anisuGlassConfig = remember(settings.frostedBlur.backdropBlurRadiusDp) {
         LiquidGlassUiConfig(
             enabled = true,
-            blurPercent = (settings.frostedBlur.blurRadiusDp * 2.5f).toInt().coerceIn(55, 88)
+            blurPercent = (settings.frostedBlur.backdropBlurRadiusDp * 1.6f).toInt().coerceIn(55, 88)
         )
     }
 
