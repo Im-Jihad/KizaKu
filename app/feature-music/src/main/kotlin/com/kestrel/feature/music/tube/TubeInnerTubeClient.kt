@@ -29,22 +29,25 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Pure OkHttp + kotlinx.serialization InnerTube client powering Kizaku YouTube.
- * Fetches live feeds, Shorts, search suggestions, search results, related videos,
- * and ad-free direct/HLS streams without WebView or official YouTube ads.
+ * - Preserves matched User-Agent per InnerTube client so googlevideo.com never rejects streams with 403.
+ * - Parses muxed formats, adaptive video formats (for MergingMediaSource HD 1080p/720p/480p), HLS, and audio-only.
+ * - Fetches live Shorts, search suggestions, related videos, and real YouTube comments.
  */
 object TubeInnerTubeClient {
     private const val TAG = "TubeInnerTubeClient"
     private const val YT_API = "https://www.youtube.com/youtubei/v1"
+    private const val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    private val client: OkHttpClient by lazy {
+    /** Shared clean cookie-free OkHttpClient used by both InnerTube API calls and ExoPlayer streaming. */
+    val streamOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
             .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(18, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -55,7 +58,7 @@ object TubeInnerTubeClient {
         putJsonObject("client") {
             put("clientName", "WEB")
             put("clientVersion", "2.20260401.01.00")
-            put("hl", Locale.getDefault().language.ifBlank { "en" })
+            put("hl", "en")
             put("gl", Locale.getDefault().country.ifBlank { "US" })
         }
     }
@@ -68,10 +71,13 @@ object TubeInnerTubeClient {
         val androidSdk: Int? = null,
         val deviceModel: String? = null,
         val osName: String? = null,
-        val osVersion: String? = null
+        val osVersion: String? = null,
+        val clientScreen: String? = null,
+        val embedUrl: String? = null
     )
 
     private val playerClients = listOf(
+        // ANDROID_VR returns clean direct muxed + adaptive URLs without PO token / JS cipher
         PlayerClientSpec(
             clientName = "ANDROID_VR",
             clientVersion = "1.65.10",
@@ -82,6 +88,7 @@ object TubeInnerTubeClient {
             osName = "Android",
             osVersion = "12L"
         ),
+        // IOS returns HLS manifests + direct progressive streams
         PlayerClientSpec(
             clientName = "IOS",
             clientVersion = "20.10.4",
@@ -91,6 +98,16 @@ object TubeInnerTubeClient {
             osName = "iPhone",
             osVersion = "18.3.2.22D82"
         ),
+        // TVHTML5_SIMPLY_EMBEDDED_PLAYER handles age-gated/restricted & Shorts videos smoothly
+        PlayerClientSpec(
+            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion = "2.0",
+            clientId = "85",
+            userAgent = WEB_UA,
+            clientScreen = "EMBED",
+            embedUrl = "https://www.youtube.com"
+        ),
+        // ANDROID fallback
         PlayerClientSpec(
             clientName = "ANDROID",
             clientVersion = "20.10.38",
@@ -112,17 +129,23 @@ object TubeInnerTubeClient {
             result.forEach { v ->
                 if (v.isShort) shorts.putIfAbsent(v.id, v) else videos.putIfAbsent(v.id, v)
             }
-            if (shorts.size < 6) {
-                searchVideosInternal("$query shorts", shortsOnly = true).forEach { s ->
+            if (shorts.size < 8) {
+                searchVideosInternal("$query #shorts", shortsOnly = true).forEach { s ->
                     shorts.putIfAbsent(s.id, s.copy(isShort = true))
                 }
             }
             videos.values.toList() to shorts.values.toList()
         }
 
-    suspend fun fetchShortsFeed(topic: String = "viral shorts trending"): List<TubeVideo> =
+    suspend fun fetchShortsFeed(topic: String = "trending shorts viral"): List<TubeVideo> =
         withContext(Dispatchers.IO) {
             searchVideosInternal(topic, shortsOnly = true).map { it.copy(isShort = true) }
+        }
+
+    suspend fun fetchMusicFeed(chip: TubeCategoryChip): List<TubeVideo> =
+        withContext(Dispatchers.IO) {
+            searchVideosInternal(chip.query.ifBlank { "official music video" }, shortsOnly = false)
+                .filter { !it.isShort }
         }
 
     suspend fun searchVideos(query: String, shortsOnly: Boolean = false): List<TubeVideo> =
@@ -138,9 +161,9 @@ object TubeInnerTubeClient {
             val encoded = URLEncoder.encode(clean, "UTF-8")
             val req = Request.Builder()
                 .url("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded")
-                .header("User-Agent", "Mozilla/5.0")
+                .header("User-Agent", WEB_UA)
                 .build()
-            client.newCall(req).execute().use { resp ->
+            streamOkHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val text = resp.body?.string().orEmpty()
                 val arr = json.parseToJsonElement(text).jsonArray
@@ -150,7 +173,7 @@ object TubeInnerTubeClient {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun fetchRelatedAndComments(videoId: String): Pair<List<TubeVideo>, List<TubeCommentItem>> =
+    suspend fun fetchRelatedAndCommentsToken(videoId: String): Pair<List<TubeVideo>, String?> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = buildJsonObject {
@@ -160,29 +183,60 @@ object TubeInnerTubeClient {
                 val req = Request.Builder()
                     .url("$YT_API/next?prettyPrint=false")
                     .post(body.toString().toRequestBody(JSON_MEDIA))
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+                    .header("User-Agent", WEB_UA)
                     .header("Origin", "https://www.youtube.com")
                     .header("Referer", "https://www.youtube.com/watch?v=$videoId")
                     .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use emptyList<TubeVideo>() to emptyList<TubeCommentItem>()
-                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                streamOkHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList<TubeVideo>() to null
+                    val raw = resp.body?.string().orEmpty()
+                    val root = json.parseToJsonElement(raw).jsonObject
                     val related = LinkedHashMap<String, TubeVideo>()
                     collectVideos(root, related, forceShort = false)
                     related.remove(videoId)
-                    related.values.take(20) to emptyList()
+                    val token = findCommentsContinuation(root)
+                    related.values.take(24) to token
                 }
-            }.getOrDefault(emptyList<TubeVideo>() to emptyList())
+            }.getOrDefault(emptyList<TubeVideo>() to null)
+        }
+
+    suspend fun fetchComments(videoId: String, initialToken: String? = null): List<TubeCommentItem> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val token = initialToken ?: fetchRelatedAndCommentsToken(videoId).second ?: return@withContext emptyList()
+                val body = buildJsonObject {
+                    put("context", webContext())
+                    put("continuation", token)
+                }
+                val req = Request.Builder()
+                    .url("$YT_API/next?prettyPrint=false")
+                    .post(body.toString().toRequestBody(JSON_MEDIA))
+                    .header("User-Agent", WEB_UA)
+                    .header("Origin", "https://www.youtube.com")
+                    .header("Referer", "https://www.youtube.com/watch?v=$videoId")
+                    .build()
+                streamOkHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    val out = mutableListOf<TubeCommentItem>()
+                    collectComments(root, out)
+                    out.distinctBy { it.author + it.text.take(40) }.take(40)
+                }
+            }.getOrDefault(emptyList())
         }
 
     suspend fun resolvePlayback(video: TubeVideo): TubeResolvedPlayback? = withContext(Dispatchers.IO) {
+        var audioFallback: TubeResolvedPlayback? = null
         for (spec in playerClients) {
-            val resolved = runCatching { requestPlayer(video, spec) }.getOrNull()
-            if (resolved != null && resolved.bestStream != null) {
+            val resolved = runCatching { requestPlayer(video, spec) }.getOrNull() ?: continue
+            if (resolved.bestVideoStream != null) {
                 return@withContext resolved
             }
+            if (audioFallback == null && resolved.audioStream != null) {
+                audioFallback = resolved
+            }
         }
-        null
+        audioFallback
     }
 
     private fun requestPlayer(video: TubeVideo, spec: PlayerClientSpec): TubeResolvedPlayback? {
@@ -197,7 +251,13 @@ object TubeInnerTubeClient {
                     spec.deviceModel?.let { put("deviceModel", it) }
                     spec.osName?.let { put("osName", it) }
                     spec.osVersion?.let { put("osVersion", it) }
+                    spec.clientScreen?.let { put("clientScreen", it) }
                     put("utcOffsetMinutes", 0)
+                }
+                if (spec.embedUrl != null) {
+                    putJsonObject("thirdParty") {
+                        put("embedUrl", spec.embedUrl)
+                    }
                 }
             }
             put("videoId", video.id)
@@ -212,7 +272,7 @@ object TubeInnerTubeClient {
             .header("X-YouTube-Client-Version", spec.clientVersion)
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        streamOkHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val raw = resp.body?.string().orEmpty()
             val root = json.parseToJsonElement(raw).jsonObject
@@ -226,6 +286,7 @@ object TubeInnerTubeClient {
 
             val hlsUrl = streaming["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull
             val muxed = mutableListOf<TubeQualityStream>()
+            val adaptiveVideos = mutableListOf<TubeQualityStream>()
             val audioList = mutableListOf<TubeQualityStream>()
 
             streaming["formats"]?.jsonArray?.forEach { elem ->
@@ -240,6 +301,7 @@ object TubeInnerTubeClient {
                     height = height,
                     url = url,
                     mimeType = mime,
+                    userAgent = spec.userAgent,
                     isHls = false,
                     isMuxed = true,
                     audioOnly = false,
@@ -252,29 +314,53 @@ object TubeInnerTubeClient {
                 val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@forEach
                 val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
-                if (mime.startsWith("audio/")) {
-                    audioList += TubeQualityStream(
-                        qualityLabel = "Audio",
-                        height = 0,
-                        url = url,
-                        mimeType = mime,
-                        isHls = false,
-                        isMuxed = false,
-                        audioOnly = true,
-                        bitrate = bitrate
-                    )
+                when {
+                    mime.startsWith("video/") -> {
+                        val height = obj["height"]?.jsonPrimitive?.intOrNull ?: return@forEach
+                        val qualityLabel = obj["qualityLabel"]?.jsonPrimitive?.contentOrNull ?: "${height}p"
+                        adaptiveVideos += TubeQualityStream(
+                            qualityLabel = qualityLabel,
+                            height = height,
+                            url = url,
+                            mimeType = mime,
+                            userAgent = spec.userAgent,
+                            isHls = false,
+                            isMuxed = false,
+                            audioOnly = false,
+                            bitrate = bitrate
+                        )
+                    }
+                    mime.startsWith("audio/") -> {
+                        audioList += TubeQualityStream(
+                            qualityLabel = "Audio",
+                            height = 0,
+                            url = url,
+                            mimeType = mime,
+                            userAgent = spec.userAgent,
+                            isHls = false,
+                            isMuxed = false,
+                            audioOnly = true,
+                            bitrate = bitrate
+                        )
+                    }
                 }
             }
 
-            val sortedMuxed = muxed
-                .distinctBy { it.qualityLabel }
-                .sortedByDescending { it.height }
+            val sortedMuxed = muxed.distinctBy { it.qualityLabel }.sortedByDescending { it.height }
+            val sortedAdaptive = adaptiveVideos
+                .sortedWith(
+                    compareByDescending<TubeQualityStream> { it.height }
+                        .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) && it.mimeType.contains("avc1", ignoreCase = true) }
+                        .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) }
+                        .thenByDescending { it.bitrate }
+                )
+                .distinctBy { "${it.height}p" }
             val bestAudio = audioList.maxByOrNull {
-                val opusBonus = if (it.mimeType.contains("webm") || it.mimeType.contains("mp4a")) 1 else 0
-                opusBonus * 1_000_000 + it.bitrate
+                val mp4Bonus = if (it.mimeType.contains("mp4a")) 2_000_000 else if (it.mimeType.contains("webm")) 1_000_000 else 0
+                mp4Bonus + it.bitrate
             }
 
-            if (sortedMuxed.isEmpty() && hlsUrl.isNullOrBlank() && bestAudio == null) {
+            if (sortedMuxed.isEmpty() && sortedAdaptive.isEmpty() && hlsUrl.isNullOrBlank() && bestAudio == null) {
                 return null
             }
 
@@ -294,8 +380,10 @@ object TubeInnerTubeClient {
                 durationSeconds = details?.get("lengthSeconds")?.jsonPrimitive?.longOrNull ?: 0L,
                 viewCountLabel = viewLabel,
                 description = details?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                clientUserAgent = spec.userAgent,
                 hlsUrl = hlsUrl,
-                videoStreams = sortedMuxed,
+                muxedStreams = sortedMuxed,
+                adaptiveVideoStreams = sortedAdaptive,
                 audioStream = bestAudio
             )
         }
@@ -308,16 +396,16 @@ object TubeInnerTubeClient {
                 put("context", webContext())
                 put("query", fullQuery)
                 if (shortsOnly) {
-                    put("params", "EgIYAQ==") // Videos under 4 minutes filter
+                    put("params", "EgIYAQ==") // Short duration filter (<4 min)
                 }
             }
             val req = Request.Builder()
                 .url("$YT_API/search?prettyPrint=false")
                 .post(body.toString().toRequestBody(JSON_MEDIA))
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+                .header("User-Agent", WEB_UA)
                 .header("Origin", "https://www.youtube.com")
                 .build()
-            client.newCall(req).execute().use { resp ->
+            streamOkHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
                 val map = LinkedHashMap<String, TubeVideo>()
@@ -329,21 +417,116 @@ object TubeInnerTubeClient {
         }.getOrDefault(emptyList())
     }
 
+    private fun findCommentsContinuation(elem: JsonElement): String? {
+        when (elem) {
+            is JsonArray -> elem.forEach { child ->
+                findCommentsContinuation(child)?.let { return it }
+            }
+            is JsonObject -> {
+                val section = elem["itemSectionRenderer"]?.jsonObject
+                if (section != null) {
+                    val id = section["sectionIdentifier"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (id.contains("comment", ignoreCase = true)) {
+                        findContinuationToken(section)?.let { return it }
+                    }
+                }
+                val panel = elem["engagementPanelSectionListRenderer"]?.jsonObject
+                if (panel != null) {
+                    val id = panel["panelIdentifier"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (id.contains("comment", ignoreCase = true)) {
+                        findContinuationToken(panel)?.let { return it }
+                    }
+                }
+                elem.values.forEach { child ->
+                    if (child is JsonObject || child is JsonArray) {
+                        findCommentsContinuation(child)?.let { return it }
+                    }
+                }
+            }
+            else -> Unit
+        }
+        return null
+    }
+
+    private fun findContinuationToken(elem: JsonElement): String? {
+        when (elem) {
+            is JsonArray -> elem.forEach { child ->
+                findContinuationToken(child)?.let { return it }
+            }
+            is JsonObject -> {
+                elem["continuationCommand"]?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }?.let { return it }
+                elem.values.forEach { child ->
+                    if (child is JsonObject || child is JsonArray) {
+                        findContinuationToken(child)?.let { return it }
+                    }
+                }
+            }
+            else -> Unit
+        }
+        return null
+    }
+
+    private fun collectComments(elem: JsonElement, out: MutableList<TubeCommentItem>) {
+        when (elem) {
+            is JsonArray -> elem.forEach { collectComments(it, out) }
+            is JsonObject -> {
+                // Newer YouTube entity payload format
+                elem["commentEntityPayload"]?.jsonObject?.let { payload ->
+                    val props = payload["properties"]?.jsonObject
+                    val authorObj = payload["author"]?.jsonObject
+                    val toolbar = payload["toolbar"]?.jsonObject
+                    val text = props?.get("content")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val author = authorObj?.get("displayName")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (text.isNotBlank() && author.isNotBlank()) {
+                        out += TubeCommentItem(
+                            author = author,
+                            avatarUrl = authorObj?.get("avatarThumbnailUrl")?.jsonPrimitive?.contentOrNull,
+                            timeLabel = props?.get("publishedTime")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                            text = text,
+                            likeLabel = toolbar?.get("likeCountNotliked")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        )
+                    }
+                }
+                // Classic commentRenderer format
+                elem["commentRenderer"]?.jsonObject?.let { cr ->
+                    val author = readText(cr["authorText"])
+                    val text = readText(cr["contentText"])
+                    if (text.isNotBlank() && author.isNotBlank()) {
+                        val avatar = cr["authorThumbnail"]?.jsonObject
+                            ?.get("thumbnails")?.jsonArray
+                            ?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                        out += TubeCommentItem(
+                            author = author,
+                            avatarUrl = avatar?.let { normalizeThumb(it) },
+                            timeLabel = readText(cr["publishedTimeText"]),
+                            text = text,
+                            likeLabel = readText(cr["voteCount"])
+                        )
+                    }
+                }
+                elem.values.forEach { child ->
+                    if (child is JsonObject || child is JsonArray) {
+                        collectComments(child, out)
+                    }
+                }
+            }
+            else -> Unit
+        }
+    }
+
     private fun collectVideos(elem: JsonElement, out: MutableMap<String, TubeVideo>, forceShort: Boolean) {
         when (elem) {
             is JsonArray -> elem.forEach { collectVideos(it, out, forceShort) }
             is JsonObject -> {
-                val videoRenderer = elem["videoRenderer"]?.jsonObject
-                if (videoRenderer != null) {
-                    parseVideoRenderer(videoRenderer, forceShort)?.let { out.putIfAbsent(it.id, it) }
+                elem["videoRenderer"]?.jsonObject?.let {
+                    parseVideoRenderer(it, forceShort)?.let { v -> out.putIfAbsent(v.id, v) }
                 }
-                val compact = elem["compactVideoRenderer"]?.jsonObject
-                if (compact != null) {
-                    parseVideoRenderer(compact, forceShort)?.let { out.putIfAbsent(it.id, it) }
+                elem["compactVideoRenderer"]?.jsonObject?.let {
+                    parseVideoRenderer(it, forceShort)?.let { v -> out.putIfAbsent(v.id, v) }
                 }
-                val reel = elem["reelItemRenderer"]?.jsonObject
-                if (reel != null) {
-                    parseReelRenderer(reel)?.let { out.putIfAbsent(it.id, it) }
+                elem["reelItemRenderer"]?.jsonObject?.let {
+                    parseReelRenderer(it)?.let { v -> out.putIfAbsent(v.id, v) }
                 }
                 elem.values.forEach { child ->
                     if (child is JsonObject || child is JsonArray) {
@@ -386,7 +569,7 @@ object TubeInnerTubeClient {
             id = id,
             title = title,
             channelName = channel,
-            channelAvatarUrl = avatar,
+            channelAvatarUrl = avatar?.let { normalizeThumb(it) },
             thumbnailUrl = normalizeThumb(thumb),
             durationLabel = if (isLive) "LIVE" else duration,
             viewCountLabel = views,

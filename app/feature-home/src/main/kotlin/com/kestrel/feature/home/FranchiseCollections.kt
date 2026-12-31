@@ -966,34 +966,6 @@ fun FranchiseTimelineScreen(
                 }
             }
         }
-
-        // Floating bottom progress / sort pill cleanly raised above floating bottom nav bar
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 104.dp)
-                .clip(CircleShape)
-                .background(Color(0xE6141923))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                .clickable { latestFirst = !latestFirst }
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "0 of ${allTitles.size} Watched • $sortLabel",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Icon(
-                imageVector = if (latestFirst) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
     }
 }
 

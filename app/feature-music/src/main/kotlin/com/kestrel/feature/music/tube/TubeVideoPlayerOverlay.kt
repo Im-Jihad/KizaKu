@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,12 +31,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -96,25 +100,61 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val GlassControlBg = Color(0x78282A2F)
-private val GlassControlBorder = Color(0x3EFFFFFF)
+private val GlassControlBg = Color(0x8824272D)
+private val GlassControlBorder = Color(0x36FFFFFF)
+
+/**
+ * Builds a Media3 [MediaSource] using the matched InnerTube User-Agent on a clean cookie-free
+ * OkHttp client, merging separate adaptive HD video + audio streams automatically via
+ * [MergingMediaSource] so 1080p/720p/480p play smoothly with audio and zero 403 errors.
+ */
+@OptIn(UnstableApi::class)
+internal fun createTubeMediaSource(
+    context: Context,
+    stream: TubeQualityStream,
+    audioStream: TubeQualityStream? = null
+): MediaSource {
+    val ua = stream.userAgent.ifBlank {
+        "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    }
+    val httpFactory = OkHttpDataSource.Factory(TubeInnerTubeClient.streamOkHttpClient)
+        .setUserAgent(ua)
+        .setDefaultRequestProperties(mapOf("TE" to "trailers"))
+    val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+    val factory = DefaultMediaSourceFactory(dataSourceFactory)
+
+    val mainItem = MediaItem.Builder()
+        .setUri(stream.url)
+        .apply {
+            if (stream.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        .build()
+    val mainSource = factory.createMediaSource(mainItem)
+
+    if (!stream.isMuxed && !stream.isHls && !stream.audioOnly && audioStream != null) {
+        val audioItem = MediaItem.Builder().setUri(audioStream.url).build()
+        val audioSource = factory.createMediaSource(audioItem)
+        return MergingMediaSource(mainSource, audioSource)
+    }
+    return mainSource
+}
 
 /**
  * Dedicated MeeTube-style Liquid Glass video player (completely separate from Kizaku's own movie player).
- * Matches the landscape MeeTube player screenshot:
- * - Top glass controls: collapse chevron, headphones (audio-only mode), title, cast, CC, settings
- * - Center glass controls: lock, prev, large circular play/pause, next
- * - Bottom row: time pill, speed pill (1x), quality pill (1080p), fullscreen/rotate toggle
- * - Red scrubber bar + bottom glass action capsule (like, dislike, comment, download, share, sparkle) + More videos pill
  */
 @Composable
 internal fun TubeVideoPlayerOverlay(
@@ -122,6 +162,8 @@ internal fun TubeVideoPlayerOverlay(
     queue: List<TubeVideo>,
     exoPlayer: ExoPlayer,
     playback: TubeResolvedPlayback?,
+    comments: List<TubeCommentItem>,
+    isLoadingComments: Boolean,
     isResolving: Boolean,
     errorMessage: String?,
     selectedQualityLabel: String,
@@ -130,6 +172,7 @@ internal fun TubeVideoPlayerOverlay(
     isFullscreen: Boolean,
     isLiked: Boolean,
     isDisliked: Boolean,
+    isSubscribed: Boolean,
     relatedVideos: List<TubeVideo>,
     onMinimize: () -> Unit,
     onClose: () -> Unit,
@@ -143,6 +186,8 @@ internal fun TubeVideoPlayerOverlay(
     onToggleFullscreen: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
+    onToggleSubscribe: () -> Unit,
+    onRequestComments: () -> Unit,
     onDownloadClick: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
@@ -154,6 +199,7 @@ internal fun TubeVideoPlayerOverlay(
     var showQualityMenu by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showMoreVideosSheet by remember { mutableStateOf(false) }
+    var showCommentsSheet by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var seekFeedbackText by remember { mutableStateOf<String?>(null) }
@@ -165,7 +211,6 @@ internal fun TubeVideoPlayerOverlay(
     var scrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
 
-    // Manage landscape & immersive system bars when fullscreen is active
     DisposableEffect(isFullscreen) {
         val activity = context.findTubeActivity()
         val window = activity?.window
@@ -218,8 +263,8 @@ internal fun TubeVideoPlayerOverlay(
         }
     }
 
-    LaunchedEffect(controlsVisible, isPlaying, isLocked, showQualityMenu, showSpeedMenu, showMoreVideosSheet, showSettingsSheet, showInfoSheet) {
-        if (controlsVisible && isPlaying && !isLocked && !showQualityMenu && !showSpeedMenu && !showMoreVideosSheet && !showSettingsSheet && !showInfoSheet) {
+    LaunchedEffect(controlsVisible, isPlaying, isLocked, showQualityMenu, showSpeedMenu, showMoreVideosSheet, showSettingsSheet, showInfoSheet, showCommentsSheet) {
+        if (controlsVisible && isPlaying && !isLocked && !showQualityMenu && !showSpeedMenu && !showMoreVideosSheet && !showSettingsSheet && !showInfoSheet && !showCommentsSheet) {
             delay(4000L)
             controlsVisible = false
         }
@@ -234,6 +279,7 @@ internal fun TubeVideoPlayerOverlay(
 
     BackHandler {
         when {
+            showCommentsSheet -> showCommentsSheet = false
             showMoreVideosSheet -> showMoreVideosSheet = false
             showSettingsSheet -> showSettingsSheet = false
             showInfoSheet -> showInfoSheet = false
@@ -258,14 +304,13 @@ internal fun TubeVideoPlayerOverlay(
             .background(Color.Black)
             .pointerInput(isFullscreen, isLocked) {
                 detectVerticalDragGestures { _, dragAmount ->
-                    if (!isLocked && dragAmount > 26f) {
+                    if (!isLocked && dragAmount > 28f) {
                         if (isFullscreen) onToggleFullscreen() else onMinimize()
                     }
                 }
             }
     ) {
         if (isFullscreen) {
-            // Fullscreen landscape MeeTube player matching the uploaded screenshot
             TubePlayerSurfaceBox(
                 exoPlayer = exoPlayer,
                 video = video,
@@ -307,7 +352,7 @@ internal fun TubeVideoPlayerOverlay(
                 seekFeedbackText = seekFeedbackText,
                 onCollapse = { onToggleFullscreen() },
                 onToggleAudioOnly = onToggleAudioOnly,
-                onCast = { Toast.makeText(context, "Cast ready when device is on same Wi-Fi", Toast.LENGTH_SHORT).show() },
+                onCast = { Toast.makeText(context, "Cast ready on same Wi-Fi", Toast.LENGTH_SHORT).show() },
                 onToggleCaptions = {
                     captionsEnabled = !captionsEnabled
                     Toast.makeText(context, if (captionsEnabled) "Captions enabled" else "Captions off", Toast.LENGTH_SHORT).show()
@@ -327,21 +372,18 @@ internal fun TubeVideoPlayerOverlay(
                 onToggleFullscreen = onToggleFullscreen,
                 onToggleLike = onToggleLike,
                 onToggleDislike = onToggleDislike,
-                onCommentClick = { showInfoSheet = true },
-                onDownloadClick = onDownloadClick,
-                onShareClick = {
-                    val share = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${video.id}")
-                    }
-                    runCatching { context.startActivity(Intent.createChooser(share, video.title)) }
+                onCommentClick = {
+                    onRequestComments()
+                    showCommentsSheet = true
                 },
+                onDownloadClick = onDownloadClick,
+                onShareClick = { shareTubeVideo(context, video) },
                 onSparkleClick = { showInfoSheet = true },
                 onMoreVideosClick = { showMoreVideosSheet = true },
                 onRetry = onRetry
             )
         } else {
-            // Portrait compact watch page: 16:9 player with MeeTube glass HUD + actions + related feed
+            // Redesigned MeeTube-style Portrait Watch Page
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -394,11 +436,8 @@ internal fun TubeVideoPlayerOverlay(
                         seekFeedbackText = seekFeedbackText,
                         onCollapse = onMinimize,
                         onToggleAudioOnly = onToggleAudioOnly,
-                        onCast = { Toast.makeText(context, "Cast ready when device is on same Wi-Fi", Toast.LENGTH_SHORT).show() },
-                        onToggleCaptions = {
-                            captionsEnabled = !captionsEnabled
-                            Toast.makeText(context, if (captionsEnabled) "Captions enabled" else "Captions off", Toast.LENGTH_SHORT).show()
-                        },
+                        onCast = { Toast.makeText(context, "Cast ready on same Wi-Fi", Toast.LENGTH_SHORT).show() },
+                        onToggleCaptions = { captionsEnabled = !captionsEnabled },
                         onOpenSettings = { showSettingsSheet = true },
                         onToggleLock = { isLocked = !isLocked },
                         onPrev = onPlayPrev,
@@ -414,98 +453,212 @@ internal fun TubeVideoPlayerOverlay(
                         onToggleFullscreen = onToggleFullscreen,
                         onToggleLike = onToggleLike,
                         onToggleDislike = onToggleDislike,
-                        onCommentClick = { showInfoSheet = true },
-                        onDownloadClick = onDownloadClick,
-                        onShareClick = {
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${video.id}")
-                            }
-                            runCatching { context.startActivity(Intent.createChooser(share, video.title)) }
+                        onCommentClick = {
+                            onRequestComments()
+                            showCommentsSheet = true
                         },
+                        onDownloadClick = onDownloadClick,
+                        onShareClick = { shareTubeVideo(context, video) },
                         onSparkleClick = { showInfoSheet = true },
                         onMoreVideosClick = { showMoreVideosSheet = true },
                         onRetry = onRetry
                     )
                 }
 
-                // Scrollable watch page details + glass action row + up next videos
+                // Compact Watch Page: title, channel + Subscribe, scrollable glass pills, comments preview, Up Next
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 32.dp)
+                    contentPadding = PaddingValues(bottom = 36.dp)
                 ) {
                     item {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
                                 text = playback?.title ?: video.title,
                                 color = Color.White,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
-                                lineHeight = 22.sp
+                                lineHeight = 22.sp,
+                                modifier = Modifier.clickable { showInfoSheet = true }
                             )
                             Text(
                                 text = listOfNotNull(
-                                    (playback?.channelName ?: video.channelName).takeIf { it.isNotBlank() },
                                     (playback?.viewCountLabel ?: video.viewCountLabel).takeIf { it.isNotBlank() },
                                     video.publishedLabel.takeIf { it.isNotBlank() }
-                                ).joinToString(" · "),
-                                color = Color.White.copy(alpha = 0.65f),
-                                fontSize = 12.5.sp
+                                ).joinToString(" · ") + "  …more",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable { showInfoSheet = true }
                             )
-                            Spacer(Modifier.height(2.dp))
-                            // Glass action pill bar matching MeeTube aesthetic
+
+                            // Channel row + Subscribe pill
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                WatchActionChip(
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF23262E)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!video.channelAvatarUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = video.channelAvatarUrl,
+                                                contentDescription = video.channelName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = (playback?.channelName ?: video.channelName).take(1).uppercase(),
+                                                color = Color.White,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = playback?.channelName ?: video.channelName,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isSubscribed) Color(0xFF262930) else Color.White)
+                                        .border(
+                                            0.8.dp,
+                                            if (isSubscribed) Color.White.copy(alpha = 0.18f) else Color.Transparent,
+                                            CircleShape
+                                        )
+                                        .clickable(onClick = onToggleSubscribe)
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isSubscribed) "Subscribed" else "Subscribe",
+                                        color = if (isSubscribed) Color.White else Color(0xFF0A0B0D),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Horizontally scrollable pill action buttons (Like, Dislike, Share, Download, Comments, Audio)
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item {
+                                WatchPillActionButton(
                                     icon = if (isLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
                                     label = if (isLiked) "Liked" else "Like",
                                     tint = if (isLiked) TubeRed else Color.White,
                                     onClick = onToggleLike
                                 )
-                                WatchActionChip(
+                            }
+                            item {
+                                WatchPillActionButton(
                                     icon = if (isDisliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
                                     label = "Dislike",
-                                    tint = if (isDisliked) Color.White else Color.White.copy(alpha = 0.8f),
                                     onClick = onToggleDislike
                                 )
-                                WatchActionChip(
-                                    icon = Icons.Outlined.Download,
-                                    label = "Save",
-                                    onClick = onDownloadClick
-                                )
-                                WatchActionChip(
+                            }
+                            item {
+                                WatchPillActionButton(
                                     icon = Icons.Outlined.Share,
                                     label = "Share",
+                                    onClick = { shareTubeVideo(context, video) }
+                                )
+                            }
+                            item {
+                                WatchPillActionButton(
+                                    icon = Icons.Outlined.Download,
+                                    label = "Download",
+                                    onClick = onDownloadClick
+                                )
+                            }
+                            item {
+                                WatchPillActionButton(
+                                    icon = Icons.Outlined.ChatBubbleOutline,
+                                    label = if (comments.isNotEmpty()) "Comments (${comments.size})" else "Comments",
                                     onClick = {
-                                        val share = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${video.id}")
-                                        }
-                                        runCatching { context.startActivity(Intent.createChooser(share, video.title)) }
+                                        onRequestComments()
+                                        showCommentsSheet = true
                                     }
                                 )
-                                WatchActionChip(
-                                    icon = Icons.Outlined.AutoAwesome,
-                                    label = "Info",
-                                    onClick = { showInfoSheet = true }
+                            }
+                            item {
+                                WatchPillActionButton(
+                                    icon = Icons.Outlined.Headphones,
+                                    label = if (audioOnlyMode) "Audio ON" else "Audio",
+                                    tint = if (audioOnlyMode) TubeRed else Color.White,
+                                    onClick = onToggleAudioOnly
                                 )
-                                WatchActionChip(
-                                    icon = Icons.Outlined.Close,
-                                    label = "Close",
-                                    onClick = onClose
+                            }
+                        }
+                    }
+
+                    // MeeTube-style compact Comments preview card
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF15171C))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onRequestComments()
+                                    showCommentsSheet = true
+                                }
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Comments", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (comments.isNotEmpty()) "${comments.size} loaded" else "Tap to view",
+                                    color = Color.White.copy(alpha = 0.56f),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            val topComment = comments.firstOrNull()
+                            if (topComment != null) {
+                                Text(
+                                    text = "${topComment.author}: ${topComment.text}",
+                                    color = Color.White.copy(alpha = 0.84f),
+                                    fontSize = 12.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    text = if (isLoadingComments) "Loading comments…" else "Open to read top comments from YouTube.",
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    fontSize = 12.sp
                                 )
                             }
                         }
@@ -517,7 +670,7 @@ internal fun TubeVideoPlayerOverlay(
                             color = Color.White,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
 
@@ -527,13 +680,13 @@ internal fun TubeVideoPlayerOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectVideo(item) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(146.dp)
+                                    .width(152.dp)
                                     .aspectRatio(16f / 9f)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFF1A1C22))
@@ -550,7 +703,7 @@ internal fun TubeVideoPlayerOverlay(
                                             .align(Alignment.BottomEnd)
                                             .padding(5.dp)
                                             .clip(RoundedCornerShape(5.dp))
-                                            .background(Color.Black.copy(alpha = 0.78f))
+                                            .background(Color.Black.copy(alpha = 0.80f))
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     ) {
                                         Text(item.durationLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
@@ -583,7 +736,7 @@ internal fun TubeVideoPlayerOverlay(
             }
         }
 
-        // Glass sheets for Speed, Quality, Settings, Info, and More Videos
+        // Glass dialogs & drawers
         if (showSpeedMenu) {
             TubeGlassOptionDialog(
                 title = "Playback speed",
@@ -607,7 +760,7 @@ internal fun TubeVideoPlayerOverlay(
                 onSelect = { idx ->
                     val label = qualityLabels[idx]
                     val target = if (label.startsWith("Auto") && !playback?.hlsUrl.isNullOrBlank()) {
-                        TubeQualityStream("Auto", 1080, playback!!.hlsUrl!!, MimeTypes.APPLICATION_M3U8, isHls = true, isMuxed = true)
+                        TubeQualityStream("Auto", 1080, playback!!.hlsUrl!!, MimeTypes.APPLICATION_M3U8, playback.clientUserAgent, isHls = true, isMuxed = true)
                     } else {
                         streams.firstOrNull { it.qualityLabel == label }
                     }
@@ -650,6 +803,13 @@ internal fun TubeVideoPlayerOverlay(
                 onDismiss = { showInfoSheet = false }
             )
         }
+        if (showCommentsSheet) {
+            TubeCommentsBottomSheet(
+                comments = comments,
+                isLoading = isLoadingComments,
+                onDismiss = { showCommentsSheet = false }
+            )
+        }
         AnimatedVisibility(
             visible = showMoreVideosSheet,
             enter = slideInVertically { it } + fadeIn(),
@@ -664,6 +824,91 @@ internal fun TubeVideoPlayerOverlay(
                 },
                 onDismiss = { showMoreVideosSheet = false }
             )
+        }
+    }
+}
+
+@Composable
+internal fun TubeCommentsBottomSheet(
+    comments: List<TubeCommentItem>,
+    isLoading: Boolean,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 260.dp, max = 520.dp)
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(Color(0xF614161B))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .navigationBarsPadding()
+                .clickable(enabled = false) {}
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Comments", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(22.dp).clickable(onClick = onDismiss))
+            }
+            when {
+                isLoading && comments.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = TubeRed, strokeWidth = 2.5.dp)
+                    }
+                }
+                comments.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                        Text("No comments available for this video.", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+                    }
+                }
+                else -> {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(comments, key = { it.author + it.text.take(24) }) { c ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF252932)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!c.avatarUrl.isNullOrBlank()) {
+                                        AsyncImage(model = c.avatarUrl, contentDescription = c.author, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Text(c.author.take(1).uppercase(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = listOfNotNull(c.author, c.timeLabel.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        fontSize = 11.5.sp
+                                    )
+                                    Text(c.text, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
+                                    if (c.likeLabel.isNotBlank()) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Icon(Icons.Outlined.ThumbUp, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(13.dp))
+                                            Text(c.likeLabel, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -684,9 +929,7 @@ private fun TubePlayerSurfaceBox(
                 modifier = Modifier.fillMaxSize()
             )
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.56f)),
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.56f)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -780,15 +1023,14 @@ private fun TubeMeeTubeHudOverlay(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Black.copy(alpha = 0.62f),
-                            0.35f to Color.Black.copy(alpha = 0.20f),
-                            0.70f to Color.Black.copy(alpha = 0.26f),
+                            0.35f to Color.Black.copy(alpha = 0.16f),
+                            0.70f to Color.Black.copy(alpha = 0.22f),
                             1.0f to Color.Black.copy(alpha = 0.72f)
                         )
                     )
                 )
         ) {
             if (isLocked) {
-                // Only show unlock glass pill when locked
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
@@ -803,7 +1045,6 @@ private fun TubeMeeTubeHudOverlay(
                     Icon(Icons.Outlined.Lock, contentDescription = "Unlock", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             } else {
-                // TOP ROW: Collapse chevron, Headphones, Title, Cast, CC, Settings
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -813,13 +1054,7 @@ private fun TubeMeeTubeHudOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GlassCircleControl(Icons.Outlined.KeyboardArrowDown, "Collapse", onCollapse, sizeDp = if (isFullscreen) 42 else 34)
-                    GlassCircleControl(
-                        icon = Icons.Outlined.Headphones,
-                        description = "Audio-only mode",
-                        onClick = onToggleAudioOnly,
-                        sizeDp = if (isFullscreen) 42 else 34,
-                        highlighted = audioOnlyMode
-                    )
+                    GlassCircleControl(Icons.Outlined.Headphones, "Audio-only mode", onToggleAudioOnly, sizeDp = if (isFullscreen) 42 else 34, highlighted = audioOnlyMode)
                     Text(
                         text = video.title,
                         color = Color.White,
@@ -830,17 +1065,10 @@ private fun TubeMeeTubeHudOverlay(
                         modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                     )
                     GlassCircleControl(Icons.Outlined.Cast, "Cast", onCast, sizeDp = if (isFullscreen) 42 else 34)
-                    GlassCircleControl(
-                        icon = Icons.Outlined.ClosedCaption,
-                        description = "Captions",
-                        onClick = onToggleCaptions,
-                        sizeDp = if (isFullscreen) 42 else 34,
-                        highlighted = captionsEnabled
-                    )
+                    GlassCircleControl(Icons.Outlined.ClosedCaption, "Captions", onToggleCaptions, sizeDp = if (isFullscreen) 42 else 34, highlighted = captionsEnabled)
                     GlassCircleControl(Icons.Outlined.Settings, "Settings", onOpenSettings, sizeDp = if (isFullscreen) 42 else 34)
                 }
 
-                // LEFT LOCK BUTTON (fullscreen matches screenshot)
                 if (isFullscreen) {
                     Box(
                         modifier = Modifier
@@ -857,7 +1085,6 @@ private fun TubeMeeTubeHudOverlay(
                     }
                 }
 
-                // CENTER CONTROLS: Prev, Play/Pause, Next (or Error/Loading)
                 Box(modifier = Modifier.align(Alignment.Center)) {
                     when {
                         errorMessage != null -> {
@@ -866,7 +1093,7 @@ private fun TubeMeeTubeHudOverlay(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .background(Color.Black.copy(alpha = 0.78f))
                                     .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
                                     .padding(horizontal = 18.dp, vertical = 12.dp)
                             ) {
@@ -883,11 +1110,7 @@ private fun TubeMeeTubeHudOverlay(
                             }
                         }
                         isBuffering -> {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(46.dp)
-                            )
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
                         }
                         else -> {
                             Row(
@@ -917,7 +1140,6 @@ private fun TubeMeeTubeHudOverlay(
                     }
                 }
 
-                // Double-tap seek pill
                 if (seekFeedbackText != null) {
                     Box(
                         modifier = Modifier
@@ -932,12 +1154,11 @@ private fun TubeMeeTubeHudOverlay(
                     }
                 }
 
-                // BOTTOM CONTROLS: Time pill, Speed pill, Quality pill, Expand, Red Scrubber, Action Bar (fullscreen)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = if (isFullscreen) 18.dp else 10.dp, vertical = if (isFullscreen) 10.dp else 6.dp),
+                        .padding(horizontal = if (isFullscreen) 18.dp else 10.dp, vertical = if (isFullscreen) 10.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 4.dp else 2.dp)
                 ) {
                     Row(
@@ -945,7 +1166,6 @@ private fun TubeMeeTubeHudOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Time glass pill
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -953,17 +1173,9 @@ private fun TubeMeeTubeHudOverlay(
                                 .border(1.dp, GlassControlBorder, CircleShape)
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
-                            Text(
-                                text = "${formatTime(positionMs)} / ${formatTime(durationMs)}",
-                                color = Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Text("${formatTime(positionMs)} / ${formatTime(durationMs)}", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             GlassPillChip(label = formatSpeedLabel(playbackSpeed), onClick = onSpeedClick)
                             GlassPillChip(label = selectedQualityLabel.substringBefore(" "), onClick = onQualityClick)
                             GlassCircleControl(
@@ -975,7 +1187,6 @@ private fun TubeMeeTubeHudOverlay(
                         }
                     }
 
-                    // Smooth YouTube-red seekbar
                     Slider(
                         value = sliderPosition,
                         onValueChange = onScrubChange,
@@ -985,68 +1196,31 @@ private fun TubeMeeTubeHudOverlay(
                             activeTrackColor = TubeRed,
                             inactiveTrackColor = Color.White.copy(alpha = 0.28f)
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
+                        modifier = Modifier.fillMaxWidth().height(24.dp)
                     )
 
                     if (isFullscreen) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding(),
+                            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // Bottom-left glass action capsule matching screenshot
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(GlassControlBg)
                                     .border(1.dp, GlassControlBorder, CircleShape)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (isLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-                                    contentDescription = "Like",
-                                    tint = if (isLiked) TubeRed else Color.White,
-                                    modifier = Modifier.size(19.dp).clickable(onClick = onToggleLike)
-                                )
-                                Icon(
-                                    imageVector = if (isDisliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
-                                    contentDescription = "Dislike",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp).clickable(onClick = onToggleDislike)
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = "Info & comments",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp).clickable(onClick = onCommentClick)
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.Download,
-                                    contentDescription = "Download",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp).clickable(onClick = onDownloadClick)
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = "Share",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp).clickable(onClick = onShareClick)
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = "Summary",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp).clickable(onClick = onSparkleClick)
-                                )
+                                Icon(if (isLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp, "Like", tint = if (isLiked) TubeRed else Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onToggleLike))
+                                Icon(if (isDisliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown, "Dislike", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onToggleDislike))
+                                Icon(Icons.Outlined.ChatBubbleOutline, "Comments", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onCommentClick))
+                                Icon(Icons.Outlined.Download, "Download", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onDownloadClick))
+                                Icon(Icons.Outlined.Share, "Share", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onShareClick))
+                                Icon(Icons.Outlined.AutoAwesome, "Summary", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onSparkleClick))
                             }
-
-                            // Bottom-right "^ More videos" toggle matching screenshot
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -1070,7 +1244,7 @@ private fun TubeMeeTubeHudOverlay(
 
 @Composable
 private fun GlassCircleControl(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     description: String,
     onClick: () -> Unit,
     sizeDp: Int = 38,
@@ -1104,22 +1278,24 @@ private fun GlassPillChip(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WatchActionChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun WatchPillActionButton(
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     tint: Color = Color.White
 ) {
-    Column(
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
+            .background(Color(0xFF1A1C22))
+            .border(0.75.dp, Color.White.copy(alpha = 0.12f), CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
-        Text(label, color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, maxLines = 1)
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(17.dp))
+        Text(label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -1131,17 +1307,14 @@ private fun TubeGlassOptionDialog(
     onDismiss: () -> Unit
 ) {
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(onClick = onDismiss),
+        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .width(268.dp)
+                .width(276.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xEE181B21))
+                .background(Color(0xF2181B21))
                 .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
                 .clickable(enabled = false) {}
                 .padding(14.dp),
@@ -1153,7 +1326,7 @@ private fun TubeGlassOptionDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) TubeRed.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                        .background(if (selected) TubeRed.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
                         .border(1.dp, if (selected) TubeRed.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(12.dp))
                         .clickable { onSelect(idx) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1161,9 +1334,7 @@ private fun TubeGlassOptionDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(label, color = Color.White, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                    if (selected) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(TubeRed))
-                    }
+                    if (selected) Box(Modifier.size(8.dp).clip(CircleShape).background(TubeRed))
                 }
             }
         }
@@ -1179,17 +1350,14 @@ private fun TubeInfoBottomSheet(
     onDismiss: () -> Unit
 ) {
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
-            .clickable(onClick = onDismiss),
+        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.56f)).clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(Color(0xF514161B))
+                .background(Color(0xF614161B))
                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .navigationBarsPadding()
                 .clickable(enabled = false) {}
@@ -1197,12 +1365,12 @@ private fun TubeInfoBottomSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Video details", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Description", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(22.dp).clickable(onClick = onDismiss))
             }
             Text(title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
             Text(listOf(channel, views).filter { it.isNotBlank() }.joinToString(" · "), color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
-            Text(description.take(900), color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp, lineHeight = 18.sp)
+            Text(description.take(1200), color = Color.White.copy(alpha = 0.82f), fontSize = 12.5.sp, lineHeight = 18.sp)
         }
     }
 }
@@ -1227,23 +1395,17 @@ private fun TubeMoreVideosDrawer(
             Text("More videos", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(20.dp).clickable(onClick = onDismiss))
         }
-        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(videos, key = { it.id }) { item ->
                 Column(
-                    modifier = Modifier
-                        .width(176.dp)
-                        .clickable { onSelect(item) },
+                    modifier = Modifier.width(176.dp).clickable { onSelect(item) },
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     AsyncImage(
                         model = item.thumbnailUrl,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF1E2128))
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1E2128))
                     )
                     Text(item.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -1252,12 +1414,12 @@ private fun TubeMoreVideosDrawer(
     }
 }
 
-internal fun createTubeMediaItem(stream: TubeQualityStream): MediaItem {
-    val builder = MediaItem.Builder().setUri(stream.url)
-    if (stream.isHls) {
-        builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+internal fun shareTubeVideo(context: Context, video: TubeVideo) {
+    val share = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${video.id}")
     }
-    return builder.build()
+    runCatching { context.startActivity(Intent.createChooser(share, video.title)) }
 }
 
 internal fun formatSpeedLabel(speed: Float): String =
@@ -1268,11 +1430,8 @@ internal fun formatTime(ms: Long): String {
     val h = totalSec / 3600L
     val m = (totalSec % 3600L) / 60L
     val s = totalSec % 60L
-    return if (h > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
-    } else {
-        String.format(Locale.US, "%d:%02d", m, s)
-    }
+    return if (h > 0L) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%d:%02d", m, s)
 }
 
 private tailrec fun Context.findTubeActivity(): Activity? = when (this) {

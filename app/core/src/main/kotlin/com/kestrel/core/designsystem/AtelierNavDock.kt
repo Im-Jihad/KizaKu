@@ -91,7 +91,9 @@ fun AtelierConfigurableNavBar(
     hidden: Boolean,
     modifier: Modifier = Modifier,
     navBarStyle: NavBarStyleMode = NavBarStyleMode.ADAPTIVE,
-    navBarGlassGlow: Boolean = true
+    navBarGlassGlow: Boolean = true,
+    showSearchOrb: Boolean = false,
+    onSearchOrbClick: (() -> Unit)? = null
 ) {
     val atelier by KestrelAtelierStore.state.collectAsStateWithLifecycle()
     val dock = atelier.canvasDock
@@ -184,6 +186,8 @@ fun AtelierConfigurableNavBar(
                 colorSwatch = settings.colorSwatch,
                 hidden = effectiveHidden,
                 compactMode = navBarStyle == NavBarStyleMode.ALWAYS_COMPACT,
+                showSearchOrb = showSearchOrb,
+                onSearchOrbClick = onSearchOrbClick,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }

@@ -191,10 +191,18 @@ fun AnisuHomeScreen(
     onOpenMenu: (() -> Unit)? = null,
     onOpenIptv: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
-    onOpenSearch: () -> Unit = {}
+    onOpenSearch: () -> Unit = {},
+    onFullscreenOverlayChanged: (Boolean) -> Unit = {}
 ) {
     var expandedCategoryRowKey by remember { mutableStateOf<String?>(null) }
     var activeFranchise by remember { mutableStateOf<FranchiseUniverseSpec?>(null) }
+    val inFullscreenSubscreen = activeFranchise != null || expandedCategoryRowKey != null
+    LaunchedEffect(inFullscreenSubscreen) {
+        onFullscreenOverlayChanged(inFullscreenSubscreen)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onFullscreenOverlayChanged(false) }
+    }
 
     val heroSlice = remember(heroItems) { heroItems.take(8) }
     var activeHeroMedia by remember(heroSlice) { mutableStateOf(heroSlice.firstOrNull()) }
@@ -984,46 +992,21 @@ fun AnisuHomeScreen(
                         )
                     }
 
-                    // Right glass pill: optional YT pill (only after download) + Search + Bell
+                    // Right glass pill: Search + Bell (YT removed from Home — accessible from Downloads / Modules)
                     Row(
                         modifier = Modifier
                             .height(42.dp)
                             .clip(CircleShape)
-                            .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                            .background(Brush.verticalGradient(listOf(Color(0xD81B1D22), Color(0xEB0D0E11))))
                             .border(
-                                1.dp,
-                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.16f))),
+                                0.85.dp,
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))),
                                 CircleShape
                             )
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (tubeInstalled) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFF2B4A).copy(alpha = 0.24f))
-                                    .border(0.75.dp, Color(0xFFFF2B4A).copy(alpha = 0.6f), CircleShape)
-                                    .clickable { KizakuModulesStore.openTube() }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Open Kizaku YouTube",
-                                    tint = Color(0xFFFF4B66),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "YT",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                        }
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
@@ -1063,38 +1046,6 @@ fun AnisuHomeScreen(
                             }
                         }
                     }
-                }
-            }
-
-            // Floating Search orb (matches MeeTube scrolled Home feed)
-            AnimatedVisibility(
-                visible = isHomeScrolledPastHero && !floatingTopBarVisible,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140)),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 18.dp, bottom = 104.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
-                        .border(
-                            1.1.dp,
-                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.16f))),
-                            CircleShape
-                        )
-                        .clickable(onClick = onOpenSearch),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
                 }
             }
 
@@ -1720,47 +1671,20 @@ private fun HeroTopRightControls(
     onOpenNotifications: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tubeInstalled by KizakuModulesStore.isTubeInstalled.collectAsStateWithLifecycle()
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (tubeInstalled) {
-            Row(
-                modifier = Modifier
-                    .height(42.dp)
-                    .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
-                    .border(1.dp, Color(0xFFFF2B4A).copy(alpha = 0.65f), CircleShape)
-                    .clickable { KizakuModulesStore.openTube() }
-                    .padding(horizontal = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Open Kizaku YouTube",
-                    tint = Color(0xFFFF4B66),
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "YT",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-        }
-        // Provider Selector Pill right next to Notification Bell
+        // Provider Selector Pill right next to Notification Bell (YT removed from Home)
         Row(
             modifier = Modifier
                 .height(42.dp)
                 .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                .background(Brush.verticalGradient(listOf(Color(0xD81B1D22), Color(0xEB0D0E11))))
                 .border(
-                    1.dp,
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.16f))),
+                    0.85.dp,
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))),
                     CircleShape
                 )
                 .clickable(onClick = onOpenProviderPicker)

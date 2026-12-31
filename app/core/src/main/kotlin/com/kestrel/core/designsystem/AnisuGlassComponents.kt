@@ -559,7 +559,9 @@ fun AnisuFloatingGlassNavBar(
     colorSwatch: AnisuColorSwatch,
     hidden: Boolean,
     modifier: Modifier = Modifier,
-    compactMode: Boolean = false
+    compactMode: Boolean = false,
+    showSearchOrb: Boolean = false,
+    onSearchOrbClick: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val shouldHide = hidden && navSettings.hideOnScrollDown
@@ -578,10 +580,10 @@ fun AnisuFloatingGlassNavBar(
     )
 
     val barScale = navSettings.barScale.coerceIn(0.75f, 1.35f)
-    val barHeightDp = (66f * barScale).dp
-    val iconSizeDp = (22f * barScale).dp
+    val barHeightDp = (58f * barScale).dp
+    val iconSizeDp = (21f * barScale).dp
     val containerShape = CircleShape
-    val isBigBox = true
+    val isBigBox = false
     val indicatorShape = CircleShape
 
     val containerAlpha = (navSettings.opacityPercent.coerceIn(22, 92) / 100f) * 0.76f
@@ -647,7 +649,7 @@ fun AnisuFloatingGlassNavBar(
         label = "aura_nav_bottom_margin"
     )
 
-    val horizontalInset = if (compactMode) 28.dp else 14.dp
+    val horizontalInset = if (compactMode) 24.dp else 14.dp
     // LocalDensity is multiplied by the App UI Scale, so a plain fillMaxWidth() bar keeps spanning the
     // whole (now wider-in-dp) screen and only its height shrinks. LocalConfiguration still reports the
     // real screen width, so capping to that keeps the bar proportionally scaled with the rest of the UI.
@@ -655,74 +657,75 @@ fun AnisuFloatingGlassNavBar(
         .coerceAtLeast(240f).dp
     Box(
         modifier = modifier
+            .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = horizontalInset, vertical = bottomMarginDp)
-            .graphicsLayer {
-                translationY = translateY.toPx()
-                alpha = barAlpha
-                scaleX = barBounceScale
-                scaleY = barBounceScale
-            }
     ) {
-        // Outer container is intentionally UNCLIPPED so the Big Glass Box sliding lens can
-        // expand smoothly above & below the bar edges during slide/drag just like iOS/Hikari glass!
-        Box(
+        Row(
             modifier = Modifier
-                .then(
-                    if (compactMode) {
-                        Modifier.widthIn(max = (284f * barScale).dp).fillMaxWidth()
-                    } else {
-                        Modifier.widthIn(max = uniformScaleMaxWidth).fillMaxWidth()
-                    }
-                )
-                .height(barHeightDp)
+                .widthIn(max = uniformScaleMaxWidth)
+                .fillMaxWidth()
+                .align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val isHikariStyle = navSettings.hikariIndicatorStyle
-            // Layer 1: Clipped Frosted Glass Pill Background
             Box(
                 modifier = Modifier
-                    .matchParentSize()
-                    .shadow(
-                        elevation = 22.dp,
-                        shape = containerShape,
-                        ambientColor = accentColor.copy(alpha = 0.24f),
-                        spotColor = Color.Black.copy(alpha = 0.72f)
-                    )
-                    .clip(containerShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (isLightTheme) {
-                                listOf(
-                                    Color(0xFFFFFFFF).copy(alpha = 0.82f),
-                                    Color(0xFFF1F5F9).copy(alpha = 0.78f)
-                                )
-                            } else {
-                                listOf(
-                                    Color(0xC2282B31),
-                                    Color(0xD414161B)
-                                )
-                            }
+                    .weight(1f)
+                    .height(barHeightDp)
+                    .graphicsLayer {
+                        translationY = translateY.toPx()
+                        alpha = barAlpha
+                        scaleX = barBounceScale
+                        scaleY = barBounceScale
+                    }
+            ) {
+                val isHikariStyle = navSettings.hikariIndicatorStyle
+                // Layer 1: MeeTube-style sleek dark smoked frosted glass capsule
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .shadow(
+                            elevation = 16.dp,
+                            shape = containerShape,
+                            ambientColor = Color.Black.copy(alpha = 0.55f),
+                            spotColor = Color.Black.copy(alpha = 0.72f)
                         )
-                    )
-                    .border(
-                        width = 1.15.dp,
-                        brush = Brush.verticalGradient(
-                            colors = if (isLightTheme) {
-                                listOf(
-                                    Color(0xFF0F172A).copy(alpha = 0.16f),
-                                    Color(0xFF0F172A).copy(alpha = 0.08f)
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = 0.48f),
-                                    Color.White.copy(alpha = 0.16f),
-                                    Color.White.copy(alpha = 0.32f)
-                                )
-                            }
-                        ),
-                        shape = containerShape
-                    )
-            )
+                        .clip(containerShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = if (isLightTheme) {
+                                    listOf(
+                                        Color(0xF0FFFFFF),
+                                        Color(0xE8EEF2F6)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color(0xD81B1D22),
+                                        Color(0xEB0D0E11)
+                                    )
+                                }
+                            )
+                        )
+                        .border(
+                            width = 0.85.dp,
+                            brush = Brush.verticalGradient(
+                                colors = if (isLightTheme) {
+                                    listOf(
+                                        Color(0xFF0F172A).copy(alpha = 0.14f),
+                                        Color(0xFF0F172A).copy(alpha = 0.06f)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.22f),
+                                        Color.White.copy(alpha = 0.07f),
+                                        Color.White.copy(alpha = 0.12f)
+                                    )
+                                }
+                            ),
+                            shape = containerShape
+                        )
+                )
 
             // Layer 2: Unclipped Gesture Surface + Big Glass Box Sliding Lens + Bouncing Icons
             BoxWithConstraints(
@@ -790,70 +793,54 @@ fun AnisuFloatingGlassNavBar(
                 val pillWidthDp = slotWidth * (visualRight - visualLeft)
                 val expandProgress = lensExpand.value.coerceIn(0f, 1.25f)
 
-                // Big Glass Box Sliding Lens: expands gracefully beyond the bar during slide/drag
-                // with liquid specular glass refraction, crisp luminous rim & soft colored glow!
-                val scaleXFactor = if (isBigBox) 1.0f + 0.22f * expandProgress else 1.0f + 0.08f * expandProgress
-                val scaleYFactor = if (isBigBox) 1.0f + 0.42f * expandProgress else 1.0f + 0.14f * expandProgress
+                // MeeTube-style sleek frosted sliding pill bubble neatly tucked inside the bar
+                val scaleXFactor = 1.0f + 0.06f * expandProgress
+                val scaleYFactor = 1.0f + 0.08f * expandProgress
 
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .zIndex(if (expandProgress > 0.12f) 2f else 0f)
-                        .offset(x = if (isBigBox) pillStartDp + 2.dp else pillStartDp + 8.dp)
-                        .width((if (isBigBox) pillWidthDp - 4.dp else pillWidthDp - 16.dp).coerceAtLeast(36.dp))
-                        .then(
-                            if (isBigBox) Modifier.fillMaxHeight().padding(vertical = 1.dp)
-                            else Modifier.height((36f * barScale).dp)
-                        )
+                        .zIndex(1f)
+                        .offset(x = pillStartDp + 3.dp)
+                        .width((pillWidthDp - 6.dp).coerceAtLeast(36.dp))
+                        .fillMaxHeight()
+                        .padding(vertical = 2.dp)
                         .graphicsLayer {
                             scaleX = scaleXFactor
                             scaleY = scaleYFactor
-                            shadowElevation = (6.dp + (18.dp * expandProgress)).toPx()
                             shape = indicatorShape
                             clip = false
                         }
                         .clip(indicatorShape)
-                        // Frosted liquid glass sliding capsule bubble (matches reference video & image)
                         .background(
                             Brush.verticalGradient(
                                 colorStops = if (isLightTheme) {
                                     arrayOf(
-                                        0.0f to Color.Black.copy(alpha = 0.09f + 0.05f * expandProgress),
-                                        1.0f to Color.Black.copy(alpha = 0.05f + 0.04f * expandProgress)
+                                        0.0f to Color.Black.copy(alpha = 0.10f),
+                                        1.0f to Color.Black.copy(alpha = 0.06f)
                                     )
                                 } else {
                                     arrayOf(
-                                        0.0f to Color.White.copy(alpha = (0.34f + 0.16f * expandProgress).coerceAtMost(0.55f)),
-                                        0.52f to Color.White.copy(alpha = (0.20f + 0.10f * expandProgress).coerceAtMost(0.36f)),
-                                        1.0f to Color.White.copy(alpha = (0.28f + 0.12f * expandProgress).coerceAtMost(0.45f))
+                                        0.0f to Color.White.copy(alpha = 0.24f + 0.08f * expandProgress),
+                                        0.55f to Color.White.copy(alpha = 0.14f + 0.06f * expandProgress),
+                                        1.0f to Color.White.copy(alpha = 0.18f + 0.06f * expandProgress)
                                     )
                                 }
                             )
                         )
-                        // Crisp glass dome top specular sheen
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = (0.42f + 0.16f * expandProgress).coerceAtMost(0.62f)),
-                                    0.42f to Color.Transparent,
-                                    1.0f to Color.White.copy(alpha = 0.10f * expandProgress)
-                                )
-                            )
-                        )
-                        // Double-tone luminous glass rim matching screenshot & video
                         .border(
-                            width = (1.15f + 0.35f * expandProgress).dp,
+                            width = 0.8.dp,
                             brush = Brush.verticalGradient(
                                 colors = if (isLightTheme) {
                                     listOf(
-                                        Color.Black.copy(alpha = 0.22f),
-                                        Color.Black.copy(alpha = 0.08f)
+                                        Color.Black.copy(alpha = 0.16f),
+                                        Color.Black.copy(alpha = 0.06f)
                                     )
                                 } else {
                                     listOf(
-                                        Color.White.copy(alpha = (0.72f + 0.18f * expandProgress).coerceAtMost(0.95f)),
-                                        Color.White.copy(alpha = 0.26f),
-                                        Color.White.copy(alpha = 0.48f)
+                                        Color.White.copy(alpha = 0.38f + 0.14f * expandProgress),
+                                        Color.White.copy(alpha = 0.10f),
+                                        Color.White.copy(alpha = 0.18f)
                                     )
                                 }
                             ),
@@ -957,6 +944,45 @@ fun AnisuFloatingGlassNavBar(
                             }
                         }
                     }
+                }
+            }
+        }
+            // Side-by-side floating circular Search orb (aligned cleanly beside the bottom capsule bar!)
+            if (showSearchOrb && onSearchOrbClick != null) {
+                Box(
+                    modifier = Modifier
+                        .size(barHeightDp)
+                        .shadow(16.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = if (isLightTheme) {
+                                    listOf(Color(0xF0FFFFFF), Color(0xE8EEF2F6))
+                                } else {
+                                    listOf(Color(0xD81B1D22), Color(0xEB0D0E11))
+                                }
+                            )
+                        )
+                        .border(
+                            width = 0.85.dp,
+                            brush = Brush.verticalGradient(
+                                colors = if (isLightTheme) {
+                                    listOf(Color(0xFF0F172A).copy(alpha = 0.14f), Color(0xFF0F172A).copy(alpha = 0.06f))
+                                } else {
+                                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
+                                }
+                            ),
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = onSearchOrbClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = if (isLightTheme) Color(0xFF0F172A) else Color.White,
+                        modifier = Modifier.size((22f * barScale).dp)
+                    )
                 }
             }
         }

@@ -346,15 +346,15 @@ fun LibraryScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(modAccent.copy(alpha = 0.22f)),
+                                            .size(width = 48.dp, height = 34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFFFF0033)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.PlayArrow,
-                                            contentDescription = null,
-                                            tint = modAccent,
+                                            contentDescription = "YouTube",
+                                            tint = Color.White,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }

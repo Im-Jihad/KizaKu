@@ -203,16 +203,12 @@ private fun KizakuModuleCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(modAccent, modAccent.copy(alpha = 0.65f))
-                            )
-                        ),
+                        .size(width = 54.dp, height = 38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color(0xFFFF0033)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                    Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp))
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(

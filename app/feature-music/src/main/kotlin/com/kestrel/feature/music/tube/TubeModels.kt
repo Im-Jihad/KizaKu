@@ -16,6 +16,18 @@ enum class TubeAppMode {
     MUSIC
 }
 
+enum class TubeSubPage {
+    NONE,
+    SETTINGS,
+    ACCOUNTS,
+    HISTORY,
+    WATCH_LATER,
+    LIKED,
+    SUBSCRIPTIONS,
+    PLAYLISTS,
+    EXPLORE_FEED
+}
+
 @Immutable
 data class TubeCategoryChip(
     val id: String,
@@ -30,9 +42,22 @@ val DefaultTubeCategories = listOf(
     TubeCategoryChip("gaming", "Gaming", "gaming highlights trending"),
     TubeCategoryChip("news", "News", "world news latest"),
     TubeCategoryChip("live", "Live", "live stream now"),
+    TubeCategoryChip("sports", "Sports", "sports highlights latest"),
     TubeCategoryChip("movies", "Movies", "movie trailers official 4k"),
-    TubeCategoryChip("anime", "Anime", "anime moments edits 4k"),
+    TubeCategoryChip("kids", "Kids", "fun kids animation videos"),
+    TubeCategoryChip("hype", "Hype", "viral trending today"),
     TubeCategoryChip("tech", "Tech", "smartphone tech review 4k")
+)
+
+val DefaultTubeMusicChips = listOf(
+    TubeCategoryChip("all", "All", "top songs official music video"),
+    TubeCategoryChip("trending", "Trending", "trending music videos 2026"),
+    TubeCategoryChip("lofi", "Lo-Fi", "lofi hip hop chill beats"),
+    TubeCategoryChip("pop", "Pop", "pop hits official audio"),
+    TubeCategoryChip("hiphop", "Hip-Hop", "hip hop rap hits official"),
+    TubeCategoryChip("bangla", "Bangla", "bangla new song official"),
+    TubeCategoryChip("hindi", "Hindi", "hindi bollywood new song official"),
+    TubeCategoryChip("phonk", "Phonk", "phonk drift music mix")
 )
 
 @Immutable
@@ -56,6 +81,7 @@ data class TubeQualityStream(
     val height: Int,
     val url: String,
     val mimeType: String,
+    val userAgent: String,
     val isHls: Boolean = false,
     val isMuxed: Boolean = true,
     val audioOnly: Boolean = false,
@@ -71,24 +97,44 @@ data class TubeResolvedPlayback(
     val durationSeconds: Long = 0L,
     val viewCountLabel: String = "",
     val description: String = "",
+    val clientUserAgent: String = "",
     val hlsUrl: String? = null,
-    val videoStreams: List<TubeQualityStream> = emptyList(),
-    val audioStream: TubeQualityStream? = null
+    val muxedStreams: List<TubeQualityStream> = emptyList(),
+    val adaptiveVideoStreams: List<TubeQualityStream> = emptyList(),
+    val audioStream: TubeQualityStream? = null,
+    val commentsContinuation: String? = null
 ) {
+    /**
+     * All selectable video quality options (never falls back to audio-only unless no video exists).
+     */
+    val videoStreams: List<TubeQualityStream>
+        get() = (muxedStreams + adaptiveVideoStreams)
+            .distinctBy { it.qualityLabel }
+            .sortedWith(
+                compareByDescending<TubeQualityStream> { it.height }
+                    .thenByDescending { it.isMuxed }
+                    .thenByDescending { it.mimeType.contains("mp4", ignoreCase = true) }
+            )
+
+    val bestVideoStream: TubeQualityStream?
+        get() = hlsUrl?.let {
+            TubeQualityStream(
+                qualityLabel = "Auto",
+                height = 1080,
+                url = it,
+                mimeType = "application/x-mpegURL",
+                userAgent = clientUserAgent,
+                isHls = true,
+                isMuxed = true
+            )
+        }
+            ?: muxedStreams.maxByOrNull { it.height }
+            ?: adaptiveVideoStreams.firstOrNull { it.height in 480..1080 && it.mimeType.contains("mp4", ignoreCase = true) }
+            ?: adaptiveVideoStreams.firstOrNull { it.mimeType.contains("mp4", ignoreCase = true) }
+            ?: adaptiveVideoStreams.firstOrNull()
+
     val bestStream: TubeQualityStream?
-        get() = videoStreams.firstOrNull { it.isMuxed && !it.audioOnly }
-            ?: hlsUrl?.let {
-                TubeQualityStream(
-                    qualityLabel = "Auto",
-                    height = 1080,
-                    url = it,
-                    mimeType = "application/x-mpegURL",
-                    isHls = true,
-                    isMuxed = true
-                )
-            }
-            ?: videoStreams.firstOrNull()
-            ?: audioStream
+        get() = bestVideoStream ?: audioStream
 }
 
 @Immutable

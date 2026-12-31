@@ -14,7 +14,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.platform.LocalContext
 import com.kestrel.core.preferences.KizakuModulesStore
 import com.kestrel.feature.music.tube.KizakuTubeScreen
-import com.kestrel.feature.music.ui.AuraMusicScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1213,15 +1212,6 @@ fun KestrelAppShell(
                 onOpenKizakuDownloads = {
                     KizakuModulesStore.closeTube()
                     navigateToTopTab(KestrelRoute.Library.route)
-                },
-                musicModeContent = { onBackToVideo ->
-                    AuraMusicScreen(
-                        activeProfile = activeProfile,
-                        settings = customize.anisuRedesign,
-                        onClose = onBackToVideo,
-                        onOpenStudioEqualizer = { showStudioEqualizerModal = true },
-                        modifier = Modifier.fillMaxSize()
-                    )
                 },
                 modifier = Modifier.fillMaxSize()
             )

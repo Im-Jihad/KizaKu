@@ -263,6 +263,7 @@ fun KestrelAnisuShellHost(
     var showingNotifications by rememberSaveable { mutableStateOf(false) }
     var showingMusicOverlay by rememberSaveable { mutableStateOf(false) }
     var showingDrawer by remember { mutableStateOf(false) }
+    var homeInFullscreenSubscreen by remember { mutableStateOf(false) }
     var drawerCategory by rememberSaveable { mutableStateOf(DiscoverCategory.MOVIES) }
     var drawerQuery by rememberSaveable { mutableStateOf("") }
     var profileInitialOverlay by remember { mutableStateOf<ProfileLibraryOverlay?>(null) }
@@ -393,7 +394,8 @@ fun KestrelAnisuShellHost(
                 onOpenMenu = { showingDrawer = true },
                 onOpenIptv = onOpenIptv,
                 onOpenDownloads = onOpenDownloads,
-                onOpenSearch = { selectedTabName = AtelierNavTabId.SEARCH.name }
+                onOpenSearch = { selectedTabName = AtelierNavTabId.SEARCH.name },
+                onFullscreenOverlayChanged = { homeInFullscreenSubscreen = it }
             )
         }
     }
@@ -639,7 +641,8 @@ fun KestrelAnisuShellHost(
                 }
             }
 
-            // Configurable Aura Glass / Dynamic Capsule / Edge Dock Bottom Navigation Bar
+            // Configurable Aura Glass / MeeTube Liquid Capsule Bottom Navigation Bar
+            // Hidden completely inside Franchises / Category Grids (no bottom bar!)
             AtelierConfigurableNavBar(
                 selectedTab = selectedTab,
                 onSelectTab = { tapped ->
@@ -652,10 +655,12 @@ fun KestrelAnisuShellHost(
                     }
                 },
                 settings = settings,
-                hidden = scrollState.isNavHidden || showingNotifications || showingMusicOverlay || showingDrawer,
+                hidden = homeInFullscreenSubscreen || scrollState.isNavHidden || showingNotifications || showingMusicOverlay || showingDrawer,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 navBarStyle = navBarStyle,
-                navBarGlassGlow = navBarGlassGlow
+                navBarGlassGlow = navBarGlassGlow,
+                showSearchOrb = selectedTab == AtelierNavTabId.HOME && !homeInFullscreenSubscreen && !showingNotifications && !showingMusicOverlay && !showingDrawer,
+                onSearchOrbClick = { selectedTabName = AtelierNavTabId.SEARCH.name }
             )
         }
 
