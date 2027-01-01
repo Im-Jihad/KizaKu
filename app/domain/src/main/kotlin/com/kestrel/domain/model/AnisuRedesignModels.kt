@@ -170,7 +170,13 @@ val DefaultAnisuHomeRows: List<HomeRowConfig> = listOf(
     HomeRowConfig("genre_hindi_movies", "Hindi & Bollywood Movies", false, query = "Hindi movies", source = "tmdb", mediaKind = "movie"),
     HomeRowConfig("genre_japanese_cinema", "Japanese Cinema", false, query = "Japanese movies", source = "tmdb", mediaKind = "movie"),
     HomeRowConfig("genre_history_war", "History & War Epics", false, query = "War", source = "tmdb", mediaKind = "movie"),
-    HomeRowConfig("genre_music_anime", "Music & Idol Anime", false, query = "Music", source = "anilist", mediaKind = "anime")
+    HomeRowConfig("genre_music_anime", "Music & Idol Anime", false, query = "Music", source = "anilist", mediaKind = "anime"),
+    HomeRowConfig("genre_ecchi_anime", "Ecchi Anime", false, query = "Ecchi", source = "anilist", mediaKind = "anime"),
+    HomeRowConfig("genre_mecha_anime", "Mecha Anime", false, query = "Mecha", source = "anilist", mediaKind = "anime"),
+    HomeRowConfig("genre_mahou_shoujo_anime", "Mahou Shoujo Anime", false, query = "Mahou Shoujo", source = "anilist", mediaKind = "anime"),
+    HomeRowConfig("genre_family_movies", "Family Movies", false, query = "Family", source = "tmdb", mediaKind = "movie"),
+    HomeRowConfig("genre_western_movies", "Western Movies", false, query = "Western", source = "tmdb", mediaKind = "movie"),
+    HomeRowConfig("genre_history_movies", "Historical Movies", false, query = "History", source = "tmdb", mediaKind = "movie")
 )
 
 /** Merges any newly introduced default genre rows onto an existing saved list without losing user order or custom rows. */

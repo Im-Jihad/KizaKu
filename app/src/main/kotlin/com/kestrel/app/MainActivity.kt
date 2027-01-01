@@ -39,6 +39,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
+import com.kestrel.app.onboarding.KizakuOnboardingScreen
 import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
 import com.kestrel.app.ui.JoinTelegramDialog
 import com.kestrel.app.ui.KIZAKU_TELEGRAM_URL
@@ -53,6 +54,7 @@ import com.kestrel.core.designsystem.liquidGlassTokensFor
 import com.kestrel.core.designsystem.rememberIsTvLayout
 import com.kestrel.core.diag.KestrelCrashAndLogcatManager
 import com.kestrel.core.network.KestrelNetShieldRuntime
+import com.kestrel.core.preferences.AppUiStylePrefsStore
 import com.kestrel.core.preferences.KestrelAtelierStore
 import com.kestrel.core.preferences.KestrelPlayerPipRuntime
 import com.kestrel.core.preferences.KestrelStudioConfigStore
@@ -62,6 +64,7 @@ import com.kestrel.core.ui.KestrelLiveEffectsOverlay
 import com.kestrel.core.ui.resolveKestrelChromaTokens
 import com.kestrel.data.notifications.KestrelNotificationHelper
 import com.kestrel.data.preferences.AppPreferences
+import com.kestrel.domain.model.BuiltInCatalogBridge
 import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.repository.ExtensionRepository
@@ -115,8 +118,9 @@ class MainActivity : com.hikari.app.MainActivity() {
             ).show()
         }
 
-        // Hydrate System & Surface Studio config immediately, sync NetShield runtime off the main thread.
+        // Hydrate System & Surface Studio config + UI style immediately, sync NetShield runtime off the main thread.
         KestrelSystemDeckStore.initialize(applicationContext)
+        AppUiStylePrefsStore.initialize(applicationContext)
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { KestrelNetShieldRuntime.syncFromStore() }
         }
@@ -142,6 +146,7 @@ class MainActivity : com.hikari.app.MainActivity() {
 
         val initialAppearance = appPreferences.getCachedAppearanceSettings()
         val initialCustomize = appPreferences.getCachedCustomizeSettings()
+        BuiltInCatalogBridge.updateRows(initialCustomize.anisuRedesign.homeRows)
         deepLinkTargetState.value = intent?.getStringExtra(KestrelNotificationHelper.EXTRA_NAV_TARGET)
         handleAuthDeepLink(intent)
         handleInstallDeepLink(intent)
@@ -183,8 +188,10 @@ class MainActivity : com.hikari.app.MainActivity() {
                 kestrelTypographyFor(appearance.tvAppFont)
             }
 
-            LaunchedEffect(themeColors.isLightTheme) {
-                if (themeColors.isLightTheme) {
+            var onboardingLightBars by remember { mutableStateOf<Boolean?>(null) }
+            LaunchedEffect(themeColors.isLightTheme, onboardingLightBars) {
+                val useLightBars = onboardingLightBars ?: themeColors.isLightTheme
+                if (useLightBars) {
                     enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
                         navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -250,6 +257,15 @@ class MainActivity : com.hikari.app.MainActivity() {
             ) {
                 CompositionLocalProvider(LocalDensity provides scaledDensity) {
                     val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
+                    val onboardingCompleted by appPreferences.onboardingCompleted.collectAsState(initial = true)
+                    var onboardingHoldingOverlay by remember { mutableStateOf(false) }
+                    LaunchedEffect(onboardingCompleted) {
+                        if (!onboardingCompleted) onboardingHoldingOverlay = true
+                    }
+                    val showingOnboarding = !onboardingCompleted || onboardingHoldingOverlay
+                    LaunchedEffect(showingOnboarding) {
+                        if (!showingOnboarding) onboardingLightBars = null
+                    }
                     val telegramDontShow by appPreferences.telegramPopupDontShowAgain.collectAsState(initial = true)
                     val telegramLastShownVersion by appPreferences.telegramPopupLastShownVersion.collectAsState(
                         initial = BuildConfig.VERSION_CODE
@@ -257,8 +273,8 @@ class MainActivity : com.hikari.app.MainActivity() {
                     var telegramDismissedThisSession by remember { mutableStateOf(false) }
                     val scope = rememberCoroutineScope()
 
-                    LaunchedEffect(disclaimerAccepted, isTvLayout) {
-                        if (disclaimerAccepted && !isTvLayout && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    LaunchedEffect(disclaimerAccepted, showingOnboarding, isTvLayout) {
+                        if (!showingOnboarding && disclaimerAccepted && !isTvLayout && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             val granted = ContextCompat.checkSelfPermission(
                                 this@MainActivity,
                                 Manifest.permission.POST_NOTIFICATIONS
@@ -281,7 +297,19 @@ class MainActivity : com.hikari.app.MainActivity() {
                             } else {
                                 KizakuHomeSkeleton()
                             }
-                            if (!disclaimerAccepted) {
+                            if (showingOnboarding) {
+                                KizakuOnboardingScreen(
+                                    appPreferences = appPreferences,
+                                    extensionRepository = extensionRepository.get(),
+                                    onLightSystemBarsChanged = { isLight ->
+                                        onboardingLightBars = isLight
+                                    },
+                                    onCompleted = {
+                                        onboardingLightBars = null
+                                        onboardingHoldingOverlay = false
+                                    }
+                                )
+                            } else if (!disclaimerAccepted) {
                                 FirstLaunchDisclaimerDialog(
                                     onAccept = {
                                         scope.launch { appPreferences.acceptDisclaimer() }

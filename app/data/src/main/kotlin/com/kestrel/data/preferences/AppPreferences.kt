@@ -82,6 +82,7 @@ class AppPreferences @Inject constructor(
 
     private object Keys {
         val DISCLAIMER_ACCEPTED = booleanPreferencesKey("disclaimer_accepted")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed_v1")
         val TELEGRAM_POPUP_DONT_SHOW = booleanPreferencesKey("telegram_popup_dont_show_again")
         val TELEGRAM_POPUP_LAST_VERSION = intPreferencesKey("telegram_popup_last_shown_version")
         val DEFAULT_SPEED = floatPreferencesKey("default_playback_speed")
@@ -112,6 +113,10 @@ class AppPreferences @Inject constructor(
 
     val disclaimerAccepted: Flow<Boolean> = context.kestrelDataStore.data
         .map { prefs -> prefs[Keys.DISCLAIMER_ACCEPTED] ?: false }
+        .distinctUntilChanged()
+
+    val onboardingCompleted: Flow<Boolean> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.ONBOARDING_COMPLETED] ?: false }
         .distinctUntilChanged()
 
     val telegramPopupDontShowAgain: Flow<Boolean> = context.kestrelDataStore.data
@@ -335,6 +340,13 @@ class AppPreferences @Inject constructor(
         }
     }
 
+    suspend fun completeOnboarding() {
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_COMPLETED] = true
+            prefs[Keys.DISCLAIMER_ACCEPTED] = true
+        }
+    }
+
     suspend fun markTelegramPopupShown(versionCode: Int, dontShowAgain: Boolean) {
         context.kestrelDataStore.edit { prefs ->
             prefs[Keys.TELEGRAM_POPUP_LAST_VERSION] = versionCode
@@ -347,6 +359,7 @@ class AppPreferences @Inject constructor(
     override suspend fun resetDisclaimer() {
         context.kestrelDataStore.edit { prefs ->
             prefs[Keys.DISCLAIMER_ACCEPTED] = false
+            prefs[Keys.ONBOARDING_COMPLETED] = false
         }
     }
 
