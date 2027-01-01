@@ -72,6 +72,18 @@ object KestrelFastPlaybackHelper {
         }
     )
 
+    /**
+     * In-memory OkHttp [Request.tag] marking player media requests so we NEVER leak a private
+     * wire header like `X-Kestrel-Media-Stream: 1` to streaming CDNs / Cloudflare Workers.
+     */
+    object MediaStreamMarker
+
+    /**
+     * In-memory OkHttp [Request.tag] marking initial CloudStream `CS3IPlayer`-parity requests:
+     * skip header-mutation probing and hostStrategyCache so plugins receive exact upstream headers.
+     */
+    object Cs3CleanPlaybackMarker
+
     private val sharedMediaDispatcher = Dispatcher().apply {
         maxRequests = 48
         maxRequestsPerHost = 12
@@ -80,16 +92,32 @@ object KestrelFastPlaybackHelper {
     private val sharedMediaPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
 
     /**
-     * Forces `Accept-Encoding: identity` on EVERY initial media request so OkHttp never
-     * auto-injects `gzip`, keeping `Content-Length` / `206` ranges intact and eliminating
-     * GzipSource decompression stalls on video segments.
+     * Marks initial media requests with an IN-MEMORY OkHttp tag (never sent on the wire!) and
+     * strips any legacy `X-Kestrel-Media-Stream` header so strict CDNs never reject with 403/404.
+     * Forces `Accept-Encoding: identity` so `Content-Length` / `206` ranges stay intact.
      */
     private val mediaIdentityEncodingInterceptor = Interceptor { chain ->
         val req = chain.request().newBuilder()
+            .removeHeader(HEADER_MEDIA_STREAM)
             .header("Accept-Encoding", "identity")
-            .header(HEADER_MEDIA_STREAM, "1")
+            .tag(MediaStreamMarker::class.java, MediaStreamMarker)
             .build()
         chain.proceed(req)
+    }
+
+    /**
+     * Resolves CloudStream's live `app.baseClient` (matching `CS3IPlayer.kt:919`) so cookies,
+     * SSL settings, and plugin interceptors set inside `.cs3` extensions apply directly during
+     * playback. Falls back cleanly to KizaKu's injected [baseClient].
+     */
+    private fun resolveEffectiveBaseClient(baseClient: OkHttpClient, isCloudStream: Boolean): OkHttpClient {
+        if (!isCloudStream) return baseClient
+        return runCatching {
+            val cls = Class.forName("com.lagradost.cloudstream3.MainActivityKt")
+            val reqObj = cls.getMethod("getApp").invoke(null) ?: return baseClient
+            val client = reqObj.javaClass.getMethod("getBaseClient").invoke(reqObj) as? OkHttpClient
+            client ?: baseClient
+        }.getOrDefault(baseClient)
     }
 
     /**
@@ -152,8 +180,9 @@ object KestrelFastPlaybackHelper {
         } catch (io: IOException) {
             if (chain.call().isCanceled() || !isRetryableStreamReset(io)) throw io
             val retryReq = req.newBuilder()
+                .removeHeader(HEADER_MEDIA_STREAM)
                 .header("Accept-Encoding", "identity")
-                .header(HEADER_MEDIA_STREAM, "1")
+                .tag(MediaStreamMarker::class.java, MediaStreamMarker)
                 .build()
             val retryCall = http1Client.newCall(retryReq)
             if (chain.call().isCanceled()) {
@@ -257,9 +286,35 @@ object KestrelFastPlaybackHelper {
     fun createDataSourceFactoryForSource(
         baseClient: OkHttpClient,
         source: StreamSource,
-        stripRefererAndOrigin: Boolean = false
+        stripRefererAndOrigin: Boolean = false,
+        useCleanCs3PassThrough: Boolean = false
     ): OkHttpDataSource.Factory {
-        val playerClient = buildResilientPlayerHttpClient(baseClient, source.id, source.url)
+        val isCs3 = source.providerId.startsWith("cs3:", ignoreCase = true) ||
+            source.providerId.contains("cloudstream", ignoreCase = true)
+        val effectiveBase = resolveEffectiveBaseClient(baseClient, isCs3)
+        val pluginInterceptor = VideoInterceptorRegistry.find(source.id, source.url)
+        val rawPlayerClient = if (isCs3 && effectiveBase !== baseClient) {
+            val baseBuilt = buildBaseStreamingClient(effectiveBase, listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            if (pluginInterceptor != null) VideoInterceptorRegistry.wrapWithInterceptor(baseBuilt, pluginInterceptor) else baseBuilt
+        } else {
+            buildResilientPlayerHttpClient(effectiveBase, source.id, source.url)
+        }
+        val playerClient = if (useCleanCs3PassThrough && isCs3) {
+            // Exact CloudStream CS3IPlayer parity: tag request so DisguisedHlsMediaInterceptor
+            // leaves plugin Referer/Origin/User-Agent untouched & skips hostStrategyCache.
+            rawPlayerClient.newBuilder()
+                .addInterceptor { chain ->
+                    chain.proceed(
+                        chain.request().newBuilder()
+                            .removeHeader(HEADER_MEDIA_STREAM)
+                            .tag(DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker::class.java, DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker)
+                            .build()
+                    )
+                }
+                .build()
+        } else {
+            rawPlayerClient
+        }
         val rawHeaders = KestrelHeaderSanitizer.sanitizeMap(source.headers).apply {
             if (!stripRefererAndOrigin) {
                 source.referer?.takeIf { it.isNotBlank() }?.let { ref ->
@@ -461,18 +516,23 @@ object KestrelFastPlaybackHelper {
             val httpDs = createDataSourceFactoryForSource(
                 baseClient = baseClient,
                 source = patchedSource,
-                stripRefererAndOrigin = (forceFallbackMode == 3 || forceFallbackMode == 4)
+                stripRefererAndOrigin = (forceFallbackMode == 3 || forceFallbackMode == 4),
+                useCleanCs3PassThrough = (forceFallbackMode == 0)
             )
             val dataSourceFactory = DefaultDataSource.Factory(context, httpDs)
             when {
-                mimeType == MimeTypes.APPLICATION_M3U8 -> HlsMediaSource.Factory(httpDs)
+                forceFallbackMode == 1 -> HlsMediaSource.Factory(httpDs)
                     .setExtractorFactory(hlsExtractorFactory)
                     .setAllowChunklessPreparation(allowChunklessPreparation)
                     .setLoadErrorHandlingPolicy(errorPolicy)
                     .createMediaSource(mediaItem)
-                mimeType == MimeTypes.APPLICATION_MPD -> DashMediaSource.Factory(httpDs)
-                    .setLoadErrorHandlingPolicy(errorPolicy)
-                    .createMediaSource(mediaItem)
+                mimeType == MimeTypes.APPLICATION_M3U8 || mimeType == MimeTypes.APPLICATION_MPD ->
+                    // Match official CloudStream CS3IPlayer.kt:1437/1503: route HLS/DASH through
+                    // DefaultMediaSourceFactory with explicit MimeType so container sniffing and
+                    // redirects behave identically to CloudStream.
+                    DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                        .setLoadErrorHandlingPolicy(errorPolicy)
+                        .createMediaSource(mediaItem)
                 forceFallbackMode == 2 ||
                     mimeType == MimeTypes.VIDEO_MP4 ||
                     mimeType == MimeTypes.VIDEO_MATROSKA ||

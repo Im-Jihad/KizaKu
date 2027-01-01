@@ -164,12 +164,8 @@ object HikariEmbedAndFallbackResolver {
         }
 
         if (HOTLINK_HOSTS.none { host.contains(it) }) {
-            val q = url.substringAfter('?', "").lowercase(Locale.US)
-            val signed = q.contains("auth_key") || q.contains("expire") ||
-                q.contains("signature") || q.contains("token")
-            if (signed && headers.keys.none { it.equals("Referer", true) }) {
-                headers["Referer"] = "https://${apexOf(host)}"
-            }
+            // Match official CloudStream CS3IPlayer.kt: NEVER invent a fake Referer for generic
+            // signed CDN / Worker URLs when the plugin deliberately left `link.referer` blank.
             if (headers.keys.none { it.equals("User-Agent", true) }) {
                 headers["User-Agent"] = KestrelHeaderSanitizer.CHROME_DESKTOP_UA
             }

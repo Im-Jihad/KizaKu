@@ -32,6 +32,9 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object DisguisedHlsMediaInterceptor : Interceptor {
 
+    /** In-memory OkHttp [Request.tag] used by CS3 exact pass-through mode (zero wire header leak). */
+    object Cs3CleanPlaybackMarker
+
     private enum class HeaderStrategy {
         ORIGINAL,
         NO_ORIGIN,
@@ -104,12 +107,18 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val rawIncoming = chain.request()
         val isPluginOwned = VideoInterceptorRegistry.isPluginOwnedRequest(rawIncoming)
-        val strippedReq = VideoInterceptorRegistry.stripInternalHeader(rawIncoming)
+        val isCs3CleanPassThrough = rawIncoming.tag(Cs3CleanPlaybackMarker::class.java) != null
+        val hadWireMediaFlag = rawIncoming.header(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM) == "1"
+        val strippedReq = VideoInterceptorRegistry.stripInternalHeader(rawIncoming).let { req ->
+            // ALWAYS strip the internal X-Kestrel-Media-Stream header before sending on the wire!
+            if (req.header(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM) != null) {
+                req.newBuilder().removeHeader(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM).build()
+            } else {
+                req
+            }
+        }
         if (isPluginOwned) {
-            val cleanPluginReq = strippedReq.newBuilder()
-                .removeHeader(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM)
-                .build()
-            return chain.proceed(cleanPluginReq)
+            return chain.proceed(strippedReq)
         }
 
         val urlStrRaw = strippedReq.url.toString()
@@ -123,7 +132,8 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         }
 
         val isGet = strippedReq.method.equals("GET", ignoreCase = true)
-        val isExplicitMediaRequest = strippedReq.header(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM) == "1"
+        val isExplicitMediaRequest = hadWireMediaFlag || isCs3CleanPassThrough ||
+            rawIncoming.tag(Any::class.java)?.javaClass?.simpleName == "MediaStreamMarker"
         val hasRange = strippedReq.header("Range") != null
         val isRealMediaExt = MEDIA_PATH_HINT.containsMatchIn(urlStrRaw)
 
@@ -152,8 +162,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         val cacheKey = strategyCacheKey(hostLower, originalReq)
         val isMultiTenantCdn = KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(hostLower)
 
-        val cachedStrategy = if (canProbeHeaders && !isStrictSigned) hostStrategyCache[cacheKey] else null
+        val cachedStrategy = if (canProbeHeaders && !isStrictSigned && !isCs3CleanPassThrough) hostStrategyCache[cacheKey] else null
         val startStrategy = when {
+            isCs3CleanPassThrough -> HeaderStrategy.ORIGINAL
             isStrictSigned -> HeaderStrategy.UA_ONLY
             cachedStrategy != null -> cachedStrategy
             else -> HeaderStrategy.ORIGINAL
@@ -259,10 +270,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
         }
 
-        // Probe fallback header strategies on CDN hotlink refusals (403/401/400) and masked
-        // refusals (404/406/418 matching Hikari's HeaderLadder.HINT_CODES) while bounded to avoid storms.
+        // Probe fallback header strategies strictly on CDN hotlink refusals (403/401/400).
+        // Never mutate headers on HTTP 404 segment misses (prevents poisoning working streams!).
         val isAccessRefusal = response.code in listOf(403, 401, 400)
-        val isMaskedHintCode = isExplicitMediaRequest && response.code in listOf(404, 406, 418)
+        val isMaskedHintCode = isExplicitMediaRequest && !isCs3CleanPassThrough && response.code in listOf(406, 418)
         if (canProbeHeaders && (isAccessRefusal || isMaskedHintCode) &&
             !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
             !isStrictSigned && !chain.call().isCanceled()
@@ -309,8 +320,8 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     val ct = candidateResp.header("Content-Type").orEmpty().lowercase(Locale.US)
                     val isHtmlPage = ct.contains("text/html") || ct.contains("application/xhtml")
                     response.close()
-                    // Never poison cache with an HTML error page or strip Referer globally on shared CDNs.
-                    if (!isHtmlPage && !isMaskedHintCode && !(isMultiTenantCdn && strategy == HeaderStrategy.UA_ONLY)) {
+                    // Never poison cache with an HTML error page, CS3 clean pass-through probes, or strip Referer globally on shared CDNs.
+                    if (!isHtmlPage && !isMaskedHintCode && !isCs3CleanPassThrough && !(isMultiTenantCdn && strategy == HeaderStrategy.UA_ONLY)) {
                         hostStrategyCache[cacheKey] = strategy
                     }
                     KestrelCrashAndLogcatManager.logDiagnostic(

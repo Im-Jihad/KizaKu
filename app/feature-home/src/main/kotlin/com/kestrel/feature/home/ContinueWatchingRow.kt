@@ -2,6 +2,7 @@
 package com.kestrel.feature.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +12,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -38,12 +44,11 @@ import com.kestrel.core.designsystem.rememberKestrelFadeRequest
 import com.kestrel.domain.model.LibraryEntry
 import com.kestrel.domain.model.MediaSummary
 
-private val ContinueCardShape = RoundedCornerShape(22.dp)
+private val ContinueCardShape = RoundedCornerShape(16.dp)
 
 /**
- * Big "Continue watching" row (wide 16:9 cards with progress bar) for the phone Home screens.
- * Tapping a card calls [onResume] - the app then opens the title, asks for the server and
- * starts playing from where it was stopped.
+ * Clean FlixHub-style "Continue Watching" row (wide 16:10 rounded cards, translucent circular
+ * Play button bottom-left, optional X remove button top-right, title + remaining time underneath).
  */
 @Composable
 internal fun HomeContinueWatchingRow(
@@ -51,10 +56,11 @@ internal fun HomeContinueWatchingRow(
     entries: List<LibraryEntry>,
     onResume: (MediaSummary) -> Unit,
     modifier: Modifier = Modifier,
-    horizontalPadding: Dp = 18.dp
+    horizontalPadding: Dp = 18.dp,
+    onRemove: ((LibraryEntry) -> Unit)? = null
 ) {
     val colors = KestrelTheme.colors
-    val visible = remember(entries) { entries.take(12) }
+    val visible = remember(entries) { entries.distinctBy { "${it.providerId}_${it.mediaId}" }.take(15) }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -79,6 +85,7 @@ internal fun HomeContinueWatchingRow(
             ) { entry ->
                 ContinueWatchingCard(
                     entry = entry,
+                    onRemove = onRemove?.let { rm -> { rm(entry) } },
                     onClick = {
                         onResume(
                             MediaSummary(
@@ -101,6 +108,7 @@ internal fun HomeContinueWatchingRow(
 @Composable
 private fun ContinueWatchingCard(
     entry: LibraryEntry,
+    onRemove: (() -> Unit)?,
     onClick: () -> Unit
 ) {
     val colors = KestrelTheme.colors
@@ -113,84 +121,110 @@ private fun ContinueWatchingCard(
         url = entry.posterUrl,
         headers = emptyMap(),
         width = 640,
-        height = 360
+        height = 400
     )
-    val progress = if (entry.durationMs > 0L) {
-        (entry.lastPositionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0.05f, 1f)
-    } else {
-        0.35f
+    val remainingLabel = remember(entry.durationMs, entry.lastPositionMs, entry.lastEpisodeLabel) {
+        val leftMs = (entry.durationMs - entry.lastPositionMs).coerceAtLeast(0L)
+        when {
+            entry.durationMs > 0L && leftMs > 60_000L -> {
+                val totalMin = leftMs / 60_000L
+                val h = totalMin / 60L
+                val m = totalMin % 60L
+                if (h > 0L) "${h}h ${m}m left" else "${m}m left"
+            }
+            !entry.lastEpisodeLabel.isNullOrBlank() -> entry.lastEpisodeLabel!!
+            else -> "Resume"
+        }
     }
-    Box(
+    Column(
         modifier = Modifier
-            .width(256.dp)
-            .height(146.dp)
-            .hikariPosterGlow(
-                glowColor = glowColor,
-                cornerRadius = 22.dp,
-                enabled = posterDisplay.hikariGlow
-            )
-            .clip(ContinueCardShape)
-            .background(colors.surfaceLow)
-            .clickable(onClick = onClick)
+            .width(236.dp)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        KestrelFadeImage(
-            model = request,
-            contentDescription = entry.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.40f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.78f)
-                    )
-                )
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .height(138.dp)
+                .hikariPosterGlow(
+                    glowColor = glowColor,
+                    cornerRadius = 16.dp,
+                    enabled = posterDisplay.hikariGlow
+                )
+                .clip(ContinueCardShape)
+                .background(colors.surfaceLow)
         ) {
-            if (posterDisplay.showTitles) {
-                Text(
-                    text = entry.title,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            val label = entry.lastEpisodeLabel
-            if (!label.isNullOrBlank()) {
-                Text(
-                    text = label,
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            KestrelFadeImage(
+                model = request,
+                contentDescription = entry.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.55f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.45f)
+                        )
+                    )
+            )
+            // Circular Play badge bottom-left (matches reference screenshot)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.28f))
+                    .background(Color.White.copy(alpha = 0.90f)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(colors.accent)
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Resume",
+                    tint = Color(0xFF101216),
+                    modifier = Modifier.size(20.dp)
                 )
             }
+            // Optional circular X remove button top-right
+            if (onRemove != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Remove",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = entry.title,
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = remainingLabel,
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

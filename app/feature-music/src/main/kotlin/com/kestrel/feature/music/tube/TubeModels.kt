@@ -137,6 +137,13 @@ data class TubeSubscribedChannel(
 )
 
 @Immutable
+data class TubeCaptionTrack(
+    val languageCode: String,
+    val label: String,
+    val url: String
+)
+
+@Immutable
 data class TubeQualityStream(
     val itag: Int = 0,
     val qualityLabel: String,
@@ -149,7 +156,10 @@ data class TubeQualityStream(
     val audioOnly: Boolean = false,
     val bitrate: Int = 0,
     val sampleRate: Int = 0,
-    val contentLength: Long = 0L
+    val contentLength: Long = 0L,
+    val audioTrackId: String = "",
+    val audioTrackName: String = "",
+    val isDefaultAudio: Boolean = false
 ) {
     val isAvc1: Boolean get() = mimeType.contains("avc1", ignoreCase = true)
     val isMp4: Boolean get() = mimeType.contains("mp4", ignoreCase = true)
@@ -187,9 +197,20 @@ data class TubeResolvedPlayback(
     val muxedStreams: List<TubeQualityStream> = emptyList(),
     val adaptiveVideoStreams: List<TubeQualityStream> = emptyList(),
     val audioStreams: List<TubeQualityStream> = emptyList(),
+    val captionTracks: List<TubeCaptionTrack> = emptyList(),
     val commentsContinuation: String? = null,
     val createCommentParams: String? = null
 ) {
+    /** Distinct dubbed/original audio languages (e.g. English original, Hindi, Bangla, Arabic). */
+    val audioLanguages: List<TubeQualityStream>
+        get() = audioStreams
+            .sortedWith(
+                compareByDescending<TubeQualityStream> { it.isDefaultAudio }
+                    .thenByDescending { it.mimeType.contains("mp4a.40.2", ignoreCase = true) }
+                    .thenByDescending { it.bitrate }
+                    .thenBy { it.audioTrackName }
+            )
+            .distinctBy { it.audioTrackId.ifBlank { it.audioTrackName.ifBlank { "${it.itag}_${it.bitrate / 20_000}" } } }
     val videoStreams: List<TubeQualityStream>
         get() = (muxedStreams + adaptiveVideoStreams)
             .distinctBy { it.qualityLabel }

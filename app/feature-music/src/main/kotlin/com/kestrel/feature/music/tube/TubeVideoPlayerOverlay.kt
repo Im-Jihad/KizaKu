@@ -353,7 +353,8 @@ private class TubeChunkedGoogleVideoDataSource(
 internal fun createTubeMediaSource(
     context: Context,
     stream: TubeQualityStream,
-    audioStream: TubeQualityStream? = null
+    audioStream: TubeQualityStream? = null,
+    captionTrack: TubeCaptionTrack? = null
 ): MediaSource {
     val ua = stream.userAgent.ifBlank {
         "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
@@ -376,9 +377,24 @@ internal fun createTubeMediaSource(
         stream.mimeType.contains("mp4", ignoreCase = true) -> if (stream.audioOnly) MimeTypes.AUDIO_MP4 else MimeTypes.VIDEO_MP4
         else -> null
     }
+    val subtitleConfigs = if (captionTrack != null && captionTrack.url.startsWith("http", ignoreCase = true)) {
+        listOf(
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(captionTrack.url))
+                .setMimeType(MimeTypes.TEXT_VTT)
+                .setLanguage(captionTrack.languageCode.ifBlank { "en" })
+                .setLabel(captionTrack.label.ifBlank { captionTrack.languageCode })
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+        )
+    } else {
+        emptyList()
+    }
     val mainItem = MediaItem.Builder()
         .setUri(stream.url)
-        .apply { if (mainMime != null) setMimeType(mainMime) }
+        .apply {
+            if (mainMime != null) setMimeType(mainMime)
+            if (subtitleConfigs.isNotEmpty()) setSubtitleConfigurations(subtitleConfigs)
+        }
         .build()
     val mainSource = mainFactory.createMediaSource(mainItem)
 
@@ -425,6 +441,9 @@ internal fun TubeVideoPlayerOverlay(
     errorMessage: String?,
     selectedQualityLabel: String,
     selectedAudioLabel: String,
+    extraAudioTracks: List<TubeQualityStream> = emptyList(),
+    captionTracks: List<TubeCaptionTrack> = emptyList(),
+    selectedCaptionTrack: TubeCaptionTrack? = null,
     playbackSpeed: Float,
     audioOnlyMode: Boolean,
     isFullscreen: Boolean,
@@ -442,6 +461,7 @@ internal fun TubeVideoPlayerOverlay(
     onPlayPrev: () -> Unit,
     onSelectQuality: (TubeQualityStream) -> Unit,
     onSelectAudioQuality: (TubeQualityStream) -> Unit,
+    onSelectCaptionTrack: (TubeCaptionTrack?) -> Unit = {},
     onChangeSpeed: (Float) -> Unit,
     onToggleAudioOnly: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -629,7 +649,9 @@ internal fun TubeVideoPlayerOverlay(
                 onCollapse = onToggleFullscreen,
                 onToggleAudioOnly = onToggleAudioOnly,
                 onCast = { Toast.makeText(context, "Cast ready on same Wi-Fi", Toast.LENGTH_SHORT).show() },
-                onToggleCaptions = { captionsEnabled = !captionsEnabled },
+                onToggleCaptions = {
+                    if (captionTracks.isNotEmpty()) showCaptionSheet = true else captionsEnabled = !captionsEnabled
+                },
                 onOpenSettings = { showSettingsSheet = true },
                 onToggleLock = { isLocked = !isLocked },
                 onPrev = onPlayPrev,
@@ -725,7 +747,9 @@ internal fun TubeVideoPlayerOverlay(
                         onCollapse = onMinimize,
                         onToggleAudioOnly = onToggleAudioOnly,
                         onCast = { Toast.makeText(context, "Cast ready", Toast.LENGTH_SHORT).show() },
-                        onToggleCaptions = { captionsEnabled = !captionsEnabled },
+                        onToggleCaptions = {
+                            if (captionTracks.isNotEmpty()) showCaptionSheet = true else captionsEnabled = !captionsEnabled
+                        },
                         onOpenSettings = { showSettingsSheet = true },
                         onToggleLock = { isLocked = !isLocked },
                         onPrev = onPlayPrev,
@@ -950,16 +974,25 @@ internal fun TubeVideoPlayerOverlay(
             )
         }
         if (showAudioQualitySheet) {
-            val audioList = playback?.audioStreams.orEmpty()
-            if (audioList.isEmpty()) {
+            val mergedAudios = (extraAudioTracks + playback?.audioLanguages.orEmpty() + playback?.audioStreams.orEmpty())
+                .distinctBy { it.audioTrackId.ifBlank { it.audioTrackName.ifBlank { "${it.itag}_${it.bitrate / 20_000}" } } }
+            if (mergedAudios.isEmpty()) {
                 Toast.makeText(context, "Using muxed audio track", Toast.LENGTH_SHORT).show()
                 showAudioQualitySheet = false
             } else {
                 TubeGlassOptionDialog(
-                    title = "Audio quality",
-                    options = audioList.map { a -> a.audioSpecLabel.ifBlank { a.qualityLabel } to (a.audioSpecLabel == selectedAudioLabel) },
+                    title = if (mergedAudios.any { it.audioTrackName.isNotBlank() }) "Audio track (Dub / Language)" else "Audio quality",
+                    options = mergedAudios.map { a ->
+                        val label = when {
+                            a.audioTrackName.isNotBlank() -> a.audioTrackName
+                            else -> a.audioSpecLabel.ifBlank { a.qualityLabel }
+                        }
+                        val active = (a.audioTrackName.isNotBlank() && selectedAudioLabel.contains(a.audioTrackName, true)) ||
+                            a.audioSpecLabel == selectedAudioLabel
+                        label to active
+                    },
                     onSelect = { idx ->
-                        onSelectAudioQuality(audioList[idx])
+                        onSelectAudioQuality(mergedAudios[idx])
                         showAudioQualitySheet = false
                     },
                     onDismiss = { showAudioQualitySheet = false }
@@ -975,12 +1008,38 @@ internal fun TubeVideoPlayerOverlay(
             )
         }
         if (showCaptionSheet) {
-            TubeGlassOptionDialog(
-                title = "Subtitles",
-                options = listOf("Turn off subtitles" to !captionsEnabled, "Captions on" to captionsEnabled),
-                onSelect = { captionsEnabled = it == 1; showCaptionSheet = false },
-                onDismiss = { showCaptionSheet = false }
-            )
+            val mergedCaps = (captionTracks + playback?.captionTracks.orEmpty())
+                .distinctBy { it.languageCode.ifBlank { it.label } }
+            if (mergedCaps.isEmpty()) {
+                TubeGlassOptionDialog(
+                    title = "Captions",
+                    options = listOf("Turn off captions" to !captionsEnabled, "No captions available" to false),
+                    onSelect = {
+                        captionsEnabled = false
+                        onSelectCaptionTrack(null)
+                        showCaptionSheet = false
+                    },
+                    onDismiss = { showCaptionSheet = false }
+                )
+            } else {
+                val capOptions = listOf("Turn off captions" to (selectedCaptionTrack == null && !captionsEnabled)) +
+                    mergedCaps.map { c -> c.label to (selectedCaptionTrack?.languageCode == c.languageCode) }
+                TubeGlassOptionDialog(
+                    title = "Captions",
+                    options = capOptions,
+                    onSelect = { idx ->
+                        if (idx == 0) {
+                            captionsEnabled = false
+                            onSelectCaptionTrack(null)
+                        } else {
+                            captionsEnabled = true
+                            onSelectCaptionTrack(mergedCaps[idx - 1])
+                        }
+                        showCaptionSheet = false
+                    },
+                    onDismiss = { showCaptionSheet = false }
+                )
+            }
         }
 
         if (showSettingsSheet) {
@@ -1287,21 +1346,32 @@ private fun TubeMeeTubeHudOverlay(
                 }
             } else {
                 Row(
-                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = if (isFullscreen) 18.dp else 10.dp, vertical = if (isFullscreen) 14.dp else 8.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = if (isFullscreen) 22.dp else 10.dp, vertical = if (isFullscreen) 16.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 10.dp else 8.dp)
                 ) {
-                    GlassCircleControl(Icons.Outlined.KeyboardArrowDown, "Collapse", onCollapse, if (isFullscreen) 42 else 34)
-                    GlassCircleControl(Icons.Outlined.Headphones, "Audio-only", onToggleAudioOnly, if (isFullscreen) 42 else 34, audioOnlyMode)
-                    Text(video.title, color = Color.White, fontSize = if (isFullscreen) 15.sp else 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = if (isFullscreen) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
-                    GlassCircleControl(Icons.Outlined.Cast, "Cast", onCast, if (isFullscreen) 42 else 34)
-                    GlassCircleControl(Icons.Outlined.ClosedCaption, "Captions", onToggleCaptions, if (isFullscreen) 42 else 34, captionsEnabled)
-                    GlassCircleControl(Icons.Outlined.Settings, "Settings", onOpenSettings, if (isFullscreen) 42 else 34)
+                    GlassCircleControl(Icons.Outlined.KeyboardArrowDown, "Collapse", onCollapse, if (isFullscreen) 46 else 34)
+                    GlassCircleControl(Icons.Outlined.Headphones, "Audio-only", onToggleAudioOnly, if (isFullscreen) 46 else 34, audioOnlyMode)
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                        Text(video.title, color = Color.White, fontSize = if (isFullscreen) 16.sp else 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (isFullscreen && (video.channelHandle.isNotBlank() || video.channelName.isNotBlank())) {
+                            Text(
+                                text = video.channelHandle.ifBlank { video.channelName },
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    GlassCircleControl(Icons.Outlined.Cast, "Cast", onCast, if (isFullscreen) 46 else 34)
+                    GlassCircleControl(Icons.Outlined.ClosedCaption, "Captions", onToggleCaptions, if (isFullscreen) 46 else 34, captionsEnabled)
+                    GlassCircleControl(Icons.Outlined.Settings, "Settings", onOpenSettings, if (isFullscreen) 46 else 34)
                 }
 
                 if (isFullscreen) {
-                    Box(modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp).size(44.dp).clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).clickable(onClick = onToggleLock), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.LockOpen, "Lock", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Box(modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp).size(48.dp).clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).clickable(onClick = onToggleLock), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.LockOpen, "Lock", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                 }
 
@@ -1313,32 +1383,32 @@ private fun TubeMeeTubeHudOverlay(
                                 Text("Retry", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                        isBuffering -> CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
-                        else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 24.dp else 18.dp)) {
-                            GlassCircleControl(Icons.Outlined.SkipPrevious, "Prev", onPrev, if (isFullscreen) 48 else 38)
-                            Box(modifier = Modifier.size(if (isFullscreen) 68.dp else 52.dp).clip(CircleShape).background(Color(0x8832343A)).border(1.2.dp, Color.White.copy(alpha = 0.46f), CircleShape).clickable(onClick = onTogglePlayPause), contentAlignment = Alignment.Center) {
-                                Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(if (isFullscreen) 36.dp else 28.dp))
+                        isBuffering -> CircularProgressIndicator(color = Color.White, strokeWidth = 3.5.dp, modifier = Modifier.size(if (isFullscreen) 56.dp else 44.dp))
+                        else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 32.dp else 18.dp)) {
+                            GlassCircleControl(Icons.Outlined.SkipPrevious, "Prev", onPrev, if (isFullscreen) 60 else 38)
+                            Box(modifier = Modifier.size(if (isFullscreen) 84.dp else 52.dp).clip(CircleShape).background(Color(0x9932343A)).border(1.4.dp, Color.White.copy(alpha = 0.50f), CircleShape).clickable(onClick = onTogglePlayPause), contentAlignment = Alignment.Center) {
+                                Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(if (isFullscreen) 48.dp else 28.dp))
                             }
-                            GlassCircleControl(Icons.Outlined.SkipNext, "Next", onNext, if (isFullscreen) 48 else 38)
+                            GlassCircleControl(Icons.Outlined.SkipNext, "Next", onNext, if (isFullscreen) 60 else 38)
                         }
                     }
                 }
 
                 if (seekFeedbackText != null) {
-                    Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 66.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.72f)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape).padding(horizontal = 14.dp, vertical = 5.dp)) {
+                    Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.72f)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape).padding(horizontal = 14.dp, vertical = 5.dp)) {
                         Text(seekFeedbackText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
-                Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (isFullscreen) 18.dp else 10.dp, vertical = if (isFullscreen) 10.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 4.dp else 2.dp)) {
+                Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (isFullscreen) 22.dp else 10.dp, vertical = if (isFullscreen) 12.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 6.dp else 2.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Box(modifier = Modifier.clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).padding(horizontal = 12.dp, vertical = 5.dp)) {
-                            Text("${formatTime(positionMs)} / ${formatTime(durationMs)}", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Box(modifier = Modifier.clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).padding(horizontal = if (isFullscreen) 14.dp else 12.dp, vertical = if (isFullscreen) 6.dp else 5.dp)) {
+                            Text("${formatTime(positionMs)} / ${formatTime(durationMs)}", color = Color.White, fontSize = if (isFullscreen) 13.sp else 11.5.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 8.dp else 6.dp)) {
                             GlassPillChip(formatSpeedLabel(playbackSpeed), onSpeedClick)
                             GlassPillChip(selectedQualityLabel.substringBefore(" "), onQualityClick)
-                            GlassCircleControl(if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, "Fullscreen", onToggleFullscreen, 34)
+                            GlassCircleControl(if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, "Fullscreen", onToggleFullscreen, if (isFullscreen) 42 else 34)
                         }
                     }
                     Slider(
@@ -1346,21 +1416,21 @@ private fun TubeMeeTubeHudOverlay(
                         onValueChange = onScrubChange,
                         onValueChangeFinished = onScrubFinish,
                         colors = SliderDefaults.colors(thumbColor = TubeRed, activeTrackColor = TubeRed, inactiveTrackColor = Color.White.copy(alpha = 0.28f)),
-                        modifier = Modifier.fillMaxWidth().height(24.dp)
+                        modifier = Modifier.fillMaxWidth().height(if (isFullscreen) 28.dp else 24.dp)
                     )
                     if (isFullscreen) {
                         Row(modifier = Modifier.fillMaxWidth().navigationBarsPadding(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(modifier = Modifier.clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Icon(if (isLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp, "Like", tint = if (isLiked) TubeRed else Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onToggleLike))
-                                Icon(if (isDisliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown, "Dislike", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onToggleDislike))
-                                Icon(Icons.Outlined.ChatBubbleOutline, "Comments", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onCommentClick))
-                                Icon(Icons.Outlined.Download, "Download", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onDownloadClick))
-                                Icon(Icons.Outlined.Share, "Share", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onShareClick))
-                                Icon(Icons.Outlined.AutoAwesome, "Info", tint = Color.White, modifier = Modifier.size(19.dp).clickable(onClick = onSparkleClick))
+                            Row(modifier = Modifier.clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                                Icon(if (isLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp, "Like", tint = if (isLiked) TubeRed else Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onToggleLike))
+                                Icon(if (isDisliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown, "Dislike", tint = Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onToggleDislike))
+                                Icon(Icons.Outlined.ChatBubbleOutline, "Comments", tint = Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onCommentClick))
+                                Icon(Icons.Outlined.Download, "Download", tint = Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onDownloadClick))
+                                Icon(Icons.Outlined.Share, "Share", tint = Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onShareClick))
+                                Icon(Icons.Outlined.AutoAwesome, "Info", tint = Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onSparkleClick))
                             }
-                            Row(modifier = Modifier.clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).clickable(onClick = onMoreVideosClick).padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Outlined.KeyboardArrowUp, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Text("More videos", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Row(modifier = Modifier.clip(CircleShape).background(GlassControlBg).border(1.dp, GlassControlBorder, CircleShape).clickable(onClick = onMoreVideosClick).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Outlined.KeyboardArrowUp, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                Text("More videos", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

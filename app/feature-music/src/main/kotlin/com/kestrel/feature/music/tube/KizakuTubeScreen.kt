@@ -212,13 +212,20 @@ fun KizakuTubeScreen(
     var isChannelLoading by remember { mutableStateOf(false) }
     val syncedSubscriptions = remember { mutableStateListOf<TubeSubscribedChannel>() }
 
-    // Explore / Account lists
+    // Explore / Account lists (watch history & personalization persisted for unsigned users!)
     var explorePageTitle by remember { mutableStateOf("Explore") }
     var exploreVideos by remember { mutableStateOf<List<TubeVideo>>(emptyList()) }
     var isExploreLoading by remember { mutableStateOf(false) }
-    val syncedHistory = remember { mutableStateListOf<TubeVideo>() }
+    val syncedHistory = remember { mutableStateListOf<TubeVideo>().apply { addAll(loadSavedTubeVideoList(context, KEY_WATCH_HISTORY_JSON)) } }
     val syncedLiked = remember { mutableStateListOf<TubeVideo>() }
-    val syncedWatchLater = remember { mutableStateListOf<TubeVideo>() }
+    val syncedWatchLater = remember { mutableStateListOf<TubeVideo>().apply { addAll(loadSavedTubeVideoList(context, KEY_WATCH_LATER_JSON)) } }
+    val blockedChannels = remember { mutableStateListOf<String>().apply { addAll(loadTubeHistory(context, KEY_BLOCKED_CHANNELS)) } }
+    val notInterestedIds = remember { mutableStateListOf<String>().apply { addAll(loadTubeHistory(context, KEY_NOT_INTERESTED_IDS)) } }
+    val pinnedChannels = remember { mutableStateListOf<String>().apply { addAll(loadTubeHistory(context, KEY_PINNED_CHANNELS)) } }
+    val seenShortIds = remember { mutableStateListOf<String>().apply { addAll(loadTubeHistory(context, KEY_SEEN_SHORT_IDS)) } }
+    var homeRefreshSeed by remember { mutableIntStateOf(0) }
+    val shownHomeIds = remember { mutableSetOf<String>() }
+    var moreMenuVideo by remember { mutableStateOf<TubeVideo?>(null) }
 
     // Music Mode (MeeTune self-contained!)
     var activeMusicChip by remember { mutableStateOf(DefaultTubeMusicChips[0]) }
@@ -276,6 +283,9 @@ fun KizakuTubeScreen(
     var activeComments by remember { mutableStateOf<List<TubeCommentItem>>(emptyList()) }
     var activeCommentsToken by remember { mutableStateOf<String?>(null) }
     var activeCommentsTotalLabel by remember { mutableStateOf<String?>(null) }
+    var extraAudioTracks by remember { mutableStateOf<List<TubeQualityStream>>(emptyList()) }
+    var activeCaptionTracks by remember { mutableStateOf<List<TubeCaptionTrack>>(emptyList()) }
+    var selectedCaptionTrack by remember { mutableStateOf<TubeCaptionTrack?>(null) }
     var isLoadingComments by remember { mutableStateOf(false) }
     var isLoadingMoreComments by remember { mutableStateOf(false) }
     var isPlayerExpanded by remember { mutableStateOf(false) }
@@ -295,13 +305,20 @@ fun KizakuTubeScreen(
     var downloadSheetPlayback by remember { mutableStateOf<TubeResolvedPlayback?>(null) }
     var downloadSheetLoading by remember { mutableStateOf(false) }
 
-    fun playStream(playback: TubeResolvedPlayback, stream: TubeQualityStream, audioOverride: TubeQualityStream? = null, forceAudioOnly: Boolean = false) {
+    fun playStream(
+        playback: TubeResolvedPlayback,
+        stream: TubeQualityStream,
+        audioOverride: TubeQualityStream? = null,
+        forceAudioOnly: Boolean = false,
+        captionOverride: TubeCaptionTrack? = selectedCaptionTrack
+    ) {
         val chosenAudio = audioOverride ?: playback.audioStream
         val effective = if (forceAudioOnly && chosenAudio != null) chosenAudio else stream
         val pairAudio = if (!effective.isMuxed && !effective.isHls && !effective.audioOnly) chosenAudio else null
         selectedQualityLabel = if (effective.audioOnly) "Audio" else effective.qualityLabel
-        selectedAudioLabel = chosenAudio?.audioSpecLabel.orEmpty()
-        exoPlayer.setMediaSource(createTubeMediaSource(context, effective, pairAudio))
+        selectedAudioLabel = chosenAudio?.audioTrackName?.takeIf { it.isNotBlank() }
+            ?: chosenAudio?.audioSpecLabel.orEmpty()
+        exoPlayer.setMediaSource(createTubeMediaSource(context, effective, pairAudio, captionOverride))
         exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -446,6 +463,9 @@ fun KizakuTubeScreen(
         activeComments = emptyList()
         activeCommentsToken = null
         activeCommentsTotalLabel = null
+        extraAudioTracks = emptyList()
+        activeCaptionTracks = emptyList()
+        selectedCaptionTrack = null
         isLoadingMoreComments = false
         musicLyrics = emptyList()
         playerError = null
@@ -460,6 +480,8 @@ fun KizakuTubeScreen(
         isPlayerFullscreen = false
         syncedHistory.removeAll { it.id == video.id }
         syncedHistory.add(0, video)
+        if (syncedHistory.size > 60) syncedHistory.removeAt(syncedHistory.lastIndex)
+        saveSavedTubeVideoList(context, KEY_WATCH_HISTORY_JSON, syncedHistory.toList())
 
         val offline = savedDownloads.firstOrNull { it.video.id == video.id && File(it.localPath).exists() }
         if (offline != null) {
@@ -494,6 +516,13 @@ fun KizakuTubeScreen(
                 if (pair.first != null) {
                     activePlayback = activePlayback?.copy(commentsContinuation = pair.first, createCommentParams = pair.second)
                     loadCommentsFor(video.id, pair.first)
+                }
+            }
+            launch {
+                val (dubAudios, caps) = TubeInnerTubeClient.fetchAudioTracksAndCaptions(video)
+                if (activeVideo?.id == video.id) {
+                    extraAudioTracks = dubAudios
+                    activeCaptionTracks = caps
                 }
             }
             if (asMusic) {
@@ -643,9 +672,12 @@ fun KizakuTubeScreen(
             val existingIds = withContext(Dispatchers.Main) {
                 savedDownloads.filter { it.video.isShort && File(it.localPath).exists() }.map { it.video.id }.toSet()
             }
-            val found = TubeInnerTubeClient.fetchShortsBatch(targetCount) { count ->
+            val found = TubeInnerTubeClient.fetchShortsBatch(
+                targetCount = targetCount,
+                excludeIds = existingIds
+            ) { count ->
                 shortsPackProgress = shortsPackProgress?.copy(statusLabel = "Found $count / $targetCount Shorts…")
-            }.filter { it.id !in existingIds }.ifEmpty {
+            }.ifEmpty {
                 TubeInnerTubeClient.fetchShortsBatch(targetCount)
             }
             val actualTarget = found.size.coerceAtMost(targetCount)
@@ -779,14 +811,54 @@ fun KizakuTubeScreen(
         openDownloadSheet(vid, pb)
     }
 
+    fun extractPersonalKeywords(): List<String> {
+        val stopWords = setOf("official", "video", "audio", "lyrics", "full", "hd", "4k", "song", "the", "and", "for", "with", "you", "this", "that", "from", "shorts", "new")
+        val out = LinkedHashSet<String>()
+        syncedHistory.take(8).forEach { v ->
+            val words = v.title.replace(Regex("[^A-Za-z0-9\\s]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.length >= 3 && it.lowercase() !in stopWords }
+                .take(3)
+                .joinToString(" ")
+            if (words.isNotBlank()) out.add(words)
+            if (v.channelName.isNotBlank() && !v.channelName.equals("YouTube", true) && !v.channelName.equals("Shorts", true)) {
+                out.add(v.channelName)
+            }
+        }
+        return out.toList().take(6)
+    }
+
     fun loadHomeInitial(chip: TubeCategoryChip, refresh: Boolean = false) {
-        if (refresh) isHomeRefreshing = true else isHomeLoading = homeVideos.isEmpty()
+        if (refresh) {
+            isHomeRefreshing = true
+            homeRefreshSeed++
+        } else {
+            isHomeLoading = homeVideos.isEmpty()
+        }
         homePageIndex = 1
         scope.launch {
-            val page = TubeInnerTubeClient.fetchHomeFeed(chip)
+            val blockedSet = blockedChannels.map { it.lowercase() }.toSet()
+            val hiddenSet = notInterestedIds.toSet()
+            val excludeSet = if (refresh) (shownHomeIds + hiddenSet) else hiddenSet
+            val personal = if (!TubeAuthManager.isSignedIn) extractPersonalKeywords() else emptyList()
+            val page = TubeInnerTubeClient.fetchHomeFeed(
+                category = chip,
+                refreshSeed = homeRefreshSeed,
+                personalKeywords = personal,
+                excludeIds = excludeSet
+            )
+            val filteredVideos = page.videos.filter {
+                it.id !in hiddenSet && it.channelName.lowercase() !in blockedSet
+            }
+            val filteredShorts = page.shorts.filter {
+                it.id !in hiddenSet && it.channelName.lowercase() !in blockedSet
+            }
             homeFeedPage = page
-            homeVideos.clear(); homeVideos.addAll(page.videos)
-            homeShorts.clear(); homeShorts.addAll(page.shorts)
+            homeVideos.clear(); homeVideos.addAll(filteredVideos)
+            homeShorts.clear(); homeShorts.addAll(filteredShorts)
+            if (refresh) shownHomeIds.clear()
+            filteredVideos.forEach { shownHomeIds.add(it.id) }
+            if (shownHomeIds.size > 200) shownHomeIds.clear()
             isHomeLoading = false
             isHomeRefreshing = false
         }
@@ -799,10 +871,16 @@ fun KizakuTubeScreen(
             val next = TubeInnerTubeClient.loadMoreFeed(activeCategory, homeFeedPage, homePageIndex)
             homePageIndex++
             homeFeedPage = next
+            val blockedSet = blockedChannels.map { it.lowercase() }.toSet()
+            val hiddenSet = notInterestedIds.toSet()
             val existing = homeVideos.map { it.id }.toSet()
-            homeVideos.addAll(next.videos.filter { it.id !in existing })
+            val newVids = next.videos.filter {
+                it.id !in existing && it.id !in hiddenSet && it.channelName.lowercase() !in blockedSet
+            }
+            homeVideos.addAll(newVids)
+            newVids.forEach { shownHomeIds.add(it.id) }
             val existingShorts = homeShorts.map { it.id }.toSet()
-            homeShorts.addAll(next.shorts.filter { it.id !in existingShorts })
+            homeShorts.addAll(next.shorts.filter { it.id !in existingShorts && it.id !in hiddenSet })
             isLoadingMoreHome = false
         }
     }
@@ -823,7 +901,12 @@ fun KizakuTubeScreen(
         topBarVisible = true
         if (selectedTab == TubeTab.SHORTS && shortsFeed.isEmpty()) {
             isShortsLoading = true
-            shortsFeed = if (homeShorts.size >= 8) homeShorts.toList() else TubeInnerTubeClient.fetchShortsFeed()
+            val topics = listOf("viral shorts trending #shorts", "funny clips #shorts", "anime edits #shorts", "amazing facts #shorts", "sports highlights #shorts", "music clips #shorts")
+            val topic = topics[shortsTopicIndex % topics.size]
+            shortsTopicIndex++
+            val fetched = TubeInnerTubeClient.fetchShortsFeed(topic, excludeIds = seenShortIds.toSet())
+            val fromHome = homeShorts.filter { it.id !in seenShortIds }
+            shortsFeed = (fetched + fromHome).distinctBy { it.id }
             isShortsLoading = false
         }
         if (selectedTab == TubeTab.SHORTS && exoPlayer.isPlaying && !isPlayerExpanded) exoPlayer.pause()
@@ -949,7 +1032,11 @@ fun KizakuTubeScreen(
                         onToggleAutoplay = { autoplayNext = !autoplayNext },
                         onToggleSponsorSkip = { sponsorSkipEnabled = !sponsorSkipEnabled },
                         onClearSearchHistory = { recentSearches.clear(); saveTubeHistory(context, "tube_recent_searches", emptyList()); Toast.makeText(context, "Search history cleared", Toast.LENGTH_SHORT).show() },
-                        onClearWatchHistory = { syncedHistory.clear(); Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show() },
+                        onClearWatchHistory = {
+                            syncedHistory.clear()
+                            saveSavedTubeVideoList(context, KEY_WATCH_HISTORY_JSON, emptyList())
+                            Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show()
+                        },
                         onExitToKizaku = onExitToKizaku,
                         onBack = { activeSubPage = TubeSubPage.NONE }
                     )
@@ -991,8 +1078,14 @@ fun KizakuTubeScreen(
                         onRefresh = { loadHomeInitial(activeCategory, refresh = true) },
                         onLoadMore = { loadHomeMore() },
                         onOpenVideo = { v -> openVideo(v, homeVideos) },
-                        onOpenShort = { s -> openVideo(s, homeShorts) },
+                        onOpenShort = { s ->
+                            // Open as a FULL-SCREEN vertical Short (NOT a 16:9 long video!)
+                            val rest = (homeShorts + shortsFeed).filter { it.id != s.id }.distinctBy { it.id }
+                            shortsFeed = listOf(s.copy(isShort = true)) + rest
+                            selectedTab = TubeTab.SHORTS
+                        },
                         onOpenChannel = { id, name, av -> openChannel(id, name, av) },
+                        onOpenMoreMenu = { v -> moreMenuVideo = v },
                         onOpenShortsTab = { selectedTab = TubeTab.SHORTS }
                     )
                     TubeTab.SHORTS -> TubeShortsPagerView(
@@ -1012,6 +1105,21 @@ fun KizakuTubeScreen(
                         onToggleSave = { s ->
                             if (syncedWatchLater.any { it.id == s.id }) syncedWatchLater.removeAll { it.id == s.id }
                             else { syncedWatchLater.add(0, s); Toast.makeText(context, "Saved to Watch later", Toast.LENGTH_SHORT).show() }
+                            saveSavedTubeVideoList(context, KEY_WATCH_LATER_JSON, syncedWatchLater.toList())
+                        },
+                        onMarkShortSeen = { id ->
+                            if (id !in seenShortIds) {
+                                seenShortIds.add(0, id)
+                                if (seenShortIds.size > 400) seenShortIds.removeAt(seenShortIds.lastIndex)
+                                saveTubeHistory(context, KEY_SEEN_SHORT_IDS, seenShortIds.toList())
+                            }
+                            val foundShort = shortsFeed.firstOrNull { it.id == id }
+                            if (foundShort != null) {
+                                syncedHistory.removeAll { it.id == id }
+                                syncedHistory.add(0, foundShort.copy(isShort = true))
+                                if (syncedHistory.size > 60) syncedHistory.removeAt(syncedHistory.lastIndex)
+                                saveSavedTubeVideoList(context, KEY_WATCH_HISTORY_JSON, syncedHistory.toList())
+                            }
                         },
                         onToggleSubscribe = { chId, chName ->
                             val key = chId.ifBlank { chName }
@@ -1027,7 +1135,10 @@ fun KizakuTubeScreen(
                                 isLoadingMoreShorts = true
                                 scope.launch {
                                     val topics = listOf("trending #shorts", "funny #shorts", "anime edits #shorts", "sports #shorts", "music #shorts", "gaming #shorts")
-                                    val extra = TubeInnerTubeClient.fetchShortsFeed(topics[shortsTopicIndex % topics.size])
+                                    val extra = TubeInnerTubeClient.fetchShortsFeed(
+                                        topic = topics[shortsTopicIndex % topics.size],
+                                        excludeIds = seenShortIds.toSet()
+                                    )
                                     shortsTopicIndex++
                                     val seen = shortsFeed.mapTo(HashSet()) { it.id }
                                     shortsFeed = shortsFeed + extra.filter { seen.add(it.id) }
@@ -1187,6 +1298,9 @@ fun KizakuTubeScreen(
                     errorMessage = playerError,
                     selectedQualityLabel = selectedQualityLabel,
                     selectedAudioLabel = selectedAudioLabel,
+                    extraAudioTracks = extraAudioTracks,
+                    captionTracks = activeCaptionTracks,
+                    selectedCaptionTrack = selectedCaptionTrack,
                     playbackSpeed = playbackSpeed,
                     audioOnlyMode = audioOnlyMode,
                     isFullscreen = isPlayerFullscreen,
@@ -1221,7 +1335,17 @@ fun KizakuTubeScreen(
                         val curVid = pb.pickVideoStream(selectedQualityLabel) ?: pb.bestVideoStream ?: a
                         playStream(pb, curVid, audioOverride = a, forceAudioOnly = audioOnlyMode)
                         if (pos > 0L) exoPlayer.seekTo(pos)
-                        Toast.makeText(context, "Audio: ${a.audioSpecLabel}", Toast.LENGTH_SHORT).show()
+                        val label = a.audioTrackName.ifBlank { a.audioSpecLabel }
+                        Toast.makeText(context, "Audio: $label", Toast.LENGTH_SHORT).show()
+                    },
+                    onSelectCaptionTrack = { cap ->
+                        selectedCaptionTrack = cap
+                        val pb = activePlayback ?: return@TubeVideoPlayerOverlay
+                        val pos = exoPlayer.currentPosition
+                        val curVid = pb.pickVideoStream(selectedQualityLabel) ?: pb.bestVideoStream ?: return@TubeVideoPlayerOverlay
+                        playStream(pb, curVid, forceAudioOnly = audioOnlyMode, captionOverride = cap)
+                        if (pos > 0L) exoPlayer.seekTo(pos)
+                        Toast.makeText(context, if (cap != null) "Captions: ${cap.label}" else "Captions off", Toast.LENGTH_SHORT).show()
                     },
                     onChangeSpeed = { sp -> playbackSpeed = sp; exoPlayer.playbackParameters = PlaybackParameters(sp) },
                     onToggleAudioOnly = {
@@ -1372,6 +1496,91 @@ fun KizakuTubeScreen(
             )
         }
 
+        // 3-dot Video Action Bottom Sheet (matches MeeTube / YouTube menu screenshots)
+        val menuVid = moreMenuVideo
+        if (menuVid != null) {
+            TubeVideoMoreMenuSheet(
+                video = menuVid,
+                isSaved = syncedWatchLater.any { it.id == menuVid.id },
+                isSubscribed = subscribedChannels[menuVid.channelId.ifBlank { menuVid.channelName }] == true,
+                isPinned = menuVid.channelName in pinnedChannels,
+                onSaveWatchLater = {
+                    if (syncedWatchLater.any { it.id == menuVid.id }) {
+                        syncedWatchLater.removeAll { it.id == menuVid.id }
+                        Toast.makeText(context, "Removed from Watch later", Toast.LENGTH_SHORT).show()
+                    } else {
+                        syncedWatchLater.add(0, menuVid)
+                        Toast.makeText(context, "Saved to Watch later", Toast.LENGTH_SHORT).show()
+                    }
+                    saveSavedTubeVideoList(context, KEY_WATCH_LATER_JSON, syncedWatchLater.toList())
+                    moreMenuVideo = null
+                },
+                onDownload = {
+                    moreMenuVideo = null
+                    downloadVideoOffline(menuVid, null)
+                },
+                onShare = {
+                    moreMenuVideo = null
+                    shareTubeVideo(context, menuVid)
+                },
+                onPlayNext = {
+                    moreMenuVideo = null
+                    val nextQueue = activeQueue.toMutableList()
+                    val curIdx = activeVideo?.let { av -> nextQueue.indexOfFirst { it.id == av.id } } ?: -1
+                    nextQueue.removeAll { it.id == menuVid.id }
+                    nextQueue.add((curIdx + 1).coerceIn(0, nextQueue.size), menuVid)
+                    activeQueue = nextQueue
+                    Toast.makeText(context, "Added to Play next", Toast.LENGTH_SHORT).show()
+                },
+                onNotInterested = {
+                    moreMenuVideo = null
+                    if (menuVid.id !in notInterestedIds) {
+                        notInterestedIds.add(menuVid.id)
+                        saveTubeHistory(context, KEY_NOT_INTERESTED_IDS, notInterestedIds.toList())
+                    }
+                    homeVideos.removeAll { it.id == menuVid.id }
+                    Toast.makeText(context, "Won't recommend this video", Toast.LENGTH_SHORT).show()
+                },
+                onBlockChannel = {
+                    moreMenuVideo = null
+                    val ch = menuVid.channelName
+                    if (ch.isNotBlank() && ch !in blockedChannels) {
+                        blockedChannels.add(ch)
+                        saveTubeHistory(context, KEY_BLOCKED_CHANNELS, blockedChannels.toList())
+                    }
+                    homeVideos.removeAll { it.channelName.equals(ch, ignoreCase = true) }
+                    Toast.makeText(context, "Blocked $ch", Toast.LENGTH_SHORT).show()
+                },
+                onOpenChannel = {
+                    moreMenuVideo = null
+                    openChannel(menuVid.channelId, menuVid.channelName, menuVid.channelAvatarUrl)
+                },
+                onToggleSubscribe = {
+                    val key = menuVid.channelId.ifBlank { menuVid.channelName }
+                    val next = subscribedChannels[key] != true
+                    subscribedChannels[key] = next
+                    if (TubeAuthManager.isSignedIn && menuVid.channelId.isNotBlank()) {
+                        scope.launch { TubeInnerTubeClient.setSubscriptionState(menuVid.channelId, next) }
+                    }
+                    Toast.makeText(context, if (next) "Subscribed to ${menuVid.channelName}" else "Unsubscribed", Toast.LENGTH_SHORT).show()
+                    moreMenuVideo = null
+                },
+                onPinChannel = {
+                    val ch = menuVid.channelName
+                    if (ch in pinnedChannels) {
+                        pinnedChannels.remove(ch)
+                        Toast.makeText(context, "Unpinned $ch", Toast.LENGTH_SHORT).show()
+                    } else if (ch.isNotBlank()) {
+                        pinnedChannels.add(0, ch)
+                        Toast.makeText(context, "Pinned $ch to You", Toast.LENGTH_SHORT).show()
+                    }
+                    saveTubeHistory(context, KEY_PINNED_CHANNELS, pinnedChannels.toList())
+                    moreMenuVideo = null
+                },
+                onDismiss = { moreMenuVideo = null }
+            )
+        }
+
         // Real Google Sign-In Dialog (captures YouTube session cookies + SAPISIDHASH)
         if (showGoogleSignIn) {
             TubeGoogleSignInDialog(
@@ -1404,6 +1613,7 @@ private fun TubeHomeFeedView(
     onOpenVideo: (TubeVideo) -> Unit,
     onOpenShort: (TubeVideo) -> Unit,
     onOpenChannel: (channelId: String, name: String, avatar: String?) -> Unit,
+    onOpenMoreMenu: (TubeVideo) -> Unit = {},
     onOpenShortsTab: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -1429,7 +1639,14 @@ private fun TubeHomeFeedView(
             } else {
                 val beforeShorts = videos.take(3)
                 val afterShorts = videos.drop(3)
-                items(beforeShorts, key = { "pre_${it.id}" }) { v -> TubeVideoFeedCard(v, { onOpenVideo(v) }, { onOpenChannel(v.channelId, v.channelName, v.channelAvatarUrl) }) }
+                items(beforeShorts, key = { "pre_${it.id}" }) { v ->
+                    TubeVideoFeedCard(
+                        video = v,
+                        onClick = { onOpenVideo(v) },
+                        onChannelClick = { onOpenChannel(v.channelId, v.channelName, v.channelAvatarUrl) },
+                        onMoreClick = { onOpenMoreMenu(v) }
+                    )
+                }
                 if (shorts.isNotEmpty()) {
                     item(key = "tube_shorts_shelf") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1447,7 +1664,14 @@ private fun TubeHomeFeedView(
                         }
                     }
                 }
-                items(afterShorts, key = { "post_${it.id}" }) { v -> TubeVideoFeedCard(v, { onOpenVideo(v) }, { onOpenChannel(v.channelId, v.channelName, v.channelAvatarUrl) }) }
+                items(afterShorts, key = { "post_${it.id}" }) { v ->
+                    TubeVideoFeedCard(
+                        video = v,
+                        onClick = { onOpenVideo(v) },
+                        onChannelClick = { onOpenChannel(v.channelId, v.channelName, v.channelAvatarUrl) },
+                        onMoreClick = { onOpenMoreMenu(v) }
+                    )
+                }
                 if (isLoadingMore) {
                     item(key = "tube_load_more") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
@@ -1461,7 +1685,12 @@ private fun TubeHomeFeedView(
 }
 
 @Composable
-internal fun TubeVideoFeedCard(video: TubeVideo, onClick: () -> Unit, onChannelClick: () -> Unit = {}) {
+internal fun TubeVideoFeedCard(
+    video: TubeVideo,
+    onClick: () -> Unit,
+    onChannelClick: () -> Unit = {},
+    onMoreClick: () -> Unit = {}
+) {
     Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp)).background(Color(0xFF17191E))) {
             AsyncImage(model = video.thumbnailUrl, contentDescription = video.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1487,7 +1716,16 @@ internal fun TubeVideoFeedCard(video: TubeVideo, onClick: () -> Unit, onChannelC
                     modifier = Modifier.clickable(onClick = onChannelClick)
                 )
             }
-            Icon(Icons.Outlined.MoreVert, "More", tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(24.dp))
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = "More",
+                tint = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick)
+                    .padding(2.dp)
+            )
         }
     }
 }
@@ -1518,6 +1756,7 @@ private fun TubeShortsPagerView(
     isSignedIn: Boolean,
     onToggleLike: (TubeVideo) -> Unit,
     onToggleSave: (TubeVideo) -> Unit,
+    onMarkShortSeen: (String) -> Unit = {},
     onToggleSubscribe: (channelId: String, name: String) -> Unit,
     onOpenChannel: (channelId: String, name: String, avatar: String?) -> Unit,
     onDownloadShort: (TubeVideo) -> Unit,
@@ -1675,6 +1914,7 @@ private fun TubeShortsPagerView(
                     triedClients = emptySet()
                     shortProgress = 0f
                     shortsPlayer.stop()
+                    onMarkShortSeen(activeShort.id)
                     loadShort(activeShort, emptySet())
                     // Prefetch upcoming Shorts so swiping feels instantaneous with minimal buffering
                     shorts.getOrNull(pagerState.currentPage + 1)?.let { prefetchShort(it) }
@@ -1956,52 +2196,213 @@ private fun TubeMeeTuneMusicHomeView(
     onOpenArtist: (channelId: String, name: String, avatar: String?) -> Unit,
     onBackToVideo: () -> Unit
 ) {
+    var musicSection by remember { mutableStateOf("Home") }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF280B1A), Color(0xFF0C0910), Color(0xFF060709)))),
-        contentPadding = PaddingValues(top = 66.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().background(Color(0xFF000000)),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 128.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        // MeeTune Top Header (heart note logo + title + Explore pill + profile exit button)
         item {
-            LazyRow(modifier = Modifier.fillMaxWidth().statusBarsPadding(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(chips, key = { it.id }) { chip ->
-                    val sel = chip.id == activeChip.id
-                    Box(modifier = Modifier.clip(CircleShape).background(if (sel) Color.White else Color.White.copy(alpha = 0.12f)).clickable { onSelectChip(chip) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(chip.label, color = if (sel) Color.Black else Color.White, fontSize = 15.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFF2D55), modifier = Modifier.size(26.dp))
+                    Text("MeeTune", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Home", "Explore").forEach { tabName ->
+                        val active = musicSection == tabName
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) Color.White else Color.White.copy(alpha = 0.12f))
+                                .clickable { musicSection = tabName }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(tabName, color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable(onClick = onBackToVideo),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Person, "Back to Video", tint = Color.Black, modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
-        if (songs.isNotEmpty()) {
-            item {
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Quick Picks", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("Back to Video", color = Color(0xFFFF5C8A), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onBackToVideo))
-                }
-            }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(songs.take(8), key = { "qp_${it.id}" }) { s ->
-                        Column(modifier = Modifier.width(142.dp).clickable { onPlaySong(s) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AsyncImage(model = s.thumbnailUrl, contentDescription = s.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1C22)))
-                            Text(s.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(s.channelName, color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+        if (musicSection == "Explore") {
+            item { Text("Explore", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 16.dp)) }
+            songs.firstOrNull()?.let { hero ->
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(178.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { onPlaySong(hero) }
+                    ) {
+                        AsyncImage(model = hero.thumbnailUrl, contentDescription = hero.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
+                        Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                            Text("MeeTune Reels", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("Swipe through songs picked for you", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
                         }
                     }
                 }
             }
-        }
-        item { Text("Made for you", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp)) }
-        if (isLoading && songs.isEmpty()) {
-            item { Box(Modifier.fillMaxWidth().padding(60.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFFFF2D55)) } }
-        } else {
-            items(songs, key = { "ms_${it.id}" }) { s ->
-                Row(modifier = Modifier.fillMaxWidth().clickable { onPlaySong(s) }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AsyncImage(model = s.thumbnailUrl, contentDescription = s.title, contentScale = ContentScale.Crop, modifier = Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1C22)))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(s.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(s.channelName, color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { onOpenArtist(s.channelId, s.channelName, s.channelAvatarUrl) })
+            item {
+                val pair = songs.drop(1).take(2)
+                if (pair.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf("New releases", "Charts").forEachIndexed { i, title ->
+                            val item = pair.getOrNull(i) ?: songs.firstOrNull()
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(124.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (i == 0) Color(0xFF141820) else Color(0xFF4C3C82))
+                                    .clickable { item?.let(onPlaySong) }
+                            ) {
+                                if (item != null) {
+                                    AsyncImage(model = item.thumbnailUrl, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))))
+                                Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart).padding(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Text("Moods & genres", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val moods = listOf("Chill" to Color(0xFF5D331B), "Commute" to Color(0xFF6B6520))
+                    moods.forEachIndexed { i, (label, bg) ->
+                        val chip = chips.firstOrNull { it.label.equals(label, true) } ?: chips.getOrNull(i + 1) ?: chips.first()
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(112.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0.9f), Color(0xFF181414))))
+                                .clickable { onSelectChip(chip); musicSection = "Home" }
+                                .padding(14.dp)
+                        ) {
+                            Text(label, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart))
+                        }
+                    }
+                }
+            }
+            item { Text("New music videos", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp)) }
+            items(songs.drop(2), key = { "ex_${it.id}" }) { s ->
+                Row(modifier = Modifier.fillMaxWidth().clickable { onPlaySong(s) }.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AsyncImage(model = s.thumbnailUrl, contentDescription = s.title, contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1C22)))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.channelName, color = Color.White.copy(alpha = 0.62f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Icon(Icons.Outlined.Headphones, null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(19.dp))
+                }
+            }
+        } else {
+            // Mood / Category pill bar matching MeeTune screenshot
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(chips, key = { it.id }) { chip ->
+                        val sel = chip.id == activeChip.id
+                        Box(modifier = Modifier.clip(CircleShape).background(if (sel) Color.White else Color.Transparent).clickable { onSelectChip(chip) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(chip.label, color = if (sel) Color.Black else Color.White, fontSize = 15.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+
+            if (isLoading && songs.isEmpty()) {
+                item { Box(Modifier.fillMaxWidth().padding(60.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFFFF2D55)) } }
+            } else if (songs.isNotEmpty()) {
+                // Big tall full-bleed cover poster cards ("Positive vibes only") matching MeeTune screenshot!
+                item {
+                    Text("Positive vibes only", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(songs.take(6), key = { "tall_${it.id}" }) { s ->
+                            Box(
+                                modifier = Modifier
+                                    .width(204.dp)
+                                    .height(278.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color(0xFF14161D))
+                                    .clickable { onPlaySong(s) }
+                            ) {
+                                AsyncImage(model = s.thumbnailUrl, contentDescription = s.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(colorStops = arrayOf(0.0f to Color.Transparent, 0.52f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.88f)))))
+                                Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(s.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, lineHeight = 22.sp, overflow = TextOverflow.Ellipsis)
+                                    Text(s.channelName, color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Square cover shelf ("Trending Hits" / "Indian Music") matching MeeTune screenshot!
+                item {
+                    Text(if (activeChip.id == "hindi" || activeChip.id == "bangla") "${activeChip.label} Music" else "Trending Hits", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(songs.drop(3).take(10).ifEmpty { songs }, key = { "sq_${it.id}" }) { s ->
+                            Column(modifier = Modifier.width(156.dp).clickable { onPlaySong(s) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1A1C22))) {
+                                    AsyncImage(model = s.thumbnailUrl, contentDescription = s.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    Box(modifier = Modifier.align(Alignment.TopStart).padding(8.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.56f)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                Text(s.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(s.channelName, color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { onOpenArtist(s.channelId, s.channelName, s.channelAvatarUrl) })
+                            }
+                        }
+                    }
+                }
+
+                // "Because you played ..." + "Play all"
+                item {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Because you played", color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp)
+                            Text(songs.first().title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("Play all", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onPlaySong(songs.first()) })
+                    }
+                }
+                items(songs, key = { "ms_${it.id}" }) { s ->
+                    Row(modifier = Modifier.fillMaxWidth().clickable { onPlaySong(s) }.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AsyncImage(model = s.thumbnailUrl, contentDescription = s.title, contentScale = ContentScale.Crop, modifier = Modifier.size(62.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1C22)))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(s.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(s.channelName, color = Color.White.copy(alpha = 0.62f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { onOpenArtist(s.channelId, s.channelName, s.channelAvatarUrl) })
+                        }
+                        Icon(Icons.Outlined.Headphones, null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(19.dp))
+                    }
                 }
             }
         }
@@ -2180,7 +2581,14 @@ private fun TubeYouMeeTubeView(
                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(history.take(12), key = { it.id }) { v ->
                         Column(modifier = Modifier.width(156.dp).clickable { onOpenHistoryVideo(v) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AsyncImage(model = v.thumbnailUrl, contentDescription = v.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9.5f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1C22)))
+                            Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9.5f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1C22))) {
+                                AsyncImage(model = v.thumbnailUrl, contentDescription = v.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                if (v.isShort) {
+                                    Box(modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.78f)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                                        Text("SHORTS", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                             Text(v.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(v.channelName, color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -2500,6 +2908,148 @@ private fun TubeDownloadsView(
 }
 
 private const val KEY_SAVED_DOWNLOADS_JSON = "tube_saved_downloads_json"
+private const val KEY_WATCH_HISTORY_JSON = "tube_watch_history_json"
+private const val KEY_WATCH_LATER_JSON = "tube_watch_later_json"
+private const val KEY_BLOCKED_CHANNELS = "tube_blocked_channels"
+private const val KEY_NOT_INTERESTED_IDS = "tube_not_interested_ids"
+private const val KEY_PINNED_CHANNELS = "tube_pinned_channels"
+private const val KEY_SEEN_SHORT_IDS = "tube_seen_short_ids"
+
+private fun loadSavedTubeVideoList(context: Context, key: String): List<TubeVideo> = runCatching {
+    val raw = context.getSharedPreferences("kizaku_tube_prefs", Context.MODE_PRIVATE)
+        .getString(key, "").orEmpty()
+    if (raw.isBlank()) return@runCatching emptyList()
+    val arr = JSONArray(raw)
+    buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            if (id.isBlank()) continue
+            add(
+                TubeVideo(
+                    id = id,
+                    title = o.optString("title"),
+                    channelName = o.optString("channelName"),
+                    channelId = o.optString("channelId"),
+                    channelHandle = o.optString("channelHandle"),
+                    channelAvatarUrl = o.optString("channelAvatarUrl").ifBlank { null },
+                    thumbnailUrl = o.optString("thumbnailUrl"),
+                    durationLabel = o.optString("durationLabel"),
+                    viewCountLabel = o.optString("viewCountLabel"),
+                    publishedLabel = o.optString("publishedLabel"),
+                    isShort = o.optBoolean("isShort", false)
+                )
+            )
+        }
+    }
+}.getOrDefault(emptyList())
+
+private fun saveSavedTubeVideoList(context: Context, key: String, items: List<TubeVideo>) {
+    runCatching {
+        val arr = JSONArray()
+        items.forEach { v ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", v.id)
+                    put("title", v.title)
+                    put("channelName", v.channelName)
+                    put("channelId", v.channelId)
+                    put("channelHandle", v.channelHandle)
+                    put("channelAvatarUrl", v.channelAvatarUrl.orEmpty())
+                    put("thumbnailUrl", v.thumbnailUrl)
+                    put("durationLabel", v.durationLabel)
+                    put("viewCountLabel", v.viewCountLabel)
+                    put("publishedLabel", v.publishedLabel)
+                    put("isShort", v.isShort)
+                }
+            )
+        }
+        context.getSharedPreferences("kizaku_tube_prefs", Context.MODE_PRIVATE)
+            .edit().putString(key, arr.toString()).apply()
+    }
+}
+
+@Composable
+private fun TubeVideoMoreMenuSheet(
+    video: TubeVideo,
+    isSaved: Boolean,
+    isSubscribed: Boolean,
+    isPinned: Boolean,
+    onSaveWatchLater: () -> Unit,
+    onDownload: () -> Unit,
+    onShare: () -> Unit,
+    onPlayNext: () -> Unit,
+    onNotInterested: () -> Unit,
+    onBlockChannel: () -> Unit,
+    onOpenChannel: () -> Unit,
+    onToggleSubscribe: () -> Unit,
+    onPinChannel: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.60f))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .background(Color(0xF514161D))
+                .border(0.85.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .navigationBarsPadding()
+                .clickable(enabled = false) {}
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.30f))
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = video.title,
+                color = Color.White,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            val rows = listOf(
+                Triple(Icons.Outlined.PlaylistPlay, if (isSaved) "Remove from Watch later" else "Save to Watch later", onSaveWatchLater),
+                Triple(Icons.Outlined.Download, "Download", onDownload),
+                Triple(Icons.Outlined.Share, "Share", onShare),
+                Triple(Icons.Outlined.SkipNext, "Play next", onPlayNext),
+                Triple(Icons.Outlined.Close, "Not interested", onNotInterested),
+                Triple(Icons.Outlined.DeleteOutline, "Block the channel", onBlockChannel),
+                Triple(Icons.Outlined.Person, "Open channel", onOpenChannel),
+                Triple(Icons.Outlined.Subscriptions, if (isSubscribed) "Unsubscribe" else "Subscribe", onToggleSubscribe),
+                Triple(Icons.Outlined.BookmarkBorder, if (isPinned) "Unpin channel from You" else "Pin channel to You", onPinChannel)
+            )
+            rows.forEach { (icon, label, action) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = action)
+                        .padding(horizontal = 6.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
 
 private fun loadSavedTubeDownloads(context: Context): List<TubeSavedDownload> = runCatching {
     val raw = context.getSharedPreferences("kizaku_tube_prefs", Context.MODE_PRIVATE)

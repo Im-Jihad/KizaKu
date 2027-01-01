@@ -55,7 +55,10 @@ class KestrelCloudflareAutoBypass(
         val original = chain.request()
 
         // Never intercept explicit bypass-skip calls or player media stream segment fetches.
-        if (original.header(HEADER_SKIP_CF) == "1" || original.header(HEADER_MEDIA_STREAM) == "1") {
+        if (original.header(HEADER_SKIP_CF) == "1" ||
+            original.header(HEADER_MEDIA_STREAM) == "1" ||
+            original.tag(Any::class.java)?.javaClass?.simpleName == "MediaStreamMarker"
+        ) {
             return chain.proceed(
                 original.newBuilder()
                     .removeHeader(HEADER_SKIP_CF)

@@ -287,7 +287,12 @@ object TubeInnerTubeClient {
 
     // ───────────────────────── HOME & INFINITE SCROLL ─────────────────────────
 
-    suspend fun fetchHomeFeed(category: TubeCategoryChip): TubeFeedPage = withContext(Dispatchers.IO) {
+    suspend fun fetchHomeFeed(
+        category: TubeCategoryChip,
+        refreshSeed: Int = 0,
+        personalKeywords: List<String> = emptyList(),
+        excludeIds: Set<String> = emptySet()
+    ): TubeFeedPage = withContext(Dispatchers.IO) {
         // When signed in and browsing "All" or "Subscriptions", fetch real personalized browse feed!
         if (TubeAuthManager.isSignedIn && (category.id == "all" || category.id == "subscriptions")) {
             val browseId = if (category.id == "subscriptions") "FEsubscriptions" else "FEwhat_to_watch"
@@ -303,38 +308,67 @@ object TubeInnerTubeClient {
                 val map = LinkedHashMap<String, TubeVideo>()
                 collectVideos(root, map, forceShort = false)
                 val token = findBottomContinuation(root)
-                if (map.size >= 8) {
-                    val videos = map.values.filter { !it.isShort }
-                    val shorts = map.values.filter { it.isShort }
+                val freshList = map.values.filter { it.id !in excludeIds }.ifEmpty { map.values.toList() }
+                if (freshList.size >= 8) {
+                    val ordered = if (refreshSeed > 0) freshList.shuffled() else freshList
+                    val videos = ordered.filter { !it.isShort }
+                    val shorts = ordered.filter { it.isShort }
                     return@withContext TubeFeedPage(videos, shorts, token, fromBrowse = true)
                 }
             }
         }
 
-        // Anonymous or category feed: run primary search + secondary query to fill rich feed (25+ videos + Shorts!)
+        // Anonymous / category feed: personalize from watched keywords on refresh and rotate queries
+        // so refreshing NEVER shows the exact same earlier videos!
         val videos = LinkedHashMap<String, TubeVideo>()
         val shorts = LinkedHashMap<String, TubeVideo>()
-        val baseQuery = category.query.ifBlank { "popular videos 2026" }
-        val page1 = searchPageInternal(baseQuery, shortsOnly = false, continuation = null)
+        val rotationSuffixes = listOf(
+            "2026", "trending now", "new uploads", "latest hits", "best moments",
+            "popular today", "official", "top picks", "must watch", "4k new", "viral", "recommended"
+        )
+        val suffix = rotationSuffixes[refreshSeed % rotationSuffixes.size]
+        val usePersonal = category.id == "all" && personalKeywords.isNotEmpty()
+        val primaryQuery = when {
+            usePersonal && refreshSeed > 0 -> "${personalKeywords[refreshSeed % personalKeywords.size]} $suffix"
+            usePersonal -> personalKeywords.first()
+            refreshSeed > 0 -> "${category.query.ifBlank { "popular videos" }} $suffix"
+            else -> category.query.ifBlank { "popular videos 2026" }
+        }
+        val page1 = searchPageInternal(primaryQuery, shortsOnly = false, continuation = null)
         page1.videos.forEach { if (it.isShort) shorts.putIfAbsent(it.id, it) else videos.putIfAbsent(it.id, it) }
         page1.shorts.forEach { shorts.putIfAbsent(it.id, it) }
 
         var nextToken = page1.continuationToken
+        // Mix in a second personalized or rotated query for freshness & variety
+        val secondQuery = when {
+            usePersonal && personalKeywords.size > 1 -> "${personalKeywords[(refreshSeed + 1) % personalKeywords.size]} ${rotationSuffixes[(refreshSeed + 3) % rotationSuffixes.size]}"
+            usePersonal -> "${personalKeywords.first()} mix"
+            else -> "${category.query.ifBlank { "popular videos" }} ${rotationSuffixes[(refreshSeed + 4) % rotationSuffixes.size]}"
+        }
+        if (videos.size < 20 || refreshSeed > 0) {
+            val extra = searchPageInternal(secondQuery, shortsOnly = false, continuation = null)
+            extra.videos.forEach { if (it.isShort) shorts.putIfAbsent(it.id, it) else videos.putIfAbsent(it.id, it) }
+            extra.shorts.forEach { shorts.putIfAbsent(it.id, it) }
+            if (nextToken == null) nextToken = extra.continuationToken
+        }
         if (videos.size < 16 && nextToken != null) {
-            val page2 = searchPageInternal(baseQuery, shortsOnly = false, continuation = nextToken)
+            val page2 = searchPageInternal(primaryQuery, shortsOnly = false, continuation = nextToken)
             page2.videos.forEach { if (it.isShort) shorts.putIfAbsent(it.id, it) else videos.putIfAbsent(it.id, it) }
             nextToken = page2.continuationToken
         }
-        if (videos.size < 16) {
-            val extra = searchPageInternal("$baseQuery highlights", shortsOnly = false, continuation = null)
-            extra.videos.forEach { if (it.isShort) shorts.putIfAbsent(it.id, it) else videos.putIfAbsent(it.id, it) }
-            if (nextToken == null) nextToken = extra.continuationToken
-        }
         if (shorts.size < 8) {
-            val sp = searchPageInternal("$baseQuery #shorts", shortsOnly = true, continuation = null)
+            val shQuery = if (usePersonal) "${personalKeywords[refreshSeed % personalKeywords.size]} #shorts" else "$primaryQuery #shorts"
+            val sp = searchPageInternal(shQuery, shortsOnly = true, continuation = null)
             sp.videos.forEach { shorts.putIfAbsent(it.id, it.copy(isShort = true)) }
         }
-        TubeFeedPage(videos.values.toList(), shorts.values.toList(), nextToken, fromBrowse = false)
+        val freshVideos = videos.values.filter { it.id !in excludeIds }.ifEmpty { videos.values.toList() }
+        val freshShorts = shorts.values.filter { it.id !in excludeIds }.ifEmpty { shorts.values.toList() }
+        TubeFeedPage(
+            videos = if (refreshSeed > 0) freshVideos.shuffled() else freshVideos,
+            shorts = if (refreshSeed > 0) freshShorts.shuffled() else freshShorts,
+            continuationToken = nextToken,
+            fromBrowse = false
+        )
     }
 
     suspend fun loadMoreFeed(category: TubeCategoryChip, page: TubeFeedPage, pageIndex: Int): TubeFeedPage =
@@ -369,18 +403,33 @@ object TubeInnerTubeClient {
             searchPageInternal(rotatedQuery, shortsOnly = false, continuation = null)
         }
 
-    suspend fun fetchShortsFeed(topic: String = "viral shorts trending"): List<TubeVideo> =
-        withContext(Dispatchers.IO) {
-            val page = searchPageInternal(topic, shortsOnly = true, continuation = null)
-            (page.shorts + page.videos).distinctBy { it.id }.map { it.copy(isShort = true) }
-        }
+    private fun normalizeShortDedupeKey(title: String): String =
+        title.lowercase(Locale.US).replace(Regex("#shorts|[^a-z0-9]"), "").take(36)
+
+    suspend fun fetchShortsFeed(
+        topic: String = "viral shorts trending",
+        excludeIds: Set<String> = emptySet()
+    ): List<TubeVideo> = withContext(Dispatchers.IO) {
+        val page = searchPageInternal(topic, shortsOnly = true, continuation = null)
+        val seenTitles = HashSet<String>()
+        val raw = (page.shorts + page.videos)
+            .distinctBy { it.id }
+            .map { it.copy(isShort = true) }
+            .filter { s ->
+                val tk = normalizeShortDedupeKey(s.title)
+                tk.length < 6 || seenTitles.add(tk)
+            }
+        val unseen = raw.filter { it.id !in excludeIds }
+        (if (unseen.size >= 6) unseen else raw).shuffled()
+    }
 
     /**
      * Collects up to [targetCount] unique Shorts (500+ supported) by walking InnerTube search
-     * continuations and rotating diverse #shorts topics whenever one query runs out.
+     * continuations and rotating diverse #shorts topics, skipping duplicates by ID & title.
      */
     suspend fun fetchShortsBatch(
         targetCount: Int,
+        excludeIds: Set<String> = emptySet(),
         onProgress: ((found: Int) -> Unit)? = null
     ): List<TubeVideo> = withContext(Dispatchers.IO) {
         val goal = targetCount.coerceIn(1, 1200)
@@ -400,20 +449,34 @@ object TubeInnerTubeClient {
             "cute animals #shorts",
             "dance choreography #shorts",
             "science experiments #shorts",
-            "movie scenes #shorts"
-        )
+            "movie scenes #shorts",
+            "car edits supercar #shorts",
+            "football goals #shorts",
+            "street food #shorts",
+            "comedy skit #shorts",
+            "art drawing timelapse #shorts",
+            "magic tricks #shorts",
+            "workout fitness #shorts",
+            "diy craft #shorts"
+        ).shuffled()
         val collected = LinkedHashMap<String, TubeVideo>()
+        val seenTitles = HashSet<String>()
         for (topic in topics) {
             if (collected.size >= goal) break
             var continuation: String? = null
             var pagesForTopic = 0
-            while (collected.size < goal && pagesForTopic < 8) {
+            while (collected.size < goal && pagesForTopic < 6) {
                 val page = searchPageInternal(topic, shortsOnly = true, continuation = continuation)
                 val items = (page.shorts + page.videos).map { it.copy(isShort = true) }
                 if (items.isEmpty()) break
                 val before = collected.size
                 items.forEach { s ->
-                    if (collected.size < goal) collected.putIfAbsent(s.id, s)
+                    if (collected.size < goal && s.id !in excludeIds && s.id !in collected) {
+                        val tk = normalizeShortDedupeKey(s.title)
+                        if (tk.length < 6 || seenTitles.add(tk)) {
+                            collected[s.id] = s
+                        }
+                    }
                 }
                 if (collected.size > before) onProgress?.invoke(collected.size)
                 continuation = page.continuationToken
@@ -784,6 +847,19 @@ object TubeInnerTubeClient {
             audioFallback
         }
 
+    /**
+     * Queries `IOS` client specifically for ALL AI-dubbed audio languages (Hindi, Bangla, Arabic,
+     * Spanish, etc.) and real CC caption tracks, because `IOS_PRODUCER` returns only original audio.
+     */
+    suspend fun fetchAudioTracksAndCaptions(video: TubeVideo): Pair<List<TubeQualityStream>, List<TubeCaptionTrack>> =
+        withContext(Dispatchers.IO) {
+            val iosSpec = playerClients.firstOrNull { it.tag == "IOS" }
+                ?: return@withContext emptyList<TubeQualityStream>() to emptyList()
+            val resolved = runCatching { requestPlayer(video, iosSpec) }.getOrNull()
+                ?: return@withContext emptyList<TubeQualityStream>() to emptyList()
+            resolved.audioLanguages to resolved.captionTracks
+        }
+
     private fun requestPlayer(video: TubeVideo, spec: PlayerClientSpec): TubeResolvedPlayback? {
         val body = buildJsonObject {
             putJsonObject("context") {
@@ -877,9 +953,14 @@ object TubeInnerTubeClient {
                     }
                     mime.startsWith("audio/") -> {
                         val sr = obj["audioSampleRate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                        val trackObj = obj["audioTrack"]?.jsonObject
+                        val trackId = trackObj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val trackName = trackObj?.get("displayName")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val isDef = trackObj?.get("audioIsDefault")?.jsonPrimitive?.contentOrNull?.equals("true", true) == true
+                        val baseLabel = if (mime.contains("opus")) "OPUS ${bitrate / 1000}k" else "AAC ${bitrate / 1000}k"
                         audioList += TubeQualityStream(
                             itag = obj["itag"]?.jsonPrimitive?.intOrNull ?: 0,
-                            qualityLabel = if (mime.contains("opus")) "OPUS ${bitrate / 1000}k" else "AAC ${bitrate / 1000}k",
+                            qualityLabel = if (trackName.isNotBlank()) "$trackName · $baseLabel" else baseLabel,
                             height = 0,
                             url = url,
                             mimeType = mime,
@@ -889,11 +970,29 @@ object TubeInnerTubeClient {
                             audioOnly = true,
                             bitrate = bitrate,
                             sampleRate = sr,
-                            contentLength = clen
+                            contentLength = clen,
+                            audioTrackId = trackId,
+                            audioTrackName = trackName,
+                            isDefaultAudio = isDef
                         )
                     }
                 }
             }
+
+            val captionTracks = mutableListOf<TubeCaptionTrack>()
+            root["captions"]?.jsonObject
+                ?.get("playerCaptionsTracklistRenderer")?.jsonObject
+                ?.get("captionTracks")?.jsonArray
+                ?.forEach { elem ->
+                    val co = elem.jsonObject
+                    val rawBase = co["baseUrl"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                    val langCode = co["languageCode"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val label = readText(co["name"]).ifBlank { langCode.uppercase(Locale.US) }
+                    val vttUrl = if ("fmt=" in rawBase) rawBase else {
+                        if ("?" in rawBase) "$rawBase&fmt=vtt" else "$rawBase?fmt=vtt"
+                    }
+                    captionTracks += TubeCaptionTrack(languageCode = langCode, label = label, url = vttUrl)
+                }
 
             val sortedMuxed = muxed.distinctBy { it.qualityLabel }.sortedByDescending { it.height }
             val sortedAdaptive = adaptiveVideos
@@ -905,8 +1004,12 @@ object TubeInnerTubeClient {
                 )
                 .distinctBy { "${it.height}p" }
             val sortedAudio = audioList
-                .sortedWith(compareByDescending<TubeQualityStream> { it.isOpus }.thenByDescending { it.bitrate })
-                .distinctBy { "${it.isOpus}_${it.bitrate / 20_000}" }
+                .sortedWith(
+                    compareByDescending<TubeQualityStream> { it.isDefaultAudio }
+                        .thenByDescending { it.isOpus }
+                        .thenByDescending { it.bitrate }
+                )
+                .distinctBy { "${it.audioTrackId}_${it.isOpus}_${it.bitrate / 20_000}" }
 
             if (sortedMuxed.isEmpty() && sortedAdaptive.isEmpty() && hlsUrl.isNullOrBlank() && sortedAudio.isEmpty()) {
                 return null
@@ -930,7 +1033,8 @@ object TubeInnerTubeClient {
                 hlsUrl = hlsUrl,
                 muxedStreams = sortedMuxed,
                 adaptiveVideoStreams = sortedAdaptive,
-                audioStreams = sortedAudio
+                audioStreams = sortedAudio,
+                captionTracks = captionTracks.distinctBy { it.languageCode.ifBlank { it.label } }
             )
         }
     }

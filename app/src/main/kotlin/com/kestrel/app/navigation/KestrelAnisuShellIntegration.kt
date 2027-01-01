@@ -400,7 +400,10 @@ fun KestrelAnisuShellHost(
                 onOpenIptv = onOpenIptv,
                 onOpenDownloads = onOpenDownloads,
                 onOpenSearch = { selectedTabName = AtelierNavTabId.SEARCH.name },
-                onFullscreenOverlayChanged = { homeInFullscreenSubscreen = it }
+                onFullscreenOverlayChanged = { homeInFullscreenSubscreen = it },
+                continueWatching = remember(watching, libraryHistory) {
+                    (watching + libraryHistory).distinctBy { "${it.providerId}_${it.mediaId}" }
+                }
             )
         }
     }

@@ -400,15 +400,17 @@ class CloudStreamAdapter(
                                 )
                                 return@runCatching
                             }
+                            val pluginInterceptor = resolveVideoInterceptor(api, link)
                             // Queue un-extracted HubCloud/GDFlix/GDLink/MixDrop/Pixeldrain page URLs so we
-                            // resolve them to playable direct streams just like Hikari's EmbedFileResolver.
-                            if (HikariEmbedAndFallbackResolver.isEmbedOrFileHostPage(mapped.url)) {
+                            // resolve them to playable direct streams — unless the plugin owns this link
+                            // with a custom getVideoInterceptor (never hijack plugin-owned streams!).
+                            if (pluginInterceptor == null && HikariEmbedAndFallbackResolver.isEmbedOrFileHostPage(mapped.url)) {
                                 pendingEmbedPages.add(mapped)
                                 return@runCatching
                             }
                             if (!seenStreamKeys.add("${mapped.url}|${mapped.extractorName}")) return@runCatching
 
-                            resolveVideoInterceptor(api, link)?.let { interceptor ->
+                            pluginInterceptor?.let { interceptor ->
                                 VideoInterceptorRegistry.register(mapped.id, mapped.url, interceptor)
                             }
                             mapped.companionAudioUrl?.trim()?.takeIf { it.startsWith("http", true) }?.let { compAudio ->

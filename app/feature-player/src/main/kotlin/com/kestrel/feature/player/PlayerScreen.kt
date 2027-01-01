@@ -1619,7 +1619,9 @@ fun PlayerScreen(
                                     source = curSrc,
                                     subtitleConfigs = emptyList(),
                                     resumePositionMs = reconnectAt,
-                                    forceFallbackMode = if (isHls && !hasCustomInterceptor) 3 else 0
+                                    // Preserve original plugin Referer/Origin/Cookie headers on first
+                                    // stall reconnect (stripping headers at 00:18 turned slow streams into HTTP 404!).
+                                    forceFallbackMode = 0
                                 )
                             }.isSuccess
                             if (!swapped) {
@@ -3029,10 +3031,14 @@ fun PlayerScreen(
                                     }
                                 }
                             )
-                            KestrelOutlinedButton(
-                                text = "Sources",
-                                onClick = { sheetMode = PlayerSheetMode.SOURCES }
-                            )
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { sheetMode = PlayerSheetMode.SOURCES },
+                                shape = RoundedCornerShape(14.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF1F5F2))
+                            ) {
+                                Text("Sources", color = Color(0xFFF1F5F2), style = MaterialTheme.typography.labelLarge)
+                            }
                         } else {
                             KestrelPrimaryButton(
                                 text = "Retry CF",
@@ -3047,12 +3053,19 @@ fun PlayerScreen(
                                 }
                             )
                         }
-                        KestrelOutlinedButton(
-                            text = if (internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG) "Use Exo+" else "Use FFmpeg+",
-                            onClick = switchInternalEngine
-                        )
-                        KestrelOutlinedButton(
-                            text = "External Player",
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = switchInternalEngine,
+                            shape = RoundedCornerShape(14.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF1F5F2))
+                        ) {
+                            Text(
+                                text = if (internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG) "Use Exo+" else "Use FFmpeg+",
+                                color = Color(0xFFF1F5F2),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        androidx.compose.material3.OutlinedButton(
                             onClick = {
                                 KestrelDecoderCompat.openExternalPlayer(
                                     context = context,
@@ -3060,8 +3073,13 @@ fun PlayerScreen(
                                     title = session.details.title,
                                     resumePositionMs = lastGoodPositionRef[0]
                                 )
-                            }
-                        )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF1F5F2))
+                        ) {
+                            Text("External Player", color = Color(0xFFF1F5F2), style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }

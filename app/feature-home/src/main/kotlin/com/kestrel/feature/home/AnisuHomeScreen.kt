@@ -192,7 +192,8 @@ fun AnisuHomeScreen(
     onOpenIptv: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
-    onFullscreenOverlayChanged: (Boolean) -> Unit = {}
+    onFullscreenOverlayChanged: (Boolean) -> Unit = {},
+    continueWatching: List<com.kestrel.domain.model.LibraryEntry> = emptyList()
 ) {
     var expandedCategoryRowKey by remember { mutableStateOf<String?>(null) }
     var activeFranchise by remember { mutableStateOf<FranchiseUniverseSpec?>(null) }
@@ -722,6 +723,18 @@ fun AnisuHomeScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (continueWatching.isNotEmpty() && activeDiscoverType == null && activeDiscoverGenre == null) {
+                item(key = "anisu_continue_watching", contentType = "anisu_continue_watching") {
+                    HomeContinueWatchingRow(
+                        title = "Continue Watching",
+                        entries = continueWatching,
+                        onResume = onPlayMedia,
+                        horizontalPadding = 16.dp,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 14.dp)
+                    )
                 }
             }
 

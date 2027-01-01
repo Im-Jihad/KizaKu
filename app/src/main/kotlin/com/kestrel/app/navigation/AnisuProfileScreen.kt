@@ -725,29 +725,24 @@ fun AnisuProfileScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
 
-                    // 2x3 Quick Actions Tile Grid (matches Personal reference)
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Casual borderless, iconless profile quick-links row (no boxes, no icons)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             ProfileQuickActionButton(
                                 icon = Icons.Outlined.Download,
                                 label = "Downloads",
-                                iconTint = accent,
-                                cardBg = cardBg,
-                                cardBorder = cardBorder,
                                 onClick = onOpenDownloads,
                                 modifier = Modifier.weight(1f)
                             )
                             ProfileQuickActionButton(
                                 icon = Icons.Outlined.StarOutline,
                                 label = "My List",
-                                iconTint = accent,
-                                cardBg = cardBg,
-                                cardBorder = cardBorder,
                                 onClick = {
                                     selectedBucket = WatchlistBucket.FAVOURITES
                                     libraryOverlay = ProfileLibraryOverlay.MY_LIST
@@ -757,41 +752,30 @@ fun AnisuProfileScreen(
                             ProfileQuickActionButton(
                                 icon = Icons.Outlined.PlayCircleOutline,
                                 label = "Continue",
-                                iconTint = accent,
-                                cardBg = cardBg,
-                                cardBorder = cardBorder,
                                 onClick = { libraryOverlay = ProfileLibraryOverlay.CONTINUE },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             ProfileQuickActionButton(
                                 icon = Icons.Outlined.CollectionsBookmark,
                                 label = "Collection",
-                                iconTint = accent,
-                                cardBg = cardBg,
-                                cardBorder = cardBorder,
                                 onClick = { libraryOverlay = ProfileLibraryOverlay.COLLECTION },
                                 modifier = Modifier.weight(1f)
                             )
                             ProfileQuickActionButton(
                                 icon = Icons.Rounded.MusicNote,
                                 label = "Music",
-                                iconTint = accent,
-                                cardBg = cardBg,
-                                cardBorder = cardBorder,
                                 onClick = onOpenMusic,
                                 modifier = Modifier.weight(1f)
                             )
                             ProfileQuickActionButton(
                                 icon = Icons.Outlined.LiveTv,
                                 label = "IPTV",
-                                iconTint = accent,
-                                cardBg = cardBg,
-                                cardBorder = cardBorder,
                                 onClick = onOpenIptv,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1154,6 +1138,7 @@ fun AnisuProfileScreen(
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 private fun ProfileQuickActionButton(
     icon: ImageVector,
@@ -1164,29 +1149,17 @@ private fun ProfileQuickActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    Box(
         modifier = modifier
-            .height(74.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(cardBg)
-            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = iconTint,
-            modifier = Modifier.size(21.dp)
-        )
-        Spacer(Modifier.height(6.dp))
         Text(
             text = label,
-            color = if (KestrelTheme.colors.isLightTheme) KestrelTheme.colors.textPrimary else Color.White,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = if (KestrelTheme.colors.isLightTheme) KestrelTheme.colors.textPrimary else Color.White.copy(alpha = 0.90f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
