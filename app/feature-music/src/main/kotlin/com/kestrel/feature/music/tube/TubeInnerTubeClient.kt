@@ -929,7 +929,19 @@ object TubeInnerTubeClient {
         val thumb = obj["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
         val avatar = obj["channelThumbnailSupportedRenderers"]?.jsonObject?.get("channelThumbnailWithLinkRenderer")?.jsonObject?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
         val isShort = forceShort || title.contains("#shorts", ignoreCase = true) || duration.equals("SHORTS", ignoreCase = true) || isShortDuration(duration)
-        return TubeVideo(id, title, channel, channelId, avatar?.let { normalizeThumb(it) }, normalizeThumb(thumb), if (isLive) "LIVE" else duration, views, published, isShort, isLive)
+        return TubeVideo(
+            id = id,
+            title = title,
+            channelName = channel,
+            channelId = channelId,
+            channelAvatarUrl = avatar?.let { normalizeThumb(it) },
+            thumbnailUrl = normalizeThumb(thumb),
+            durationLabel = if (isLive) "LIVE" else duration,
+            viewCountLabel = views,
+            publishedLabel = published,
+            isShort = isShort,
+            isLive = isLive
+        )
     }
 
     private fun parseLockupViewModel(obj: JsonObject, forceShort: Boolean): TubeVideo? {
@@ -949,7 +961,19 @@ object TubeInnerTubeClient {
         val thumb = obj["contentImage"]?.jsonObject?.get("thumbnailViewModel")?.jsonObject?.get("image")?.jsonObject?.get("sources")?.jsonArray?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
         val duration = findKey(obj["contentImage"], "thumbnailBadgeViewModel")?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
         val isShort = forceShort || title.contains("#shorts", ignoreCase = true) || isShortDuration(duration)
-        return TubeVideo(id, title, channel, channelId, avatar?.let { normalizeThumb(it) }, normalizeThumb(thumb), duration, views, published, isShort, false)
+        return TubeVideo(
+            id = id,
+            title = title,
+            channelName = channel,
+            channelId = channelId,
+            channelAvatarUrl = avatar?.let { normalizeThumb(it) },
+            thumbnailUrl = normalizeThumb(thumb),
+            durationLabel = duration,
+            viewCountLabel = views,
+            publishedLabel = published,
+            isShort = isShort,
+            isLive = false
+        )
     }
 
     private fun parseReelRenderer(obj: JsonObject): TubeVideo? {
