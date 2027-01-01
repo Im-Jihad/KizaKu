@@ -220,11 +220,11 @@ fun Modifier.liquidGlassSurface(
             val cr = CornerRadius(r, r)
             val shape = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, cr)) }
 
-            val blurPx = cfg.blurRadiusDp * density
+            val blurPx = min(cfg.blurRadiusDp * density, 56f)
             val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             val frost = currentBlurPct.coerceIn(0, 100) / 100f
-            val hasRealBackdrop = bd != null && (bd.blurred != null || canBlur)
-            val extraFrost = if (hasRealBackdrop) 0f else (0.16f + 0.24f * frost)
+            val hasRealBackdrop = bd != null && (bd.blurred != null || (canBlur && blurPx > 0.5f))
+            val extraFrost = if (hasRealBackdrop) 0f else (0.28f + 0.28f * frost)
 
             // Crisp cool dark slate-glass veil matching iOS 26 dark Liquid Glass (no brown/olive cast)
             val baseTint = if (light) {
@@ -332,11 +332,9 @@ fun Modifier.liquidGlassSurface(
                         clipPath(shape) {
                             translate(-pad, -pad) { drawLayer(blurLayer) }
                         }
-                    } else {
-                        clipPath(shape) {
-                            translate(-ox, -oy) { drawLayer(bd.layer) }
-                        }
                     }
+                    // Never draw raw unblurred bd.layer underneath translucent bars on API < 31
+                    // (otherwise sharp background text bleeds straight across navigation labels).
                 }
 
                 // 2) Cool frosted tint + specular glass depth ------------------------------

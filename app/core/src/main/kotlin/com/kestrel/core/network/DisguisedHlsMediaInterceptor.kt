@@ -490,10 +490,65 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             // when Referer/Origin/User-Agent doesn't match what their player expects.
             val isHtmlPayload = looksLikeHtmlDocument(sample)
             if (isHtmlPayload && isExplicitMediaRequest) {
+                val sampleTextLower = String(sample, Charsets.UTF_8).lowercase(Locale.US)
+                val looksLikeCf200 = "cf-turnstile" in sampleTextLower ||
+                    "challenge-platform" in sampleTextLower ||
+                    "__cf_chl_opt" in sampleTextLower ||
+                    "just a moment" in sampleTextLower ||
+                    "checking your browser" in sampleTextLower
+                if (looksLikeCf200 && KestrelGlobalInterceptors.isMediaHeaderProbe.get() != true && !chain.call().isCanceled()) {
+                    val cfDelegate = KestrelGlobalInterceptors.cloudflareDelegate
+                    if (cfDelegate != null) {
+                        val retryWithCf = originalReq.newBuilder()
+                            .removeHeader(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM)
+                            .build()
+                        val cfResp = runCatching {
+                            val prevGuard = KestrelGlobalInterceptors.isInDirectCfDelegateCall.get() ?: false
+                            KestrelGlobalInterceptors.isInDirectCfDelegateCall.set(true)
+                            try {
+                                cfDelegate.intercept(
+                                    object : Interceptor.Chain by chain {
+                                        override fun request(): Request = retryWithCf
+                                    }
+                                )
+                            } finally {
+                                KestrelGlobalInterceptors.isInDirectCfDelegateCall.set(prevGuard)
+                            }
+                        }.getOrNull()
+                        if (cfResp != null && cfResp.isSuccessful) {
+                            val cfBody = cfResp.body
+                            val cfSample = runCatching {
+                                if (cfBody != null) {
+                                    val src = cfBody.source()
+                                    src.request(512L)
+                                    src.buffer.clone().readByteArray(minOf(src.buffer.size, 512L))
+                                } else ByteArray(0)
+                            }.getOrDefault(ByteArray(0))
+                            if (cfSample.isNotEmpty() && !looksLikeHtmlDocument(cfSample)) {
+                                response.close()
+                                return if (findExtM3uOffset(cfSample) >= 0 && cfBody != null) {
+                                    rebuildStreamResponse(
+                                        response = cfResp,
+                                        source = cfBody.source(),
+                                        mediaType = HLS_MIME,
+                                        contentTypeHeader = "application/vnd.apple.mpegurl; charset=utf-8",
+                                        adjustedLen = -1L,
+                                        dropRange = true
+                                    )
+                                } else cfResp
+                            }
+                            cfResp.close()
+                        } else {
+                            cfResp?.close()
+                        }
+                    }
+                }
                 if (canProbeHeaders && !isStrictSigned && !isExplicitCfChallenge && !chain.call().isCanceled()) {
                     val htmlRetryStrategies = listOf(
                         HeaderStrategy.SELF_BROWSER,
                         HeaderStrategy.APEX_SLASH_REFERER,
+                        HeaderStrategy.APEX_REFERER,
+                        HeaderStrategy.REFERER_ONLY,
                         HeaderStrategy.STREAM_ORIGIN,
                         HeaderStrategy.REFERER_ORIGIN,
                         HeaderStrategy.NO_ORIGIN,

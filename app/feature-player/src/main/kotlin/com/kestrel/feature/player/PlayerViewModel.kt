@@ -324,12 +324,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun tryNextStreamSource(currentPositionMs: Long, fromAutoFailover: Boolean = false): StreamSource? {
-        if (fromAutoFailover) {
-            // Never auto-switch away from the user's selected server (e.g. AniSnatch -> MovieBox,
-            // or AnimeDekho HLS -> MultiHLS). Users pick servers explicitly from Sources.
+        val session = _uiState.value.session ?: return null
+        if (fromAutoFailover && session.isManuallySelected) {
+            // Respect explicit manual picks; auto-selected sessions fail over to the next server
+            // automatically when a host returns 502 HTML / 404 / 403 / stalls.
             return null
         }
-        val session = _uiState.value.session ?: return null
         failedSourceIds.add(session.selectedSource.id)
         failedSourceUrls.add(session.selectedSource.url)
         val next = session.links.streams.firstOrNull { candidate ->
@@ -376,11 +376,11 @@ class PlayerViewModel @Inject constructor(
         markCurrentFailed: Boolean = true,
         fromAutoFailover: Boolean = false
     ): StreamSource? {
-        if (fromAutoFailover) {
-            // Never silently hijack the user's selected server on TV either.
+        val session = _uiState.value.session ?: return null
+        if (fromAutoFailover && session.isManuallySelected) {
+            // Respect explicit manual picks on TV while allowing auto-selected sessions to fail over.
             return null
         }
-        val session = _uiState.value.session ?: return null
         if (markCurrentFailed) {
             failedSourceIds.add(session.selectedSource.id)
         }

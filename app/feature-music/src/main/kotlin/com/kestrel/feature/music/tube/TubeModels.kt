@@ -255,6 +255,24 @@ data class TubeCommentItem(
 )
 
 @Immutable
+data class TubeCommentsPage(
+    val items: List<TubeCommentItem> = emptyList(),
+    val continuationToken: String? = null,
+    val totalCountLabel: String? = null
+)
+
+@Immutable
+data class TubeShortsPackProgress(
+    val targetCount: Int,
+    val completedCount: Int = 0,
+    val failedCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val currentTitle: String = "",
+    val isRunning: Boolean = false,
+    val statusLabel: String = "Preparing…"
+)
+
+@Immutable
 data class TubeLyricLine(
     val timeMs: Long,
     val text: String

@@ -71,7 +71,8 @@ fun PosterGlassDock(
     backdrop: GlassBackdrop?,
     modifier: Modifier = Modifier
 ) {
-    val config = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 76) }
+    val config = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 96) }
+    val hasBlurApi = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     val select by rememberUpdatedState(onSelect)
     var drag by remember { mutableStateOf<Int?>(null) }
     val shown = drag ?: selectedIndex
@@ -87,15 +88,25 @@ fun PosterGlassDock(
     )
     val glass = @Composable { m: Modifier ->
         m
-            .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.55f))
+            .shadow(16.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.48f), spotColor = Color.Black.copy(alpha = 0.58f))
             .clip(CircleShape)
-            .liquidGlassSurface(28.dp, true, Color(0xFF23262E), backdrop, config, bar = true)
+            .liquidGlassSurface(30.dp, true, Color(0xFF282C36), backdrop, config, bar = true)
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0x661C1F26), Color(0x88101217))
+                    if (hasBlurApi) {
+                        listOf(Color(0x9E2C303A), Color(0xB8181B22))
+                    } else {
+                        listOf(Color(0xE02A2E38), Color(0xEC161920))
+                    }
                 )
             )
-            .border(0.85.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+            .border(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.14f))
+                ),
+                shape = CircleShape
+            )
     }
 
     Box(
@@ -110,7 +121,7 @@ fun PosterGlassDock(
                         .offset(y = slideY)
                         .graphicsLayer { alpha = dockAlpha }
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(60.dp)
                 )
                     .padding(4.dp)
                     .pointerInput(items.size) {
@@ -132,7 +143,7 @@ fun PosterGlassDock(
                 val slotWidth = maxWidth / items.size
                 val pillX by animateDpAsState(
                     targetValue = slotWidth * shown.coerceAtLeast(0),
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
                     label = "dockPill"
                 )
                 if (shown >= 0) {
@@ -144,19 +155,19 @@ fun PosterGlassDock(
                             .clip(CircleShape)
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.12f))
+                                    listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.18f))
                                 )
                             )
-                            .border(0.6.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.30f), CircleShape)
                     )
                 }
                 Row(Modifier.fillMaxSize()) {
                     items.forEachIndexed { index, item ->
                         val active = index == shown
-                        val tint = if (active) Color.White else Color.White.copy(alpha = 0.68f)
+                        val tint = if (active) Color.White else Color.White.copy(alpha = 0.78f)
                         val iconScale by animateFloatAsState(
-                            targetValue = if (active) 1.06f else 0.96f,
-                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
+                            targetValue = if (active) 1.05f else 0.96f,
+                            animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
                             label = "dockIconScale"
                         )
                         Column(
@@ -191,7 +202,7 @@ fun PosterGlassDock(
                             Text(
                                 text = item.label,
                                 color = tint,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Clip
@@ -208,7 +219,7 @@ fun PosterGlassDock(
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             Box(
-                glass(Modifier.size(52.dp)).clickable(onClick = onSearch),
+                glass(Modifier.size(54.dp)).clickable(onClick = onSearch),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Outlined.Search, "Search", Modifier.size(24.dp), Color.White)

@@ -145,6 +145,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -155,11 +156,18 @@ import com.kestrel.core.preferences.KIZAKU_MODULE_TUBE_ID
 import com.kestrel.core.preferences.KizakuModulesStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
@@ -241,7 +249,18 @@ fun KizakuTubeScreen(
     val likedIds = remember { mutableStateMapOf<String, Boolean>() }
     val dislikedIds = remember { mutableStateMapOf<String, Boolean>() }
     val subscribedChannels = remember { mutableStateMapOf<String, Boolean>() }
-    val savedDownloads = remember { mutableStateListOf<TubeSavedDownload>() }
+    val savedDownloads = remember {
+        mutableStateListOf<TubeSavedDownload>().apply {
+            addAll(loadSavedTubeDownloads(context))
+        }
+    }
+    var showShortsPackDialog by remember { mutableStateOf(false) }
+    var shortsPackProgress by remember { mutableStateOf<TubeShortsPackProgress?>(null) }
+    var shortsPackJob by remember { mutableStateOf<Job?>(null) }
+    var offlineShortsPagerOpen by remember { mutableStateOf(false) }
+    var offlineShortsStartIndex by remember { mutableIntStateOf(0) }
+    var isLoadingMoreShorts by remember { mutableStateOf(false) }
+    var shortsTopicIndex by remember { mutableIntStateOf(0) }
 
     // Dedicated ExoPlayer (NO callTimeout client!)
     val exoPlayer = remember(context) {
@@ -255,7 +274,10 @@ fun KizakuTubeScreen(
     var activePlayback by remember { mutableStateOf<TubeResolvedPlayback?>(null) }
     var activeRelated by remember { mutableStateOf<List<TubeVideo>>(emptyList()) }
     var activeComments by remember { mutableStateOf<List<TubeCommentItem>>(emptyList()) }
+    var activeCommentsToken by remember { mutableStateOf<String?>(null) }
+    var activeCommentsTotalLabel by remember { mutableStateOf<String?>(null) }
     var isLoadingComments by remember { mutableStateOf(false) }
+    var isLoadingMoreComments by remember { mutableStateOf(false) }
     var isPlayerExpanded by remember { mutableStateOf(false) }
     var isPlayerFullscreen by remember { mutableStateOf(false) }
     var isResolvingStream by remember { mutableStateOf(false) }
@@ -266,6 +288,7 @@ fun KizakuTubeScreen(
     var miniPlaying by remember { mutableStateOf(false) }
     var miniProgress by remember { mutableFloatStateOf(0f) }
     var triedClients by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var triedHlsFallbackForId by remember { mutableStateOf<String?>(null) }
     var resolveJob by remember { mutableStateOf<Job?>(null) }
     var commentsJob by remember { mutableStateOf<Job?>(null) }
     var downloadSheetVideo by remember { mutableStateOf<TubeVideo?>(null) }
@@ -285,8 +308,26 @@ fun KizakuTubeScreen(
     }
 
     fun fallbackNextClient(video: TubeVideo, forceAudio: Boolean) {
-        val nextTried = triedClients + (activePlayback?.clientTag?.takeIf { it.isNotBlank() } ?: "IOS")
-        if (nextTried.size >= 5) {
+        val currentPb = activePlayback
+        val currentHls = currentPb?.hlsUrl
+        if (!forceAudio && !currentHls.isNullOrBlank() && triedHlsFallbackForId != video.id) {
+            triedHlsFallbackForId = video.id
+            val hlsStream = TubeQualityStream(
+                qualityLabel = "Auto",
+                height = 720,
+                url = currentHls,
+                mimeType = "application/x-mpegURL",
+                userAgent = currentPb.clientUserAgent,
+                isHls = true,
+                isMuxed = true
+            )
+            playerError = null
+            isResolvingStream = false
+            playStream(currentPb, hlsStream, forceAudioOnly = false)
+            return
+        }
+        val nextTried = triedClients + (currentPb?.clientTag?.takeIf { it.isNotBlank() } ?: "IOS_PRODUCER")
+        if (nextTried.size >= 6) {
             playerError = "Stream unavailable. Tap Retry."
             isResolvingStream = false
             return
@@ -362,9 +403,34 @@ fun KizakuTubeScreen(
     fun loadCommentsFor(videoId: String, token: String? = null) {
         commentsJob?.cancel()
         isLoadingComments = true
+        isLoadingMoreComments = false
+        activeCommentsToken = null
         commentsJob = scope.launch {
-            activeComments = TubeInnerTubeClient.fetchComments(videoId, token)
+            val page = TubeInnerTubeClient.fetchCommentsPage(videoId, token)
+            if (activeVideo?.id == videoId) {
+                activeComments = page.items
+                activeCommentsToken = page.continuationToken
+                activeCommentsTotalLabel = page.totalCountLabel
+            }
             isLoadingComments = false
+        }
+    }
+
+    fun loadMoreComments() {
+        val vid = activeVideo?.id ?: return
+        val tok = activeCommentsToken ?: return
+        if (isLoadingMoreComments || isLoadingComments) return
+        isLoadingMoreComments = true
+        scope.launch {
+            val page = TubeInnerTubeClient.fetchCommentsPage(vid, tok)
+            if (activeVideo?.id == vid) {
+                val existing = activeComments.mapTo(HashSet()) { it.author + "|" + it.text.take(64) }
+                val fresh = page.items.filter { existing.add(it.author + "|" + it.text.take(64)) }
+                activeComments = activeComments + fresh
+                activeCommentsToken = page.continuationToken
+                if (!page.totalCountLabel.isNullOrBlank()) activeCommentsTotalLabel = page.totalCountLabel
+            }
+            isLoadingMoreComments = false
         }
     }
 
@@ -372,11 +438,15 @@ fun KizakuTubeScreen(
         resolveJob?.cancel()
         commentsJob?.cancel()
         triedClients = emptySet()
+        triedHlsFallbackForId = null
         activeVideo = video
         activeQueue = queue
         activePlayback = null
         activeRelated = emptyList()
         activeComments = emptyList()
+        activeCommentsToken = null
+        activeCommentsTotalLabel = null
+        isLoadingMoreComments = false
         musicLyrics = emptyList()
         playerError = null
         isResolvingStream = true
@@ -486,35 +556,51 @@ fun KizakuTubeScreen(
                     else -> "mp4"
                 }
                 val finalFile = File(dir, "${vid.id}_$safeTag.$outExt")
+
+                suspend fun downloadWithFreshRetry(
+                    initialTarget: TubeQualityStream,
+                    dest: File,
+                    audioFlag: Boolean
+                ): Long {
+                    return try {
+                        TubeInnerTubeClient.downloadStreamChunked(
+                            url = initialTarget.url,
+                            userAgent = initialTarget.userAgent,
+                            contentLengthHint = initialTarget.contentLength,
+                            dest = dest,
+                            isAudio = audioFlag
+                        )
+                    } catch (err: Throwable) {
+                        if (err.message?.contains("403") != true) throw err
+                        val refreshed = TubeInnerTubeClient.resolvePlayback(vid) ?: throw err
+                        val freshStream = if (audioFlag) {
+                            refreshed.audioStreams.firstOrNull { it.itag == initialTarget.itag } ?: refreshed.audioStream
+                        } else {
+                            (refreshed.muxedStreams + refreshed.adaptiveVideoStreams)
+                                .firstOrNull { it.height == initialTarget.height && it.isMuxed == initialTarget.isMuxed }
+                                ?: refreshed.pickVideoStream("${initialTarget.height}p")
+                        } ?: throw err
+                        TubeInnerTubeClient.downloadStreamChunked(
+                            url = freshStream.url,
+                            userAgent = freshStream.userAgent,
+                            contentLengthHint = freshStream.contentLength,
+                            dest = dest,
+                            isAudio = audioFlag
+                        )
+                    }
+                }
+
                 if (isAudioOnly || target.isMuxed) {
-                    TubeInnerTubeClient.downloadStreamChunked(
-                        url = target.url,
-                        userAgent = target.userAgent,
-                        contentLengthHint = target.contentLength,
-                        dest = finalFile,
-                        isAudio = isAudioOnly
-                    )
+                    downloadWithFreshRetry(target, finalFile, isAudioOnly)
                 } else {
                     val matchedAudio = pb?.audioStreams?.firstOrNull { a ->
                         if (target.isMp4) a.mimeType.contains("mp4a", true) else a.isOpus
                     } ?: pb?.audioStream
                     val tmpVid = File(dir, ".tmp_${vid.id}_v_${target.itag}.$outExt")
-                    TubeInnerTubeClient.downloadStreamChunked(
-                        url = target.url,
-                        userAgent = target.userAgent,
-                        contentLengthHint = target.contentLength,
-                        dest = tmpVid,
-                        isAudio = false
-                    )
+                    downloadWithFreshRetry(target, tmpVid, false)
                     if (matchedAudio != null) {
                         val tmpAud = File(dir, ".tmp_${vid.id}_a_${matchedAudio.itag}.${if (matchedAudio.isOpus) "webm" else "m4a"}")
-                        TubeInnerTubeClient.downloadStreamChunked(
-                            url = matchedAudio.url,
-                            userAgent = matchedAudio.userAgent,
-                            contentLengthHint = matchedAudio.contentLength,
-                            dest = tmpAud,
-                            isAudio = true
-                        )
+                        downloadWithFreshRetry(matchedAudio, tmpAud, true)
                         val muxedOk = muxMp4VideoAndAudio(tmpVid, tmpAud, finalFile)
                         if (muxedOk && finalFile.length() > 0L) {
                             runCatching { tmpVid.delete() }
@@ -533,12 +619,158 @@ fun KizakuTubeScreen(
                 withContext(Dispatchers.Main) {
                     savedDownloads.removeAll { it.video.id == vid.id && it.qualityLabel == displayLabel }
                     savedDownloads.add(0, TubeSavedDownload(vid, finalFile.absolutePath, finalFile.length(), displayLabel, System.currentTimeMillis()))
+                    saveSavedTubeDownloads(context, savedDownloads.toList())
                     Toast.makeText(context, "Saved $displayLabel (${KizakuModulesStore.formatBytes(finalFile.length())})", Toast.LENGTH_SHORT).show()
                 }
             }.onFailure {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(context, "Download failed: ${it.message}", Toast.LENGTH_SHORT).show()
                 }
+            }
+        }
+    }
+
+    fun startShortsPackDownload(targetCount: Int, qualityPref: String) {
+        shortsPackJob?.cancel()
+        showShortsPackDialog = true
+        shortsPackProgress = TubeShortsPackProgress(
+            targetCount = targetCount,
+            isRunning = true,
+            statusLabel = "Collecting $targetCount Shorts…"
+        )
+        shortsPackJob = scope.launch(Dispatchers.IO) {
+            val dir = File(context.filesDir, "kizaku_tube_downloads").apply { mkdirs() }
+            val existingIds = withContext(Dispatchers.Main) {
+                savedDownloads.filter { it.video.isShort && File(it.localPath).exists() }.map { it.video.id }.toSet()
+            }
+            val found = TubeInnerTubeClient.fetchShortsBatch(targetCount) { count ->
+                shortsPackProgress = shortsPackProgress?.copy(statusLabel = "Found $count / $targetCount Shorts…")
+            }.filter { it.id !in existingIds }.ifEmpty {
+                TubeInnerTubeClient.fetchShortsBatch(targetCount)
+            }
+            val actualTarget = found.size.coerceAtMost(targetCount)
+            if (actualTarget == 0) {
+                withContext(Dispatchers.Main) {
+                    shortsPackProgress = null
+                    Toast.makeText(context, "Could not fetch Shorts list right now", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            shortsPackProgress = TubeShortsPackProgress(
+                targetCount = actualTarget,
+                isRunning = true,
+                statusLabel = "Downloading $actualTarget Shorts ($qualityPref)…"
+            )
+            var done = 0
+            var failed = 0
+            var bytesTotal = 0L
+            val sem = Semaphore(2)
+            val lock = Any()
+            val wantedHeight = qualityPref.filter { it.isDigit() }.toIntOrNull() ?: 480
+            val audioOnlyPack = qualityPref.equals("Audio", ignoreCase = true)
+
+            coroutineScope {
+                found.take(actualTarget).map { shortItem ->
+                    async {
+                        sem.withPermit {
+                            val saved = runCatching {
+                                val resolved = TubeInnerTubeClient.resolvePlayback(shortItem) ?: error("Unavailable")
+                                val enrichedVideo = shortItem.copy(
+                                    title = resolved.title.ifBlank { shortItem.title },
+                                    channelName = resolved.channelName.ifBlank { shortItem.channelName },
+                                    channelId = resolved.channelId.ifBlank { shortItem.channelId },
+                                    viewCountLabel = resolved.viewCountLabel.ifBlank { shortItem.viewCountLabel },
+                                    isShort = true
+                                )
+                                if (audioOnlyPack) {
+                                    val aud = resolved.audioStream ?: error("No audio")
+                                    val outExt = if (aud.isOpus) "webm" else "m4a"
+                                    val outFile = File(dir, "${enrichedVideo.id}_short_aud_${aud.itag}.$outExt")
+                                    TubeInnerTubeClient.downloadStreamChunked(aud.url, aud.userAgent, aud.contentLength, outFile, isAudio = true)
+                                    TubeSavedDownload(enrichedVideo, outFile.absolutePath, outFile.length(), "Audio · Short", System.currentTimeMillis())
+                                } else {
+                                    val candidates = (resolved.muxedStreams + resolved.adaptiveVideoStreams)
+                                        .filter { !it.isHls && it.isMp4 }
+                                        .sortedWith(
+                                            compareBy<TubeQualityStream> { abs(it.height - wantedHeight) }
+                                                .thenByDescending { it.isAvc1 }
+                                                .thenByDescending { it.isMuxed }
+                                        )
+                                    val vidStream = candidates.firstOrNull()
+                                        ?: resolved.muxedStreams.firstOrNull()
+                                        ?: resolved.adaptiveVideoStreams.firstOrNull { !it.isHls }
+                                        ?: error("No stream")
+                                    val outExt = if (vidStream.isMp4) "mp4" else "webm"
+                                    val finalFile = File(dir, "${enrichedVideo.id}_short_${vidStream.height}p.$outExt")
+                                    if (vidStream.isMuxed) {
+                                        TubeInnerTubeClient.downloadStreamChunked(vidStream.url, vidStream.userAgent, vidStream.contentLength, finalFile, isAudio = false)
+                                    } else {
+                                        val aud = resolved.audioStreams.firstOrNull { a ->
+                                            if (vidStream.isMp4) a.mimeType.contains("mp4a", true) else a.isOpus
+                                        } ?: resolved.audioStream
+                                        val tmpV = File(dir, ".tmp_${enrichedVideo.id}_sv.$outExt")
+                                        TubeInnerTubeClient.downloadStreamChunked(vidStream.url, vidStream.userAgent, vidStream.contentLength, tmpV, isAudio = false)
+                                        if (aud != null) {
+                                            val tmpA = File(dir, ".tmp_${enrichedVideo.id}_sa.${if (aud.isOpus) "webm" else "m4a"}")
+                                            TubeInnerTubeClient.downloadStreamChunked(aud.url, aud.userAgent, aud.contentLength, tmpA, isAudio = true)
+                                            val ok = muxMp4VideoAndAudio(tmpV, tmpA, finalFile)
+                                            if (ok && finalFile.length() > 0L) {
+                                                runCatching { tmpV.delete() }
+                                                runCatching { tmpA.delete() }
+                                            } else {
+                                                runCatching { tmpA.delete() }
+                                                runCatching { if (finalFile.exists()) finalFile.delete() }
+                                                tmpV.renameTo(finalFile)
+                                            }
+                                        } else {
+                                            runCatching { if (finalFile.exists()) finalFile.delete() }
+                                            tmpV.renameTo(finalFile)
+                                        }
+                                    }
+                                    TubeSavedDownload(enrichedVideo, finalFile.absolutePath, finalFile.length(), "${vidStream.height}p · Short", System.currentTimeMillis())
+                                }
+                            }.getOrNull()
+
+                            if (saved != null && File(saved.localPath).exists() && saved.sizeBytes > 0L) {
+                                val (curDone, curFailed, curBytes) = synchronized(lock) {
+                                    done++
+                                    bytesTotal += saved.sizeBytes
+                                    Triple(done, failed, bytesTotal)
+                                }
+                                withContext(Dispatchers.Main) {
+                                    savedDownloads.removeAll { it.video.id == saved.video.id && it.qualityLabel == saved.qualityLabel }
+                                    savedDownloads.add(0, saved)
+                                    saveSavedTubeDownloads(context, savedDownloads.toList())
+                                    shortsPackProgress = TubeShortsPackProgress(
+                                        targetCount = actualTarget,
+                                        completedCount = curDone,
+                                        failedCount = curFailed,
+                                        totalBytes = curBytes,
+                                        currentTitle = saved.video.title,
+                                        isRunning = true,
+                                        statusLabel = "Saved $curDone / $actualTarget"
+                                    )
+                                }
+                            } else {
+                                val (curDone, curFailed, curBytes) = synchronized(lock) {
+                                    failed++
+                                    Triple(done, failed, bytesTotal)
+                                }
+                                withContext(Dispatchers.Main) {
+                                    shortsPackProgress = shortsPackProgress?.copy(
+                                        completedCount = curDone,
+                                        failedCount = curFailed,
+                                        totalBytes = curBytes
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            withContext(Dispatchers.Main) {
+                shortsPackProgress = shortsPackProgress?.copy(isRunning = false, statusLabel = "Done! Saved $done Shorts.")
+                Toast.makeText(context, "Saved $done offline Shorts!", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -765,6 +997,7 @@ fun KizakuTubeScreen(
                     )
                     TubeTab.SHORTS -> TubeShortsPagerView(
                         shorts = shortsFeed,
+                        offlineDownloads = savedDownloads,
                         isLoading = isShortsLoading,
                         likedIds = likedIds,
                         subscribedChannels = subscribedChannels,
@@ -788,6 +1021,20 @@ fun KizakuTubeScreen(
                         },
                         onOpenChannel = { id, name, av -> openChannel(id, name, av) },
                         onDownloadShort = { s -> downloadVideoOffline(s, null) },
+                        onOpenPackDownload = { showShortsPackDialog = true },
+                        onLoadMoreShorts = {
+                            if (!isLoadingMoreShorts) {
+                                isLoadingMoreShorts = true
+                                scope.launch {
+                                    val topics = listOf("trending #shorts", "funny #shorts", "anime edits #shorts", "sports #shorts", "music #shorts", "gaming #shorts")
+                                    val extra = TubeInnerTubeClient.fetchShortsFeed(topics[shortsTopicIndex % topics.size])
+                                    shortsTopicIndex++
+                                    val seen = shortsFeed.mapTo(HashSet()) { it.id }
+                                    shortsFeed = shortsFeed + extra.filter { seen.add(it.id) }
+                                    isLoadingMoreShorts = false
+                                }
+                            }
+                        },
                         onOpenSearch = { selectedTab = TubeTab.SEARCH },
                         onExitShorts = { selectedTab = TubeTab.HOME }
                     )
@@ -810,10 +1057,28 @@ fun KizakuTubeScreen(
                     )
                     TubeTab.DOWNLOADS -> TubeDownloadsView(
                         downloads = savedDownloads,
+                        packProgress = shortsPackProgress,
                         moduleVersion = tubeModule?.installedVersion ?: "3.9.5",
                         moduleSizeLabel = KizakuModulesStore.formatBytes(tubeModule?.downloadedBytes ?: 0L),
-                        onPlayOffline = { item -> openVideo(item.video, savedDownloads.map { it.video }) },
-                        onDeleteDownload = { item -> runCatching { File(item.localPath).delete() }; savedDownloads.removeAll { it.video.id == item.video.id } },
+                        onPlayOffline = { item ->
+                            if (item.video.isShort || item.qualityLabel.contains("Short", ignoreCase = true)) {
+                                val shortItems = savedDownloads.filter { it.video.isShort || it.qualityLabel.contains("Short", ignoreCase = true) }
+                                offlineShortsStartIndex = shortItems.indexOfFirst { it.localPath == item.localPath }.coerceAtLeast(0)
+                                offlineShortsPagerOpen = true
+                            } else {
+                                openVideo(item.video, savedDownloads.map { it.video })
+                            }
+                        },
+                        onOpenOfflineShortsPager = {
+                            offlineShortsStartIndex = 0
+                            offlineShortsPagerOpen = true
+                        },
+                        onOpenShortsPackDialog = { showShortsPackDialog = true },
+                        onDeleteDownload = { item ->
+                            runCatching { File(item.localPath).delete() }
+                            savedDownloads.removeAll { it.localPath == item.localPath }
+                            saveSavedTubeDownloads(context, savedDownloads.toList())
+                        },
                         onOpenKizakuDownloads = onOpenKizakuDownloads
                     )
                     TubeTab.YOU -> TubeYouMeeTubeView(
@@ -914,7 +1179,10 @@ fun KizakuTubeScreen(
                     exoPlayer = exoPlayer,
                     playback = activePlayback,
                     comments = activeComments,
+                    commentsTotalLabel = activeCommentsTotalLabel,
+                    hasMoreComments = !activeCommentsToken.isNullOrBlank(),
                     isLoadingComments = isLoadingComments,
+                    isLoadingMoreComments = isLoadingMoreComments,
                     isResolving = isResolvingStream,
                     errorMessage = playerError,
                     selectedQualityLabel = selectedQualityLabel,
@@ -986,6 +1254,7 @@ fun KizakuTubeScreen(
                         Toast.makeText(context, if (next) "Subscribed" else "Unsubscribed", Toast.LENGTH_SHORT).show()
                     },
                     onRequestComments = { if (activeComments.isEmpty() && !isLoadingComments) loadCommentsFor(currentVideo.id, activePlayback?.commentsContinuation) },
+                    onLoadMoreComments = { loadMoreComments() },
                     onPostComment = { text ->
                         if (!TubeAuthManager.isSignedIn) {
                             showGoogleSignIn = true
@@ -1069,6 +1338,37 @@ fun KizakuTubeScreen(
                 onSelectVideo = { s -> downloadSelectedStream(dlVid, downloadSheetPlayback, s, isAudioOnly = false) },
                 onSelectAudio = { a -> downloadSelectedStream(dlVid, downloadSheetPlayback, a, isAudioOnly = true) },
                 onDismiss = { downloadSheetVideo = null }
+            )
+        }
+
+        // Offline Shorts Pack Downloader (20–1000 Shorts cached locally)
+        if (showShortsPackDialog) {
+            TubeShortsPackDialog(
+                progress = shortsPackProgress,
+                onStartPack = { count, quality -> startShortsPackDownload(count, quality) },
+                onCancelPack = {
+                    shortsPackJob?.cancel()
+                    shortsPackJob = null
+                    shortsPackProgress = shortsPackProgress?.copy(isRunning = false, statusLabel = "Stopped. Saved Shorts kept offline.")
+                },
+                onDismiss = { showShortsPackDialog = false }
+            )
+        }
+
+        // TikTok-style Offline Shorts Pager
+        if (offlineShortsPagerOpen) {
+            val offlineShorts = savedDownloads.filter {
+                (it.video.isShort || it.qualityLabel.contains("Short", ignoreCase = true)) && File(it.localPath).exists()
+            }
+            TubeOfflineShortsPager(
+                shorts = offlineShorts,
+                initialIndex = offlineShortsStartIndex,
+                onDelete = { item ->
+                    runCatching { File(item.localPath).delete() }
+                    savedDownloads.removeAll { it.localPath == item.localPath }
+                    saveSavedTubeDownloads(context, savedDownloads.toList())
+                },
+                onClose = { offlineShortsPagerOpen = false }
             )
         }
 
@@ -1210,6 +1510,7 @@ private fun TubeShortShelfCard(short: TubeVideo, onClick: () -> Unit) {
 @Composable
 private fun TubeShortsPagerView(
     shorts: List<TubeVideo>,
+    offlineDownloads: List<TubeSavedDownload>,
     isLoading: Boolean,
     likedIds: Map<String, Boolean>,
     subscribedChannels: Map<String, Boolean>,
@@ -1220,30 +1521,87 @@ private fun TubeShortsPagerView(
     onToggleSubscribe: (channelId: String, name: String) -> Unit,
     onOpenChannel: (channelId: String, name: String, avatar: String?) -> Unit,
     onDownloadShort: (TubeVideo) -> Unit,
+    onOpenPackDownload: () -> Unit,
+    onLoadMoreShorts: () -> Unit,
     onOpenSearch: () -> Unit,
     onExitShorts: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val shortsPlayer = remember(context) { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE; playWhenReady = true } }
+    val shortsLoadControl = remember {
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(12_000, 30_000, 500, 1_000)
+            .build()
+    }
+    val shortsPlayer = remember(context) {
+        ExoPlayer.Builder(context)
+            .setLoadControl(shortsLoadControl)
+            .build()
+            .apply { repeatMode = Player.REPEAT_MODE_ONE; playWhenReady = true }
+    }
     DisposableEffect(shortsPlayer) { onDispose { shortsPlayer.release() } }
 
     var activeShortIndex by remember { mutableIntStateOf(0) }
     var triedClients by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var currentClientTag by remember { mutableStateOf("IOS") }
+    var currentClientTag by remember { mutableStateOf("IOS_PRODUCER") }
     var shortBuffering by remember { mutableStateOf(true) }
     var shortError by remember { mutableStateOf(false) }
     var shortProgress by remember { mutableFloatStateOf(0f) }
     var comments by remember { mutableStateOf<List<TubeCommentItem>>(emptyList()) }
+    var commentsToken by remember { mutableStateOf<String?>(null) }
+    var commentsTotalLabel by remember { mutableStateOf<String?>(null) }
+    var activeCommentVideoId by remember { mutableStateOf<String?>(null) }
     var loadingComments by remember { mutableStateOf(false) }
+    var loadingMoreComments by remember { mutableStateOf(false) }
     var showComments by remember { mutableStateOf(false) }
     var createParams by remember { mutableStateOf<String?>(null) }
     val shortMetaCache = remember { mutableStateMapOf<String, TubeShortMeta>() }
+    val shortPlaybackCache = remember { mutableStateMapOf<String, TubeResolvedPlayback>() }
+
+    fun prefetchShort(short: TubeVideo) {
+        if (short.id !in shortMetaCache) {
+            scope.launch {
+                TubeInnerTubeClient.fetchShortDetails(short.id)?.let { shortMetaCache[short.id] = it }
+            }
+        }
+        if (short.id !in shortPlaybackCache) {
+            scope.launch {
+                TubeInnerTubeClient.resolvePlayback(short)?.let { pb ->
+                    shortPlaybackCache[short.id] = pb
+                    if (pb.channelName.isNotBlank() && short.id !in shortMetaCache) {
+                        shortMetaCache[short.id] = TubeShortMeta(
+                            videoId = short.id,
+                            channelName = pb.channelName,
+                            channelId = pb.channelId,
+                            viewCountLabel = pb.viewCountLabel,
+                            title = pb.title
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     fun loadShort(short: TubeVideo, skip: Set<String>) {
         scope.launch {
             shortBuffering = true; shortError = false
-            // Fetch real creator name, @handle, avatar, views, likes & timestamp in parallel!
+            // Play instantly from offline storage if already cached in Shorts pack!
+            val offlineHit = offlineDownloads.firstOrNull { it.video.id == short.id && File(it.localPath).exists() }
+            if (offlineHit != null && skip.isEmpty()) {
+                val localStream = TubeQualityStream(
+                    qualityLabel = offlineHit.qualityLabel,
+                    height = 720,
+                    url = File(offlineHit.localPath).toURI().toString(),
+                    mimeType = "video/mp4",
+                    userAgent = "KizakuTube/1.0",
+                    isMuxed = true
+                )
+                shortsPlayer.setMediaSource(createTubeMediaSource(context, localStream, null))
+                shortsPlayer.prepare()
+                shortsPlayer.playWhenReady = true
+                shortBuffering = false
+                return@launch
+            }
             if (short.id !in shortMetaCache) {
                 launch {
                     TubeInnerTubeClient.fetchShortDetails(short.id)?.let { meta ->
@@ -1251,7 +1609,13 @@ private fun TubeShortsPagerView(
                     }
                 }
             }
-            val resolved = TubeInnerTubeClient.resolvePlayback(short, skipClientTags = skip)
+            val resolved = if (skip.isEmpty()) {
+                shortPlaybackCache[short.id] ?: TubeInnerTubeClient.resolvePlayback(short)?.also {
+                    shortPlaybackCache[short.id] = it
+                }
+            } else {
+                TubeInnerTubeClient.resolvePlayback(short, skipClientTags = skip)
+            }
             val vStream = resolved?.bestVideoStream ?: resolved?.bestStream
             if (resolved != null && vStream != null) {
                 currentClientTag = resolved.clientTag
@@ -1280,7 +1644,7 @@ private fun TubeShortsPagerView(
             override fun onPlayerError(error: PlaybackException) {
                 val active = shorts.getOrNull(activeShortIndex) ?: return
                 val nextTried = triedClients + currentClientTag
-                if (nextTried.size < 5) {
+                if (nextTried.size < 6) {
                     triedClients = nextTried
                     loadShort(active, nextTried)
                 } else { shortBuffering = false; shortError = true }
@@ -1312,6 +1676,10 @@ private fun TubeShortsPagerView(
                     shortProgress = 0f
                     shortsPlayer.stop()
                     loadShort(activeShort, emptySet())
+                    // Prefetch upcoming Shorts so swiping feels instantaneous with minimal buffering
+                    shorts.getOrNull(pagerState.currentPage + 1)?.let { prefetchShort(it) }
+                    shorts.getOrNull(pagerState.currentPage + 2)?.let { prefetchShort(it) }
+                    if (pagerState.currentPage >= shorts.lastIndex - 3) onLoadMoreShorts()
                 }
 
                 VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
@@ -1366,10 +1734,14 @@ private fun TubeShortsPagerView(
                             ShortRailButton(Icons.Outlined.ThumbDown, "Dislike") { Toast.makeText(context, "Noted", Toast.LENGTH_SHORT).show() }
                             ShortRailButton(Icons.Outlined.ChatBubbleOutline, commentLabel) {
                                 showComments = true; loadingComments = true; comments = emptyList()
+                                commentsToken = null; commentsTotalLabel = null; activeCommentVideoId = s.id
                                 scope.launch {
                                     val (_, pair) = TubeInnerTubeClient.fetchRelatedAndCommentsToken(s.id)
                                     createParams = pair.second
-                                    comments = TubeInnerTubeClient.fetchComments(s.id, pair.first)
+                                    val pageRes = TubeInnerTubeClient.fetchCommentsPage(s.id, pair.first)
+                                    comments = pageRes.items
+                                    commentsToken = pageRes.continuationToken
+                                    commentsTotalLabel = pageRes.totalCountLabel
                                     loadingComments = false
                                 }
                             }
@@ -1443,7 +1815,17 @@ private fun TubeShortsPagerView(
 
         Row(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onExitShorts))
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.50f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                        .clickable(onClick = onOpenPackDownload)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text("Pack 500+", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
                 Icon(Icons.Outlined.Download, "Save", tint = Color.White, modifier = Modifier.size(24.dp).clickable { shorts.getOrNull(activeShortIndex)?.let(onDownloadShort) })
                 Icon(Icons.Outlined.Search, "Search", tint = Color.White, modifier = Modifier.size(24.dp).clickable(onClick = onOpenSearch))
             }
@@ -1452,8 +1834,25 @@ private fun TubeShortsPagerView(
         if (showComments) {
             TubeCommentsBottomSheet(
                 comments = comments,
+                totalCountLabel = commentsTotalLabel,
+                hasMore = !commentsToken.isNullOrBlank(),
                 isLoading = loadingComments,
+                isLoadingMore = loadingMoreComments,
                 isSignedIn = isSignedIn,
+                onLoadMore = {
+                    val tok = commentsToken ?: return@TubeCommentsBottomSheet
+                    val vidId = activeCommentVideoId ?: return@TubeCommentsBottomSheet
+                    if (loadingMoreComments) return@TubeCommentsBottomSheet
+                    loadingMoreComments = true
+                    scope.launch {
+                        val nextPage = TubeInnerTubeClient.fetchCommentsPage(vidId, tok)
+                        val seen = comments.mapTo(HashSet()) { it.author + "|" + it.text.take(64) }
+                        comments = comments + nextPage.items.filter { seen.add(it.author + "|" + it.text.take(64)) }
+                        commentsToken = nextPage.continuationToken
+                        if (!nextPage.totalCountLabel.isNullOrBlank()) commentsTotalLabel = nextPage.totalCountLabel
+                        loadingMoreComments = false
+                    }
+                },
                 onPostComment = { text ->
                     scope.launch {
                         val ok = TubeInnerTubeClient.postComment(createParams, text)
@@ -1992,27 +2391,175 @@ private fun TubeSearchView(
 }
 
 @Composable
-private fun TubeDownloadsView(downloads: List<TubeSavedDownload>, moduleVersion: String, moduleSizeLabel: String, onPlayOffline: (TubeSavedDownload) -> Unit, onDeleteDownload: (TubeSavedDownload) -> Unit, onOpenKizakuDownloads: () -> Unit) {
+private fun TubeDownloadsView(
+    downloads: List<TubeSavedDownload>,
+    packProgress: TubeShortsPackProgress?,
+    moduleVersion: String,
+    moduleSizeLabel: String,
+    onPlayOffline: (TubeSavedDownload) -> Unit,
+    onOpenOfflineShortsPager: () -> Unit,
+    onOpenShortsPackDialog: () -> Unit,
+    onDeleteDownload: (TubeSavedDownload) -> Unit,
+    onOpenKizakuDownloads: () -> Unit
+) {
+    var filter by remember { mutableStateOf("All") }
+    val validDownloads = remember(downloads.size, downloads.firstOrNull()?.localPath) {
+        downloads.filter { File(it.localPath).exists() }
+    }
+    val offlineShortsCount = validDownloads.count { it.video.isShort || it.qualityLabel.contains("Short", ignoreCase = true) }
+    val filtered = when (filter) {
+        "Shorts" -> validDownloads.filter { it.video.isShort || it.qualityLabel.contains("Short", ignoreCase = true) }
+        "Videos" -> validDownloads.filter { !it.video.isShort && !it.qualityLabel.contains("Audio", ignoreCase = true) && !it.qualityLabel.contains("Short", ignoreCase = true) }
+        "Audio" -> validDownloads.filter { it.qualityLabel.contains("Audio", ignoreCase = true) }
+        else -> validDownloads
+    }
+    val filters = remember { listOf("All", "Videos", "Shorts", "Audio") }
+
     LazyColumn(modifier = Modifier.fillMaxSize().background(Color(0xFF060709)), contentPadding = PaddingValues(top = 86.dp, start = 16.dp, end = 16.dp, bottom = 116.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF15171D)).border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
                     TubeYouTubeLogoMark(modifier = Modifier.size(width = 28.dp, height = 22.dp))
-                    Column { Text("Kizaku YouTube", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold); Text("v$moduleVersion · $moduleSizeLabel installed", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp) }
+                    Column { Text("Kizaku YouTube", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold); Text("v$moduleVersion · $moduleSizeLabel · ${validDownloads.size} saved", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp) }
                 }
                 Box(modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onOpenKizakuDownloads).padding(horizontal = 12.dp, vertical = 7.dp)) {
                     Text("Kizaku Downloads", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-        if (downloads.isEmpty()) item { Column(modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { Icon(Icons.Outlined.Download, null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(40.dp)); Text("No offline videos yet", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold); Text("Tap Save inside any video to keep it offline.", color = Color.White.copy(alpha = 0.58f), fontSize = 12.5.sp) } }
-        else items(downloads, key = { it.video.id }) { item ->
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF1E1318))
+                        .border(0.75.dp, TubeRed.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenShortsPackDialog)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        if (packProgress?.isRunning == true) "Saving ${packProgress.completedCount}/${packProgress.targetCount}" else "Download Shorts Pack",
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (packProgress?.isRunning == true) "Tap to view progress" else "Save 20–1000 Shorts offline",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 11.sp
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF131A24))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+                        .clickable(enabled = offlineShortsCount > 0, onClick = onOpenOfflineShortsPager)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        "Offline Shorts ($offlineShortsCount)",
+                        color = if (offlineShortsCount > 0) Color.White else Color.White.copy(alpha = 0.5f),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (offlineShortsCount > 0) "Scroll TikTok-style offline" else "Download Shorts first",
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filters, key = { it }) { f ->
+                    val sel = f == filter
+                    Box(modifier = Modifier.clip(CircleShape).background(if (sel) Color.White else Color.White.copy(alpha = 0.10f)).clickable { filter = f }.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                        Text(f, color = if (sel) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        if (filtered.isEmpty()) item { Column(modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { Icon(Icons.Outlined.Download, null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(40.dp)); Text("No offline items in $filter", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold); Text("Tap Save inside any video or use Download Shorts Pack.", color = Color.White.copy(alpha = 0.58f), fontSize = 12.5.sp) } }
+        else items(filtered, key = { "${it.localPath}_${it.qualityLabel}" }) { item ->
             Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x1FFFFFFF)).clickable { onPlayOffline(item) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AsyncImage(model = item.video.thumbnailUrl, contentDescription = item.video.title, contentScale = ContentScale.Crop, modifier = Modifier.width(104.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
-                Column(modifier = Modifier.weight(1f)) { Text(item.video.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis); Text("${item.qualityLabel} · ${KizakuModulesStore.formatBytes(item.sizeBytes)}", color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp) }
+                AsyncImage(model = item.video.thumbnailUrl, contentDescription = item.video.title, contentScale = ContentScale.Crop, modifier = Modifier.width(if (item.video.isShort) 62.dp else 104.dp).aspectRatio(if (item.video.isShort) 9f / 14f else 16f / 9f).clip(RoundedCornerShape(10.dp)))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.video.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("${item.qualityLabel} · ${KizakuModulesStore.formatBytes(item.sizeBytes)}", color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp)
+                }
                 Icon(Icons.Outlined.DeleteOutline, null, tint = Color(0xFFFF6B81), modifier = Modifier.size(22.dp).clickable { onDeleteDownload(item) })
             }
         }
+    }
+}
+
+private const val KEY_SAVED_DOWNLOADS_JSON = "tube_saved_downloads_json"
+
+private fun loadSavedTubeDownloads(context: Context): List<TubeSavedDownload> = runCatching {
+    val raw = context.getSharedPreferences("kizaku_tube_prefs", Context.MODE_PRIVATE)
+        .getString(KEY_SAVED_DOWNLOADS_JSON, "")
+        .orEmpty()
+    if (raw.isBlank()) return@runCatching emptyList()
+    val arr = JSONArray(raw)
+    buildList {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val path = o.optString("localPath")
+            if (path.isBlank() || !File(path).exists()) continue
+            val v = TubeVideo(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                channelName = o.optString("channelName"),
+                channelId = o.optString("channelId"),
+                channelHandle = o.optString("channelHandle"),
+                thumbnailUrl = o.optString("thumbnailUrl"),
+                viewCountLabel = o.optString("viewCountLabel"),
+                isShort = o.optBoolean("isShort", false)
+            )
+            add(
+                TubeSavedDownload(
+                    video = v,
+                    localPath = path,
+                    sizeBytes = File(path).length().takeIf { it > 0L } ?: o.optLong("sizeBytes"),
+                    qualityLabel = o.optString("qualityLabel", "Saved"),
+                    savedAtMs = o.optLong("savedAtMs", System.currentTimeMillis())
+                )
+            )
+        }
+    }
+}.getOrDefault(emptyList())
+
+private fun saveSavedTubeDownloads(context: Context, items: List<TubeSavedDownload>) {
+    runCatching {
+        val arr = JSONArray()
+        items.forEach { d ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", d.video.id)
+                    put("title", d.video.title)
+                    put("channelName", d.video.channelName)
+                    put("channelId", d.video.channelId)
+                    put("channelHandle", d.video.channelHandle)
+                    put("thumbnailUrl", d.video.thumbnailUrl)
+                    put("viewCountLabel", d.video.viewCountLabel)
+                    put("isShort", d.video.isShort)
+                    put("localPath", d.localPath)
+                    put("sizeBytes", d.sizeBytes)
+                    put("qualityLabel", d.qualityLabel)
+                    put("savedAtMs", d.savedAtMs)
+                }
+            )
+        }
+        context.getSharedPreferences("kizaku_tube_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_DOWNLOADS_JSON, arr.toString())
+            .apply()
     }
 }
 
@@ -2026,16 +2573,17 @@ private fun saveTubeHistory(context: Context, key: String, items: List<String>) 
 @Composable
 private fun TubeGlassChips(active: TubeCategoryChip, backdrop: com.kestrel.core.designsystem.GlassBackdrop, onSelect: (TubeCategoryChip) -> Unit) {
     val shape = RoundedCornerShape(22.dp)
-    val config = remember { com.kestrel.core.designsystem.LiquidGlassUiConfig(enabled = true, blurPercent = 76) }
+    val hasBlurApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val config = remember { com.kestrel.core.designsystem.LiquidGlassUiConfig(enabled = true, blurPercent = 96) }
     LazyRow(
         modifier = Modifier
             .padding(horizontal = 12.dp)
             .fillMaxWidth()
             .height(44.dp)
             .clip(shape)
-            .liquidGlassSurface(22.dp, true, Color(0xFF23262E), backdrop, config, bar = true)
-            .background(Color(0x59101116))
-            .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape),
+            .liquidGlassSurface(22.dp, true, Color(0xFF282C36), backdrop, config, bar = true)
+            .background(if (hasBlurApi) Color(0x881A1D24) else Color(0xDD1A1D24))
+            .border(0.75.dp, Color.White.copy(alpha = 0.20f), shape),
         contentPadding = PaddingValues(horizontal = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically

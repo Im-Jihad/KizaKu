@@ -1456,6 +1456,7 @@ fun TvDetailsScreen(
                 completedCount = state.completedServerCount,
                 totalCount = state.totalServerCount,
                 foundStreamCount = state.resolvedLinks?.streams?.size ?: 0,
+                isHandingOffToPlayer = state.autoPlayEvent > 0,
                 onCancel = viewModel::dismissSourcePicker
             )
         }

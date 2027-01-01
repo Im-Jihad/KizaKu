@@ -81,6 +81,7 @@ internal fun FindingSourcesOverlay(
     completedCount: Int,
     totalCount: Int,
     foundStreamCount: Int,
+    isHandingOffToPlayer: Boolean = false,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -89,6 +90,7 @@ internal fun FindingSourcesOverlay(
     val context = LocalContext.current
     val activity = remember(context) { context.findFindingSourcesActivity() }
     val cancelledRef = remember { booleanArrayOf(false) }
+    val handingOffState = androidx.compose.runtime.rememberUpdatedState(isHandingOffToPlayer)
     val handleCancel = {
         cancelledRef[0] = true
         activity?.let { act ->
@@ -107,11 +109,15 @@ internal fun FindingSourcesOverlay(
         controller?.hide(WindowInsetsCompat.Type.systemBars())
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose {
-            // Only restore portrait/unspecified when user cancelled — when auto-play hands off
-            // to PlayerScreen, keep SENSOR_LANDSCAPE so there is zero portrait flicker!
-            if (cancelledRef[0]) {
+            // Restore orientation & system bars whenever leaving FindingSourcesOverlay
+            // unless we are directly handing off into PlayerScreen (autoPlayEvent > 0).
+            if (cancelledRef[0] || !handingOffState.value) {
                 controller?.show(WindowInsetsCompat.Type.systemBars())
-                activity?.requestedOrientation = prevOrientation
+                activity?.requestedOrientation = if (prevOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    prevOrientation
+                }
             }
         }
     }

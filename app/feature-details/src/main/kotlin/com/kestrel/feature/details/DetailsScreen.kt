@@ -175,6 +175,23 @@ fun DetailsScreen(
         }
     }
 
+    val isPhoneDetails = !rememberIsTvLayout(state.appCustomize.appDeviceMode)
+    val detailsContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(isPhoneDetails, state.isSourceSheetOpen, state.isWaitingForAutoPlay, state.autoPlayEvent) {
+        if (isPhoneDetails && !state.isWaitingForAutoPlay && state.autoPlayEvent == 0) {
+            var ctx: android.content.Context? = detailsContext
+            while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+                ctx = ctx.baseContext
+            }
+            val act = ctx as? android.app.Activity
+            if (act != null && (state.isSourceSheetOpen || act.requestedOrientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)) {
+                act.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+                    ?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                act.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
     LaunchedEffect(state.downloadNotice) {
         if (!state.downloadNotice.isNullOrBlank()) {
             delay(4_000L)
@@ -1124,6 +1141,7 @@ fun DetailsScreen(
                 completedCount = state.completedServerCount,
                 totalCount = state.totalServerCount,
                 foundStreamCount = state.resolvedLinks?.streams?.size ?: 0,
+                isHandingOffToPlayer = state.autoPlayEvent > 0,
                 onCancel = viewModel::dismissSourcePicker
             )
         }

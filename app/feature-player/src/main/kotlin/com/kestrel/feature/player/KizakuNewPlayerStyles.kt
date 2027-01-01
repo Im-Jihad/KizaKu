@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -420,7 +421,7 @@ fun CinemaGlassPlayerHud(
                 }
 
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).clipToBounds(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     when (activeTab) {
@@ -1180,7 +1181,10 @@ fun ClassicStreamPlayerHud(
                             .clickable { qualityPopoverOpen = false }
                     )
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(
+                    modifier = Modifier.clipToBounds(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     item {
                         Text("RESOLUTION", color = Color(0xFF9CA3AF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }

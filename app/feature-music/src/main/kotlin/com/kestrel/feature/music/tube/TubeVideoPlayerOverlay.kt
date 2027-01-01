@@ -44,6 +44,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -87,6 +89,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -353,7 +356,7 @@ internal fun createTubeMediaSource(
     audioStream: TubeQualityStream? = null
 ): MediaSource {
     val ua = stream.userAgent.ifBlank {
-        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
     }
     val httpFactory = OkHttpDataSource.Factory(TubeInnerTubeClient.streamOkHttpClient)
         .setUserAgent(ua)
@@ -414,7 +417,10 @@ internal fun TubeVideoPlayerOverlay(
     exoPlayer: ExoPlayer,
     playback: TubeResolvedPlayback?,
     comments: List<TubeCommentItem>,
+    commentsTotalLabel: String? = null,
+    hasMoreComments: Boolean = false,
     isLoadingComments: Boolean,
+    isLoadingMoreComments: Boolean = false,
     isResolving: Boolean,
     errorMessage: String?,
     selectedQualityLabel: String,
@@ -443,6 +449,7 @@ internal fun TubeVideoPlayerOverlay(
     onToggleDislike: () -> Unit,
     onToggleSubscribe: () -> Unit,
     onRequestComments: () -> Unit,
+    onLoadMoreComments: () -> Unit = {},
     onPostComment: (String) -> Unit,
     onDownloadClick: () -> Unit,
     onRetry: () -> Unit,
@@ -664,8 +671,12 @@ internal fun TubeVideoPlayerOverlay(
                 ) {
                     TubeCommentsContent(
                         comments = comments,
+                        totalCountLabel = commentsTotalLabel,
+                        hasMore = hasMoreComments,
                         isLoading = isLoadingComments,
+                        isLoadingMore = isLoadingMoreComments,
                         isSignedIn = isSignedIn,
+                        onLoadMore = onLoadMoreComments,
                         onPostComment = onPostComment,
                         onDismiss = { showCommentsSheet = false }
                     )
@@ -846,7 +857,12 @@ internal fun TubeVideoPlayerOverlay(
                         ) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Comments", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                Text(if (comments.isNotEmpty()) "${comments.size} comments" else "Open", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                                Text(
+                                    text = commentsTotalLabel?.takeIf { it.isNotBlank() }
+                                        ?: if (comments.isNotEmpty()) "${comments.size}${if (hasMoreComments) "+" else ""} comments" else "Open",
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    fontSize = 14.sp
+                                )
                             }
                             val top = comments.firstOrNull()
                             if (top != null) {
@@ -897,8 +913,12 @@ internal fun TubeVideoPlayerOverlay(
                     ) {
                         TubeCommentsContent(
                             comments = comments,
+                            totalCountLabel = commentsTotalLabel,
+                            hasMore = hasMoreComments,
                             isLoading = isLoadingComments,
+                            isLoadingMore = isLoadingMoreComments,
                             isSignedIn = isSignedIn,
+                            onLoadMore = onLoadMoreComments,
                             onPostComment = onPostComment,
                             onDismiss = { showCommentsSheet = false }
                         )
@@ -1017,8 +1037,12 @@ internal fun TubeVideoPlayerOverlay(
 @Composable
 internal fun TubeCommentsBottomSheet(
     comments: List<TubeCommentItem>,
+    totalCountLabel: String? = null,
+    hasMore: Boolean = false,
     isLoading: Boolean,
+    isLoadingMore: Boolean = false,
     isSignedIn: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onPostComment: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -1036,7 +1060,7 @@ internal fun TubeCommentsBottomSheet(
                 .navigationBarsPadding()
                 .clickable(enabled = false) {}
         ) {
-            TubeCommentsContent(comments, isLoading, isSignedIn, onPostComment, onDismiss)
+            TubeCommentsContent(comments, totalCountLabel, hasMore, isLoading, isLoadingMore, isSignedIn, onLoadMore, onPostComment, onDismiss)
         }
     }
 }
@@ -1044,15 +1068,37 @@ internal fun TubeCommentsBottomSheet(
 @Composable
 private fun TubeCommentsContent(
     comments: List<TubeCommentItem>,
+    totalCountLabel: String? = null,
+    hasMore: Boolean = false,
     isLoading: Boolean,
+    isLoadingMore: Boolean = false,
     isSignedIn: Boolean,
+    onLoadMore: () -> Unit,
     onPostComment: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState, comments.size, hasMore, isLoadingMore) {
+        if (!hasMore || isLoadingMore) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 5 && last >= info.totalItemsCount - 4
+        }.collect { nearEnd ->
+            if (nearEnd && hasMore && !isLoadingMore) onLoadMore()
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Comments", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Comments", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                val badge = totalCountLabel?.takeIf { it.isNotBlank() }
+                    ?: if (comments.isNotEmpty()) "${comments.size}${if (hasMore) "+" else ""}" else ""
+                if (badge.isNotBlank()) {
+                    Text(badge, color = Color.White.copy(alpha = 0.58f), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
             Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(22.dp).clickable(onClick = onDismiss))
         }
 
@@ -1107,8 +1153,12 @@ private fun TubeCommentsContent(
                 }
             }
             else -> {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.weight(1f, fill = false)) {
-                    items(comments, key = { it.author + it.text.take(24) }) { c ->
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    itemsIndexed(comments, key = { idx, c -> "${idx}_${c.author}_${c.text.take(20)}" }) { _, c ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                             Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF252932)), contentAlignment = Alignment.Center) {
                                 if (!c.avatarUrl.isNullOrBlank()) AsyncImage(model = c.avatarUrl, contentDescription = c.author, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1123,6 +1173,27 @@ private fun TubeCommentsContent(
                                         Text(c.likeLabel, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
                                     }
                                 }
+                            }
+                        }
+                    }
+                    if (isLoadingMore) {
+                        item(key = "comments_loading_more") {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = TubeRed, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    } else if (hasMore) {
+                        item(key = "comments_load_more_btn") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .clickable(onClick = onLoadMore)
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Load more comments", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

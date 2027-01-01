@@ -123,9 +123,20 @@ object TubeInnerTubeClient {
         val embedUrl: String? = null
     )
 
-    // Ordered by live reliability (tested 2026-12-31): IOS & ANDROID return 2160p/1080p/720p avc1 + AAC (HTTP 206 with bounded <=1 MiB Range)!
-    // ANDROID_VR 1.65.10 and TV_EMBED now return HTTP 403; ANDROID_VR 1.60.19 and VISIONOS work as fallbacks for non-music videos.
+    // Ordered by live reliability (verified 2027-01-01):
+    // IOS_PRODUCER returns HTTP 206 from 0% to 95% on BOTH video (1080p/720p/480p/360p) and audio (140/139)
+    // plus HTTP 200 HLS manifest without 1-minute HTTP 403 cutoff.
     private val playerClients = listOf(
+        PlayerClientSpec(
+            tag = "IOS_PRODUCER",
+            clientName = "IOS_PRODUCER",
+            clientVersion = "0.147.945",
+            clientId = "85",
+            userAgent = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
+            deviceModel = "iPhone16,2",
+            osName = "iPhone",
+            osVersion = "18.3.2.22D82"
+        ),
         PlayerClientSpec(
             tag = "IOS",
             clientName = "IOS",
@@ -363,6 +374,55 @@ object TubeInnerTubeClient {
             val page = searchPageInternal(topic, shortsOnly = true, continuation = null)
             (page.shorts + page.videos).distinctBy { it.id }.map { it.copy(isShort = true) }
         }
+
+    /**
+     * Collects up to [targetCount] unique Shorts (500+ supported) by walking InnerTube search
+     * continuations and rotating diverse #shorts topics whenever one query runs out.
+     */
+    suspend fun fetchShortsBatch(
+        targetCount: Int,
+        onProgress: ((found: Int) -> Unit)? = null
+    ): List<TubeVideo> = withContext(Dispatchers.IO) {
+        val goal = targetCount.coerceIn(1, 1200)
+        val topics = listOf(
+            "viral trending #shorts",
+            "funny moments #shorts",
+            "satisfying clips #shorts",
+            "sports highlights #shorts",
+            "anime edits #shorts",
+            "music clips #shorts",
+            "gaming clips #shorts",
+            "amazing facts #shorts",
+            "nature wildlife #shorts",
+            "tech gadgets #shorts",
+            "cooking food #shorts",
+            "travel scenic #shorts",
+            "cute animals #shorts",
+            "dance choreography #shorts",
+            "science experiments #shorts",
+            "movie scenes #shorts"
+        )
+        val collected = LinkedHashMap<String, TubeVideo>()
+        for (topic in topics) {
+            if (collected.size >= goal) break
+            var continuation: String? = null
+            var pagesForTopic = 0
+            while (collected.size < goal && pagesForTopic < 8) {
+                val page = searchPageInternal(topic, shortsOnly = true, continuation = continuation)
+                val items = (page.shorts + page.videos).map { it.copy(isShort = true) }
+                if (items.isEmpty()) break
+                val before = collected.size
+                items.forEach { s ->
+                    if (collected.size < goal) collected.putIfAbsent(s.id, s)
+                }
+                if (collected.size > before) onProgress?.invoke(collected.size)
+                continuation = page.continuationToken
+                if (continuation.isNullOrBlank()) break
+                pagesForTopic++
+            }
+        }
+        collected.values.toList()
+    }
 
     suspend fun fetchMusicFeed(chip: TubeCategoryChip): List<TubeVideo> =
         withContext(Dispatchers.IO) {
@@ -655,20 +715,54 @@ object TubeInnerTubeClient {
         )
     }
 
-    suspend fun fetchComments(videoId: String, initialToken: String? = null): List<TubeCommentItem> =
+    suspend fun fetchCommentsPage(videoId: String, initialToken: String? = null): TubeCommentsPage =
         withContext(Dispatchers.IO) {
-            val token = initialToken ?: fetchRelatedAndCommentsToken(videoId).second.first ?: return@withContext emptyList()
+            val token = initialToken ?: fetchRelatedAndCommentsToken(videoId).second.first
+                ?: return@withContext TubeCommentsPage()
             val root = postWeb(
                 "next",
                 buildJsonObject {
                     put("context", webContext())
                     put("continuation", token)
                 }
-            ) ?: return@withContext emptyList()
+            ) ?: return@withContext TubeCommentsPage()
             val out = mutableListOf<TubeCommentItem>()
             collectComments(root, out)
-            out.distinctBy { it.author + it.text.take(40) }.take(50)
+            val totalLabel = findKey(root, "commentsHeaderRenderer")?.jsonObject
+                ?.get("countText")?.let { readText(it) }
+                ?.takeIf { it.isNotBlank() }
+            val nextToken = findCommentsPageContinuation(root)
+            TubeCommentsPage(
+                items = out.distinctBy { it.author + "|" + it.text.take(64) },
+                continuationToken = nextToken,
+                totalCountLabel = totalLabel
+            )
         }
+
+    suspend fun fetchComments(videoId: String, initialToken: String? = null): List<TubeCommentItem> =
+        fetchCommentsPage(videoId, initialToken).items
+
+    private fun findCommentsPageContinuation(root: JsonObject): String? {
+        val endpoints = root["onResponseReceivedEndpoints"] as? JsonArray ?: return null
+        var nextToken: String? = null
+        endpoints.forEach { elem ->
+            val obj = elem as? JsonObject ?: return@forEach
+            val action = obj["reloadContinuationItemsCommand"]?.jsonObject
+                ?: obj["appendContinuationItemsAction"]?.jsonObject
+                ?: return@forEach
+            val targetId = action["targetId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (targetId.isNotBlank() && !targetId.contains("comments", ignoreCase = true)) return@forEach
+            val items = action["continuationItems"] as? JsonArray ?: return@forEach
+            items.forEach { item ->
+                val ci = (item as? JsonObject)?.get("continuationItemRenderer")?.jsonObject ?: return@forEach
+                val tok = ci["continuationEndpoint"]?.jsonObject
+                    ?.get("continuationCommand")?.jsonObject
+                    ?.get("token")?.jsonPrimitive?.contentOrNull
+                if (!tok.isNullOrBlank()) nextToken = tok
+            }
+        }
+        return nextToken
+    }
 
     /**
      * Resolves playback across multiple InnerTube clients, returning ALL candidates ordered
