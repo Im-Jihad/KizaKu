@@ -143,123 +143,127 @@ internal fun TubeFloatingTopBar(
     modifier: Modifier = Modifier,
     below: @Composable () -> Unit = {}
 ) {
-    val glassCfg = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 68) }
+    val glassCfg = remember { LiquidGlassUiConfig(enabled = true, blurPercent = 76) }
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(180)) + slideInVertically(
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium)
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
         ) { -it },
         exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it },
         modifier = modifier
     ) {
         androidx.compose.foundation.layout.Column(Modifier.statusBarsPadding()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Left floating frosted pill: Real YouTube logo + "YouTube" / "YT Music"
             Row(
                 modifier = Modifier
-                    .height(50.dp)
-                    .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
-                    .clip(CircleShape)
-                    .then(
-                        if (backdrop != null) {
-                            Modifier.liquidGlassSurface(24.dp, true, Color(0xFF2A2C33), backdrop, glassCfg, bar = true).background(Color(0x59101116))
-                        } else {
-                            Modifier
-                                .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
-                                .border(0.85.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                        }
-                    )
-                    .clickable(onClick = onToggleMode)
-                    .padding(horizontal = 14.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TubeYouTubeLogoMark(
-                    modifier = Modifier.size(width = 32.dp, height = 27.dp),
-                    tint = if (mode == TubeAppMode.MUSIC) Color(0xFFFF2D55) else TubeRed
-                )
-                Text(
-                    text = if (mode == TubeAppMode.MUSIC) "YT Music" else "YouTube",
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                // Left floating frosted pill matching the MeeTube/MeeTune reference (44dp sleek capsule)
                 Row(
                     modifier = Modifier
-                        .height(50.dp)
+                        .height(44.dp)
                         .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                         .clip(CircleShape)
                         .then(
                             if (backdrop != null) {
-                                Modifier.liquidGlassSurface(24.dp, true, Color(0xFF2A2C33), backdrop, glassCfg, bar = true).background(Color(0x59101116))
+                                Modifier.liquidGlassSurface(22.dp, true, Color(0xFF23262E), backdrop, glassCfg, bar = true)
+                                    .background(Brush.verticalGradient(listOf(Color(0x661C1F26), Color(0x88101217))))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                             } else {
                                 Modifier
                                     .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
-                                    .border(0.85.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                             }
                         )
-                        .padding(horizontal = 6.dp),
+                        .clickable(onClick = onToggleMode)
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
+                    TubeYouTubeLogoMark(
+                        modifier = Modifier.size(width = 24.dp, height = 20.dp),
+                        tint = if (mode == TubeAppMode.MUSIC) Color(0xFFFF2D55) else TubeRed
+                    )
+                    Text(
+                        text = if (mode == TubeAppMode.MUSIC) "YT Music" else "YouTube",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
+                            .clip(CircleShape)
+                            .then(
+                                if (backdrop != null) {
+                                    Modifier.liquidGlassSurface(22.dp, true, Color(0xFF23262E), backdrop, glassCfg, bar = true)
+                                        .background(Brush.verticalGradient(listOf(Color(0x661C1F26), Color(0x88101217))))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                } else {
+                                    Modifier
+                                        .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                }
+                            )
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (mode == TubeAppMode.MUSIC) TubeRed.copy(alpha = 0.28f) else Color.Transparent)
+                                .clickable(onClick = onToggleMode),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (mode == TubeAppMode.MUSIC) Icons.Outlined.SmartDisplay else Icons.Outlined.MusicNote,
+                                contentDescription = "Switch Video / Music",
+                                tint = if (mode == TubeAppMode.MUSIC) Color(0xFFFF6D8F) else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onCastClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Cast, "Cast", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        Box(
+                            modifier = Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onNotificationsClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Notifications, "Notifications", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .size(44.dp)
+                            .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
                             .clip(CircleShape)
-                            .background(if (mode == TubeAppMode.MUSIC) TubeRed.copy(alpha = 0.28f) else Color.Transparent)
-                            .clickable(onClick = onToggleMode),
+                            .background(Brush.verticalGradient(listOf(Color(0xC82E181E), Color(0xDC160C0F))))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                            .clickable(onClick = onExitToKizaku),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (mode == TubeAppMode.MUSIC) Icons.Outlined.SmartDisplay else Icons.Outlined.MusicNote,
-                            contentDescription = "Switch Video / Music",
-                            tint = if (mode == TubeAppMode.MUSIC) Color(0xFFFF6D8F) else Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        Icon(Icons.Outlined.Close, "Exit to Kizaku", tint = Color.White, modifier = Modifier.size(21.dp))
                     }
-                    Box(
-                        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onCastClick),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Cast, "Cast", tint = Color.White, modifier = Modifier.size(26.dp))
-                    }
-                    Box(
-                        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onNotificationsClick),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Notifications, "Notifications", tint = Color.White, modifier = Modifier.size(26.dp))
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(50.dp)
-                        .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.5f))
-                        .clip(CircleShape)
-                        .background(Brush.verticalGradient(listOf(Color(0xD8351C22), Color(0xEB170D10))))
-                        .border(0.85.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                        .clickable(onClick = onExitToKizaku),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Close, "Exit to Kizaku", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
             }
-        }
-        below()
+            below()
         }
     }
 }

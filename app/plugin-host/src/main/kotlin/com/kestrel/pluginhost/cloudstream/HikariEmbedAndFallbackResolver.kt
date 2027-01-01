@@ -671,9 +671,21 @@ object HikariEmbedAndFallbackResolver {
             val raw = el.attr("src").ifBlank { el.attr("data-src") }
             absolutize(decodeHtmlEntities(raw), base)?.let { out += it }
         }
+        // HDMovie2 / DooPlay-clone pages store server embeds on data-source / data-embed / data-url attributes.
+        doc.select("[data-source], [data-embed], [data-player-url], [data-url]").forEach { el ->
+            val raw = el.attr("data-source")
+                .ifBlank { el.attr("data-embed") }
+                .ifBlank { el.attr("data-player-url") }
+                .ifBlank { el.attr("data-url") }
+            val abs = absolutize(decodeHtmlEntities(raw), base) ?: return@forEach
+            val low = abs.lowercase(Locale.US)
+            if (!low.endsWith(".jpg") && !low.endsWith(".png") && !low.endsWith(".webp") && !low.endsWith(".css") && !low.endsWith(".js")) {
+                out += abs
+            }
+        }
         doc.select("a[href]").forEach { el ->
             val raw = absolutize(decodeHtmlEntities(el.attr("href")), base) ?: return@forEach
-            if (isEmbedOrFileHostPage(raw)) out += raw
+            if (isEmbedOrFileHostPage(raw) || raw.contains("ok.ru/videoembed", true)) out += raw
         }
         return out.filter { it.startsWith("http", true) && !isGarbageUrl(it) }.toList()
     }
@@ -734,10 +746,23 @@ object HikariEmbedAndFallbackResolver {
         ATOB_RE.findAll(text).forEach { m ->
             val decoded = runCatching {
                 String(Base64.decode(m.groupValues[1], Base64.DEFAULT), Charsets.UTF_8)
-            }.getOrNull().orEmpty()
+            }.getOrNull().orEmpty().replace("\\/", "/").replace("\\u002F", "/")
             if (decoded.contains(".m3u8", true) || decoded.contains(".mp4", true) || decoded.contains(".mkv", true)) {
-                consider(decoded)
+                M3U8_RE.findAll(decoded).forEach { consider(it.value) }
+                MP4_RE.findAll(decoded).forEach { consider(it.value) }
+                if (!decoded.trim().startsWith("{")) consider(decoded)
             }
+        }
+        // Extract ok.ru / okcdn adaptive HLS playlists escaped inside data-options JSON on videoembed pages.
+        if (pageUrl.contains("ok.ru", ignoreCase = true) || text.contains("okcdn.ru", ignoreCase = true)) {
+            Regex("""https?://[^\s"'<>\\]*okcdn\.ru/[^\s"'<>\\]*""", RegexOption.IGNORE_CASE)
+                .findAll(text.replace("\\u0026", "&").replace("\\/", "/"))
+                .forEach { m ->
+                    val u = decodeHtmlEntities(m.value)
+                    if (u.contains("video.m3u8", true) || u.contains("cmd=videoPlayerCdn", true) || u.contains("type=", true)) {
+                        consider(u)
+                    }
+                }
         }
         return out.toList()
     }

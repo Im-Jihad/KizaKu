@@ -44,13 +44,18 @@ class CloudflareKiller : Interceptor {
         }
 
         private fun resolveCloudStreamBaseClient(): OkHttpClient? = runCatching {
-            val mainApiKt = Class.forName("com.lagradost.cloudstream3.MainAPIKt")
-            val getApp = mainApiKt.methods.firstOrNull { it.name == "getApp" && it.parameterCount == 0 }
+            val ownerClass = runCatching {
+                Class.forName("com.lagradost.cloudstream3.MainActivityKt")
+            }.getOrElse {
+                Class.forName("com.lagradost.cloudstream3.MainAPIKt")
+            }
+            val getApp = ownerClass.methods.firstOrNull { it.name == "getApp" && it.parameterCount == 0 }
             val requestsObj = getApp?.invoke(null) ?: return@runCatching null
             val getBaseClient = requestsObj.javaClass.methods.firstOrNull {
                 it.name == "getBaseClient" && it.parameterCount == 0
             }
-            getBaseClient?.invoke(requestsObj) as? OkHttpClient
+            (getBaseClient?.invoke(requestsObj)
+                ?: runCatching { requestsObj.javaClass.getField("baseClient").get(requestsObj) }.getOrNull()) as? OkHttpClient
         }.getOrNull()
     }
 

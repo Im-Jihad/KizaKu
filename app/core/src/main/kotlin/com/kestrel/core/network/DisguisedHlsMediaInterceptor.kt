@@ -37,11 +37,13 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         NO_ORIGIN,
         REFERER_ONLY,
         APEX_REFERER,
+        APEX_SLASH_REFERER,
         UA_ONLY,
         REFERER_ORIGIN,
         STREAM_ORIGIN,
         SELF_BROWSER,
-        PLAYER_UA
+        PLAYER_UA,
+        VLC_UA
     }
 
     private const val TS_SYNC_BYTE: Byte = 0x47
@@ -71,7 +73,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     )
 
     private const val MAX_RETRY_AFTER_MS = 3_000L
-    private const val MAX_HEADER_FALLBACK_PROBES = 6
+    private const val MAX_HEADER_FALLBACK_PROBES = 10
 
     private val hostStrategyCache = ConcurrentHashMap<String, HeaderStrategy>()
 
@@ -271,26 +273,30 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             val hadReferer = !originalReq.header("Referer").isNullOrBlank()
             val candidateOrder = if (hadReferer) {
                 listOf(
+                    HeaderStrategy.APEX_SLASH_REFERER,
                     HeaderStrategy.APEX_REFERER,
                     HeaderStrategy.NO_ORIGIN,
                     HeaderStrategy.REFERER_ONLY,
-                    HeaderStrategy.UA_ONLY,
-                    HeaderStrategy.STREAM_ORIGIN,
-                    HeaderStrategy.SELF_BROWSER,
                     HeaderStrategy.REFERER_ORIGIN,
-                    HeaderStrategy.PLAYER_UA
+                    HeaderStrategy.SELF_BROWSER,
+                    HeaderStrategy.STREAM_ORIGIN,
+                    HeaderStrategy.UA_ONLY,
+                    HeaderStrategy.PLAYER_UA,
+                    HeaderStrategy.VLC_UA
                 )
             } else {
                 listOf(
-                    HeaderStrategy.APEX_REFERER,
-                    HeaderStrategy.STREAM_ORIGIN,
                     HeaderStrategy.SELF_BROWSER,
+                    HeaderStrategy.STREAM_ORIGIN,
+                    HeaderStrategy.APEX_SLASH_REFERER,
+                    HeaderStrategy.APEX_REFERER,
                     HeaderStrategy.PLAYER_UA,
+                    HeaderStrategy.VLC_UA,
                     HeaderStrategy.UA_ONLY,
                     HeaderStrategy.ORIGINAL
                 )
             }
-            val maxProbes = if (isMaskedHintCode) 3 else MAX_HEADER_FALLBACK_PROBES
+            val maxProbes = if (isMaskedHintCode) 4 else MAX_HEADER_FALLBACK_PROBES
             val fallbacks = candidateOrder.filter { it != startStrategy }.take(maxProbes)
 
             for (strategy in fallbacks) {
@@ -479,8 +485,69 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
             // Never feed an HTTP 200 HTML block/error/challenge page into ExoPlayer regardless of
             // declared Content-Type (text/html, octet-stream, text/plain, blank, mpegurl, or spoofed video/*).
+            // Hikari HeaderLadder parity: before failing as 502, try alternate header profiles
+            // because hosts like NeoCDN / StreamRuby return an HTML hotlink/block page on HTTP 200
+            // when Referer/Origin/User-Agent doesn't match what their player expects.
             val isHtmlPayload = looksLikeHtmlDocument(sample)
             if (isHtmlPayload && isExplicitMediaRequest) {
+                if (canProbeHeaders && !isStrictSigned && !isExplicitCfChallenge && !chain.call().isCanceled()) {
+                    val htmlRetryStrategies = listOf(
+                        HeaderStrategy.SELF_BROWSER,
+                        HeaderStrategy.APEX_SLASH_REFERER,
+                        HeaderStrategy.STREAM_ORIGIN,
+                        HeaderStrategy.REFERER_ORIGIN,
+                        HeaderStrategy.NO_ORIGIN,
+                        HeaderStrategy.UA_ONLY,
+                        HeaderStrategy.PLAYER_UA,
+                        HeaderStrategy.VLC_UA
+                    ).filter { it != startStrategy }
+                    for (strategy in htmlRetryStrategies) {
+                        if (chain.call().isCanceled()) break
+                        val retryReq = applyStrategy(originalReq, strategy, stripRange = false)
+                        val retryResp = runCatching {
+                            proceedWithProbeFlag(chain, retryReq, markProbe = true)
+                        }.getOrNull() ?: continue
+                        if (!retryResp.isSuccessful) {
+                            retryResp.close()
+                            continue
+                        }
+                        val retryBody = retryResp.body
+                        val retryCt = retryResp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                        val retrySample = runCatching {
+                            if (retryBody != null) {
+                                val src = retryBody.source()
+                                src.request(512L)
+                                src.buffer.clone().readByteArray(minOf(src.buffer.size, 512L))
+                            } else ByteArray(0)
+                        }.getOrDefault(ByteArray(0))
+                        if (retrySample.isNotEmpty() && !looksLikeHtmlDocument(retrySample)) {
+                            response.close()
+                            if (!(isMultiTenantCdn && strategy == HeaderStrategy.UA_ONLY)) {
+                                hostStrategyCache[cacheKey] = strategy
+                            }
+                            KestrelCrashAndLogcatManager.logDiagnostic(
+                                component = "MediaHTTP",
+                                provider = hostLower,
+                                operation = "htmlHeaderFallback",
+                                status = "RECOVERED_${strategy.name}",
+                                details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)} ct=$retryCt"
+                            )
+                            return if (findExtM3uOffset(retrySample) >= 0 && retryBody != null) {
+                                rebuildStreamResponse(
+                                    response = retryResp,
+                                    source = retryBody.source(),
+                                    mediaType = HLS_MIME,
+                                    contentTypeHeader = "application/vnd.apple.mpegurl; charset=utf-8",
+                                    adjustedLen = -1L,
+                                    dropRange = true
+                                )
+                            } else {
+                                retryResp
+                            }
+                        }
+                        retryResp.close()
+                    }
+                }
                 KestrelCrashAndLogcatManager.logDiagnostic(
                     component = "MediaHTTP",
                     provider = hostLower,
@@ -744,6 +811,19 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     builder.header("Referer", apex)
                 }
             }
+            HeaderStrategy.APEX_SLASH_REFERER -> {
+                val apex = runCatching {
+                    val u = URI(urlStr)
+                    val host = u.host?.lowercase(Locale.US).orEmpty()
+                    val parts = host.split('.')
+                    val base = if (parts.size >= 3) parts.takeLast(2).joinToString(".") else host
+                    if (base.isNotBlank()) "https://$base" else null
+                }.getOrNull()
+                if (!apex.isNullOrBlank()) {
+                    builder.header("Referer", "$apex/")
+                    builder.header("Origin", apex)
+                }
+            }
             HeaderStrategy.STREAM_ORIGIN -> {
                 val streamOrigin = runCatching {
                     val u = URI(urlStr)
@@ -775,6 +855,12 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 builder.removeHeader("Sec-Fetch-Mode")
                 builder.removeHeader("Sec-Fetch-Dest")
                 builder.header("User-Agent", "ExoPlayerLib/1.7.1")
+            }
+            HeaderStrategy.VLC_UA -> {
+                builder.removeHeader("Sec-Fetch-Site")
+                builder.removeHeader("Sec-Fetch-Mode")
+                builder.removeHeader("Sec-Fetch-Dest")
+                builder.header("User-Agent", "VLC/3.6.4 LibVLC/3.6.4")
             }
         }
         return builder.build()

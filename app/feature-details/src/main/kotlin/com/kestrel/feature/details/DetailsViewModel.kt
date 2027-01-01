@@ -657,6 +657,10 @@ class DetailsViewModel @Inject constructor(
         resolveForPlay(episode = ep, forceOriginOnly = onlyOriginProvider, forceShowSheet = false)
     }
 
+    fun consumeAutoPlayEvent() {
+        _uiState.update { it.copy(autoPlayEvent = 0, isWaitingForAutoPlay = false) }
+    }
+
     fun dismissAskWhereToPlay() {
         _uiState.update { it.copy(isAskWhereToPlayOpen = false, pendingPlayEpisode = null) }
     }

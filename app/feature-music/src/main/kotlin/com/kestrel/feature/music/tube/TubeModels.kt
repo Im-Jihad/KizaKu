@@ -77,14 +77,31 @@ data class TubeVideo(
     val title: String,
     val channelName: String,
     val channelId: String = "",
+    val channelHandle: String = "",
     val channelAvatarUrl: String? = null,
     val thumbnailUrl: String,
     val durationLabel: String = "",
     val viewCountLabel: String = "",
     val publishedLabel: String = "",
+    val likeCountLabel: String = "",
+    val commentCountLabel: String = "",
     val isShort: Boolean = false,
     val isLive: Boolean = false,
     val description: String = ""
+)
+
+@Immutable
+data class TubeShortMeta(
+    val videoId: String,
+    val channelName: String = "",
+    val channelId: String = "",
+    val handle: String = "",
+    val avatarUrl: String? = null,
+    val viewCountLabel: String = "",
+    val likeCountLabel: String = "",
+    val commentCountLabel: String = "",
+    val publishedLabel: String = "",
+    val title: String = ""
 )
 
 @Immutable

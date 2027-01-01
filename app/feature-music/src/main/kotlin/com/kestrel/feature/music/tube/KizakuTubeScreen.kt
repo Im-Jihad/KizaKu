@@ -268,6 +268,9 @@ fun KizakuTubeScreen(
     var triedClients by remember { mutableStateOf<Set<String>>(emptySet()) }
     var resolveJob by remember { mutableStateOf<Job?>(null) }
     var commentsJob by remember { mutableStateOf<Job?>(null) }
+    var downloadSheetVideo by remember { mutableStateOf<TubeVideo?>(null) }
+    var downloadSheetPlayback by remember { mutableStateOf<TubeResolvedPlayback?>(null) }
+    var downloadSheetLoading by remember { mutableStateOf(false) }
 
     fun playStream(playback: TubeResolvedPlayback, stream: TubeQualityStream, audioOverride: TubeQualityStream? = null, forceAudioOnly: Boolean = false) {
         val chosenAudio = audioOverride ?: playback.audioStream
@@ -443,33 +446,105 @@ fun KizakuTubeScreen(
         }
     }
 
-    fun downloadVideoOffline(vid: TubeVideo, pb: TubeResolvedPlayback? = activePlayback) {
-        scope.launch(Dispatchers.IO) {
-            val resolved = pb ?: TubeInnerTubeClient.resolvePlayback(vid)
-            val target = resolved?.muxedStreams?.firstOrNull() ?: resolved?.adaptiveVideoStreams?.firstOrNull { it.isAvc1 } ?: resolved?.audioStream
-            if (target == null || target.isHls) {
-                withContext(Dispatchers.Main) { Toast.makeText(context, "Direct download unavailable", Toast.LENGTH_SHORT).show() }
-                return@launch
-            }
-            withContext(Dispatchers.Main) { Toast.makeText(context, "Saving ${vid.title.take(26)}…", Toast.LENGTH_SHORT).show() }
-            runCatching {
-                val dir = File(context.filesDir, "kizaku_tube_downloads").apply { mkdirs() }
-                val outFile = File(dir, "${vid.id}.mp4")
-                TubeInnerTubeClient.downloadStreamChunked(
-                    url = target.url,
-                    userAgent = target.userAgent,
-                    contentLengthHint = target.contentLength,
-                    dest = outFile
-                )
-                withContext(Dispatchers.Main) {
-                    savedDownloads.removeAll { it.video.id == vid.id }
-                    savedDownloads.add(0, TubeSavedDownload(vid, outFile.absolutePath, outFile.length(), target.qualityLabel, System.currentTimeMillis()))
-                    Toast.makeText(context, "Saved (${KizakuModulesStore.formatBytes(outFile.length())})", Toast.LENGTH_SHORT).show()
+    fun openDownloadSheet(vid: TubeVideo, pb: TubeResolvedPlayback? = null) {
+        downloadSheetVideo = vid
+        if (pb != null && pb.videoId == vid.id) {
+            downloadSheetPlayback = pb
+            downloadSheetLoading = false
+        } else {
+            downloadSheetPlayback = null
+            downloadSheetLoading = true
+            scope.launch {
+                val resolved = TubeInnerTubeClient.resolvePlayback(vid)
+                if (downloadSheetVideo?.id == vid.id) {
+                    downloadSheetPlayback = resolved
+                    downloadSheetLoading = false
                 }
-            }.onFailure {
-                withContext(Dispatchers.Main) { Toast.makeText(context, "Save failed: ${it.message}", Toast.LENGTH_SHORT).show() }
             }
         }
+    }
+
+    fun downloadSelectedStream(
+        vid: TubeVideo,
+        pb: TubeResolvedPlayback?,
+        target: TubeQualityStream,
+        isAudioOnly: Boolean
+    ) {
+        downloadSheetVideo = null
+        scope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                val label = if (isAudioOnly) target.audioSpecLabel.ifBlank { target.qualityLabel } else target.qualityLabel
+                Toast.makeText(context, "Downloading ${vid.title.take(24)} ($label)…", Toast.LENGTH_SHORT).show()
+            }
+            runCatching {
+                val dir = File(context.filesDir, "kizaku_tube_downloads").apply { mkdirs() }
+                val safeTag = if (isAudioOnly) "aud_${target.itag}" else "vid_${target.itag}"
+                val outExt = when {
+                    isAudioOnly && target.isOpus -> "webm"
+                    isAudioOnly -> "m4a"
+                    !target.isMp4 -> "webm"
+                    else -> "mp4"
+                }
+                val finalFile = File(dir, "${vid.id}_$safeTag.$outExt")
+                if (isAudioOnly || target.isMuxed) {
+                    TubeInnerTubeClient.downloadStreamChunked(
+                        url = target.url,
+                        userAgent = target.userAgent,
+                        contentLengthHint = target.contentLength,
+                        dest = finalFile,
+                        isAudio = isAudioOnly
+                    )
+                } else {
+                    val matchedAudio = pb?.audioStreams?.firstOrNull { a ->
+                        if (target.isMp4) a.mimeType.contains("mp4a", true) else a.isOpus
+                    } ?: pb?.audioStream
+                    val tmpVid = File(dir, ".tmp_${vid.id}_v_${target.itag}.$outExt")
+                    TubeInnerTubeClient.downloadStreamChunked(
+                        url = target.url,
+                        userAgent = target.userAgent,
+                        contentLengthHint = target.contentLength,
+                        dest = tmpVid,
+                        isAudio = false
+                    )
+                    if (matchedAudio != null) {
+                        val tmpAud = File(dir, ".tmp_${vid.id}_a_${matchedAudio.itag}.${if (matchedAudio.isOpus) "webm" else "m4a"}")
+                        TubeInnerTubeClient.downloadStreamChunked(
+                            url = matchedAudio.url,
+                            userAgent = matchedAudio.userAgent,
+                            contentLengthHint = matchedAudio.contentLength,
+                            dest = tmpAud,
+                            isAudio = true
+                        )
+                        val muxedOk = muxMp4VideoAndAudio(tmpVid, tmpAud, finalFile)
+                        if (muxedOk && finalFile.length() > 0L) {
+                            runCatching { tmpVid.delete() }
+                            runCatching { tmpAud.delete() }
+                        } else {
+                            runCatching { tmpAud.delete() }
+                            runCatching { if (finalFile.exists()) finalFile.delete() }
+                            tmpVid.renameTo(finalFile)
+                        }
+                    } else {
+                        runCatching { if (finalFile.exists()) finalFile.delete() }
+                        tmpVid.renameTo(finalFile)
+                    }
+                }
+                val displayLabel = if (isAudioOnly) "Audio · ${target.audioSpecLabel.ifBlank { target.qualityLabel }}" else target.qualityLabel
+                withContext(Dispatchers.Main) {
+                    savedDownloads.removeAll { it.video.id == vid.id && it.qualityLabel == displayLabel }
+                    savedDownloads.add(0, TubeSavedDownload(vid, finalFile.absolutePath, finalFile.length(), displayLabel, System.currentTimeMillis()))
+                    Toast.makeText(context, "Saved $displayLabel (${KizakuModulesStore.formatBytes(finalFile.length())})", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Download failed: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun downloadVideoOffline(vid: TubeVideo, pb: TubeResolvedPlayback? = activePlayback) {
+        openDownloadSheet(vid, pb)
     }
 
     fun loadHomeInitial(chip: TubeCategoryChip, refresh: Boolean = false) {
@@ -811,14 +886,14 @@ fun KizakuTubeScreen(
             )
         }
 
-        // Exact MeeTube REAL frosted glass bottom bar (hides on scroll down, leaves Search orb!)
-        if (activeSubPage == TubeSubPage.NONE) {
+        // Exact MeeTube REAL frosted glass bottom bar — completely hidden on Shorts & subpages!
+        if (activeSubPage == TubeSubPage.NONE && selectedTab != TubeTab.SHORTS) {
             TubeLiquidGlassBottomBar(
                 selectedTab = selectedTab,
                 onSelectTab = { appMode = TubeAppMode.VIDEO; selectedTab = it },
                 backdrop = glassBackdrop,
                 barHiddenByScroll = bottomBarHidden && selectedTab == TubeTab.HOME,
-                showSearchOrb = selectedTab != TubeTab.SEARCH && selectedTab != TubeTab.SHORTS,
+                showSearchOrb = selectedTab != TubeTab.SEARCH,
                 onSearchOrbClick = { appMode = TubeAppMode.VIDEO; selectedTab = TubeTab.SEARCH },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
@@ -978,9 +1053,23 @@ fun KizakuTubeScreen(
                         val idx = activeQueue.indexOfFirst { it.id == currentVideo.id }
                         activeQueue.getOrNull(idx + 1)?.let { openVideo(it, activeQueue, asMusic = true) }
                     },
+                    onDownloadClick = { openDownloadSheet(currentVideo, activePlayback) },
                     onMinimize = { musicPlayerExpanded = false }
                 )
             }
+        }
+
+        // Multi-quality Video & Audio Download Picker (Videos, Shorts & Music)
+        val dlVid = downloadSheetVideo
+        if (dlVid != null) {
+            TubeDownloadQualitySheet(
+                video = dlVid,
+                playback = downloadSheetPlayback,
+                isLoading = downloadSheetLoading,
+                onSelectVideo = { s -> downloadSelectedStream(dlVid, downloadSheetPlayback, s, isAudioOnly = false) },
+                onSelectAudio = { a -> downloadSelectedStream(dlVid, downloadSheetPlayback, a, isAudioOnly = true) },
+                onDismiss = { downloadSheetVideo = null }
+            )
         }
 
         // Real Google Sign-In Dialog (captures YouTube session cookies + SAPISIDHASH)
@@ -1149,14 +1238,32 @@ private fun TubeShortsPagerView(
     var loadingComments by remember { mutableStateOf(false) }
     var showComments by remember { mutableStateOf(false) }
     var createParams by remember { mutableStateOf<String?>(null) }
+    val shortMetaCache = remember { mutableStateMapOf<String, TubeShortMeta>() }
 
     fun loadShort(short: TubeVideo, skip: Set<String>) {
         scope.launch {
             shortBuffering = true; shortError = false
+            // Fetch real creator name, @handle, avatar, views, likes & timestamp in parallel!
+            if (short.id !in shortMetaCache) {
+                launch {
+                    TubeInnerTubeClient.fetchShortDetails(short.id)?.let { meta ->
+                        shortMetaCache[short.id] = meta
+                    }
+                }
+            }
             val resolved = TubeInnerTubeClient.resolvePlayback(short, skipClientTags = skip)
             val vStream = resolved?.bestVideoStream ?: resolved?.bestStream
             if (resolved != null && vStream != null) {
                 currentClientTag = resolved.clientTag
+                if (resolved.channelName.isNotBlank() && short.id !in shortMetaCache) {
+                    shortMetaCache[short.id] = TubeShortMeta(
+                        videoId = short.id,
+                        channelName = resolved.channelName,
+                        channelId = resolved.channelId,
+                        viewCountLabel = resolved.viewCountLabel,
+                        title = resolved.title
+                    )
+                }
                 val audioPair = if (!vStream.isMuxed && !vStream.isHls && !vStream.audioOnly) resolved.audioStream else null
                 shortsPlayer.setMediaSource(createTubeMediaSource(context, vStream, audioPair))
                 shortsPlayer.prepare()
@@ -1209,10 +1316,31 @@ private fun TubeShortsPagerView(
 
                 VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                     val s = shorts[page]
+                    val meta = shortMetaCache[s.id]
                     val isCurrent = page == pagerState.currentPage
                     val isLiked = likedIds[s.id] == true
-                    val isSub = subscribedChannels[s.channelId.ifBlank { s.channelName }] == true
                     val isSaved = s.id in savedIds
+                    val displayChannel = meta?.handle?.takeIf { it.isNotBlank() }
+                        ?: meta?.channelName?.takeIf { it.isNotBlank() }
+                        ?: s.channelHandle.takeIf { it.isNotBlank() }
+                        ?: s.channelName.takeIf { it.isNotBlank() && !it.equals("Shorts", true) }
+                        ?: "Creator"
+                    val realChannelId = meta?.channelId?.ifBlank { s.channelId } ?: s.channelId
+                    val realAvatar = meta?.avatarUrl ?: s.channelAvatarUrl
+                    val displayViews = meta?.viewCountLabel?.ifBlank { s.viewCountLabel } ?: s.viewCountLabel
+                    val displayDate = meta?.publishedLabel?.ifBlank { s.publishedLabel } ?: s.publishedLabel
+                    val likeLabel = if (isLiked) "Liked" else (meta?.likeCountLabel?.ifBlank { "Like" } ?: "Like")
+                    val commentLabel = meta?.commentCountLabel?.ifBlank { "Comments" } ?: "Comments"
+                    val isSub = subscribedChannels[realChannelId.ifBlank { displayChannel }] == true
+                    val enrichedShort = s.copy(
+                        title = meta?.title?.ifBlank { s.title } ?: s.title,
+                        channelName = meta?.channelName?.ifBlank { displayChannel } ?: displayChannel,
+                        channelId = realChannelId,
+                        channelHandle = meta?.handle?.ifBlank { s.channelHandle } ?: s.channelHandle,
+                        channelAvatarUrl = realAvatar,
+                        viewCountLabel = displayViews,
+                        publishedLabel = displayDate
+                    )
                     Box(modifier = Modifier.fillMaxSize().clickable { if (isCurrent) { if (shortsPlayer.isPlaying) shortsPlayer.pause() else shortsPlayer.play() } }) {
                         if (isCurrent) {
                             AndroidView(
@@ -1221,14 +1349,22 @@ private fun TubeShortsPagerView(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else AsyncImage(model = s.thumbnailUrl, contentDescription = s.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(colorStops = arrayOf(0.0f to Color.Black.copy(alpha = 0.42f), 0.28f to Color.Transparent, 0.62f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.85f)))))
+                        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(colorStops = arrayOf(0.0f to Color.Black.copy(alpha = 0.36f), 0.24f to Color.Transparent, 0.58f to Color.Transparent, 1.0f to Color.Black.copy(alpha = 0.88f)))))
                         if (isCurrent && shortBuffering) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(44.dp).align(Alignment.Center))
                         if (isCurrent && shortError) Text("Tap to retry Short", color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).clickable { triedClients = emptySet(); loadShort(s, emptySet()) }.padding(horizontal = 16.dp, vertical = 8.dp))
 
-                        Column(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 92.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            ShortRailButton(if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder, if (isLiked) "Liked" else "Like", if (isLiked) TubeRed else Color.White) { onToggleLike(s) }
+                        // Clean borderless right rail matching the reference Shorts screenshot
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .navigationBarsPadding()
+                                .padding(end = 12.dp, bottom = 26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                        ) {
+                            ShortRailButton(if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder, likeLabel, if (isLiked) Color(0xFFFF2D55) else Color.White) { onToggleLike(enrichedShort) }
                             ShortRailButton(Icons.Outlined.ThumbDown, "Dislike") { Toast.makeText(context, "Noted", Toast.LENGTH_SHORT).show() }
-                            ShortRailButton(Icons.Outlined.ChatBubbleOutline, "Comments") {
+                            ShortRailButton(Icons.Outlined.ChatBubbleOutline, commentLabel) {
                                 showComments = true; loadingComments = true; comments = emptyList()
                                 scope.launch {
                                     val (_, pair) = TubeInnerTubeClient.fetchRelatedAndCommentsToken(s.id)
@@ -1237,26 +1373,66 @@ private fun TubeShortsPagerView(
                                     loadingComments = false
                                 }
                             }
-                            ShortRailButton(Icons.Outlined.Share, "Share") { shareTubeVideo(context, s) }
-                            ShortRailButton(if (isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder, if (isSaved) "Saved" else "Save") { onToggleSave(s) }
+                            ShortRailButton(Icons.Outlined.Share, "Share") { shareTubeVideo(context, enrichedShort) }
+                            ShortRailButton(if (isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder, if (isSaved) "Saved" else "Save") { onToggleSave(enrichedShort) }
+                            ShortRailButton(Icons.Outlined.Download, "Download") { onDownloadShort(enrichedShort) }
+                            ShortRailButton(Icons.Outlined.MoreVert, "") { onDownloadShort(enrichedShort) }
                         }
 
-                        Column(modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 80.dp, bottom = 94.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Creator avatar + real @handle / ID + Subscribe pill + caption + views · date (full-screen, no bottom bar overlap!)
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .navigationBarsPadding()
+                                .padding(start = 14.dp, end = 78.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF2B2E38)).clickable { onOpenChannel(s.channelId, s.channelName, s.channelAvatarUrl) }, contentAlignment = Alignment.Center) {
-                                    if (!s.channelAvatarUrl.isNullOrBlank()) AsyncImage(model = s.channelAvatarUrl, contentDescription = s.channelName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    else Text(s.channelName.take(1).uppercase(), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF2B2E38))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                                        .clickable { onOpenChannel(realChannelId, displayChannel, realAvatar) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!realAvatar.isNullOrBlank()) AsyncImage(model = realAvatar, contentDescription = displayChannel, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    else Text(displayChannel.removePrefix("@").take(1).uppercase(), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
-                                Text(s.channelName, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { onOpenChannel(s.channelId, s.channelName, s.channelAvatarUrl) })
-                                Box(modifier = Modifier.clip(CircleShape).background(if (isSub) Color.White.copy(alpha = 0.22f) else Color.White).clickable { onToggleSubscribe(s.channelId, s.channelName) }.padding(horizontal = 12.dp, vertical = 5.dp)) {
-                                    Text(if (isSub) "Subscribed" else "Subscribe", color = if (isSub) Color.White else Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = displayChannel,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clickable { onOpenChannel(realChannelId, displayChannel, realAvatar) }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isSub) Color.White.copy(alpha = 0.24f) else Color.White)
+                                        .clickable { onToggleSubscribe(realChannelId, displayChannel) }
+                                        .padding(horizontal = 13.dp, vertical = 5.5.dp)
+                                ) {
+                                    Text(if (isSub) "Subscribed" else "Subscribe", color = if (isSub) Color.White else Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            Text(s.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(enrichedShort.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val metaLine = listOfNotNull(
+                                displayViews.takeIf { it.isNotBlank() },
+                                displayDate.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ")
+                            if (metaLine.isNotBlank()) {
+                                Text(metaLine, color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
 
                         if (isCurrent) {
-                            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 80.dp).height(2.dp).background(Color.White.copy(alpha = 0.22f))) {
+                            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().height(2.5.dp).background(Color.White.copy(alpha = 0.20f))) {
                                 Box(modifier = Modifier.fillMaxWidth(shortProgress).fillMaxHeight().background(TubeRed))
                             }
                         }
@@ -1293,11 +1469,15 @@ private fun TubeShortsPagerView(
 
 @Composable
 private fun ShortRailButton(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.clickable(onClick = onClick)) {
-        Box(modifier = Modifier.size(50.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.36f)).border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = tint, modifier = Modifier.size(30.dp))
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Icon(icon, label.ifBlank { "More" }, tint = tint, modifier = Modifier.size(30.dp))
+        if (label.isNotBlank()) {
+            Text(label, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
-        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -1445,6 +1625,7 @@ private fun TubeMeeTuneFullPlayer(
     onSwitchToVideo: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    onDownloadClick: () -> Unit,
     onMinimize: () -> Unit
 ) {
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
@@ -1473,8 +1654,13 @@ private fun TubeMeeTuneFullPlayer(
                 Box(modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).border(0.75.dp, Color.White.copy(alpha = 0.25f), CircleShape).clickable(onClick = onSwitchToVideo).padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Text("Song · Video", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable { showAudioPicker = true }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.GraphicEq, "Audio Quality", tint = Color.White, modifier = Modifier.size(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable(onClick = onDownloadClick), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Download, "Download", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable { showAudioPicker = true }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.GraphicEq, "Audio Quality", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
 
@@ -1839,21 +2025,26 @@ private fun saveTubeHistory(context: Context, key: String, items: List<String>) 
 
 @Composable
 private fun TubeGlassChips(active: TubeCategoryChip, backdrop: com.kestrel.core.designsystem.GlassBackdrop, onSelect: (TubeCategoryChip) -> Unit) {
-    val shape = RoundedCornerShape(28.dp)
-    val config = remember { com.kestrel.core.designsystem.LiquidGlassUiConfig(enabled = true, blurPercent = 72) }
+    val shape = RoundedCornerShape(22.dp)
+    val config = remember { com.kestrel.core.designsystem.LiquidGlassUiConfig(enabled = true, blurPercent = 76) }
     LazyRow(
-        modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().height(52.dp).clip(shape)
-            .liquidGlassSurface(28.dp, true, Color(0xFF2A2C33), backdrop, config, bar = true)
-            .background(Color(0x59101116)),
-        contentPadding = PaddingValues(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(shape)
+            .liquidGlassSurface(22.dp, true, Color(0xFF23262E), backdrop, config, bar = true)
+            .background(Color(0x59101116))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape),
+        contentPadding = PaddingValues(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items(DefaultTubeCategories, key = { it.id }) { chip ->
             val selected = chip.id == active.id
             val fill by androidx.compose.animation.animateColorAsState(if (selected) Color.White else Color.Transparent, label = "chip")
-            Box(Modifier.clip(CircleShape).background(fill).clickable { onSelect(chip) }.padding(horizontal = 16.dp, vertical = 9.dp)) {
-                Text(chip.label, color = if (selected) Color.Black else Color.White, fontSize = 15.sp)
+            Box(Modifier.clip(CircleShape).background(fill).clickable { onSelect(chip) }.padding(horizontal = 14.dp, vertical = 7.dp)) {
+                Text(chip.label, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
             }
         }
     }

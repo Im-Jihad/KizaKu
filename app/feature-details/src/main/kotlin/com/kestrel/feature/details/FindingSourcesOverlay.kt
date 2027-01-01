@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.details
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.net.TrafficStats
 import android.os.Process
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -76,6 +85,36 @@ internal fun FindingSourcesOverlay(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onCancel)
+
+    val context = LocalContext.current
+    val activity = remember(context) { context.findFindingSourcesActivity() }
+    val cancelledRef = remember { booleanArrayOf(false) }
+    val handleCancel = {
+        cancelledRef[0] = true
+        activity?.let { act ->
+            val controller = act.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        onCancel()
+    }
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            // Only restore portrait/unspecified when user cancelled — when auto-play hands off
+            // to PlayerScreen, keep SENSOR_LANDSCAPE so there is zero portrait flicker!
+            if (cancelledRef[0]) {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+                activity?.requestedOrientation = prevOrientation
+            }
+        }
+    }
 
     var speedBytesPerSec by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -194,7 +233,7 @@ internal fun FindingSourcesOverlay(
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.12f))
                 .border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                .clickable(onClick = onCancel),
+                .clickable(onClick = handleCancel),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -212,11 +251,11 @@ internal fun FindingSourcesOverlay(
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center
         ) {
-            val isWide = maxWidth >= 560.dp
-            val posterWidth = if (isWide) 128.dp else 94.dp
-            val dividerHeight = if (isWide) 192.dp else 142.dp
-            val headlineSize = if (isWide) 32.sp else 22.sp
-            val contentGap = if (isWide) 28.dp else 16.dp
+            val isWide = maxWidth >= 520.dp
+            val posterWidth = if (isWide) 136.dp else 104.dp
+            val dividerHeight = if (isWide) 204.dp else 156.dp
+            val headlineSize = if (isWide) 32.sp else 23.sp
+            val contentGap = if (isWide) 30.dp else 18.dp
 
             Row(
                 modifier = Modifier
@@ -357,6 +396,12 @@ internal fun FindingSourcesOverlay(
             }
         }
     }
+}
+
+private tailrec fun Context.findFindingSourcesActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findFindingSourcesActivity()
+    else -> null
 }
 
 private fun formatTransferSpeed(bytesPerSec: Long): String = when {

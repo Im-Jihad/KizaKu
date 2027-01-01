@@ -146,17 +146,19 @@ private class TubeChunkedGoogleVideoDataSource(
     private val context: Context,
     private val httpFactory: OkHttpDataSource.Factory,
     private val fallbackFactory: DataSource.Factory,
-    private val contentLengthHint: Long = -1L
+    private val contentLengthHint: Long = -1L,
+    private val isAudioStream: Boolean = false
 ) : DataSource {
 
     class Factory(
         private val context: Context,
         private val httpFactory: OkHttpDataSource.Factory,
-        private val contentLengthHint: Long = -1L
+        private val contentLengthHint: Long = -1L,
+        private val isAudioStream: Boolean = false
     ) : DataSource.Factory {
         private val fallbackFactory = DefaultDataSource.Factory(context, httpFactory)
         override fun createDataSource(): DataSource =
-            TubeChunkedGoogleVideoDataSource(context, httpFactory, fallbackFactory, contentLengthHint)
+            TubeChunkedGoogleVideoDataSource(context, httpFactory, fallbackFactory, contentLengthHint, isAudioStream)
     }
 
     private val transferListeners = mutableListOf<TransferListener>()
@@ -222,7 +224,14 @@ private class TubeChunkedGoogleVideoDataSource(
         if (totalContentLength != C.LENGTH_UNSET.toLong() && nextReadPosition >= totalContentLength) {
             return C.RESULT_END_OF_INPUT.toLong()
         }
-        val maxChunk = TubeInnerTubeClient.GOOGLE_VIDEO_CHUNK_BYTES
+        val maxChunk = if (isAudioStream ||
+            baseSpec.uri.toString().contains("mime=audio", ignoreCase = true) ||
+            baseSpec.uri.toString().contains("mime%3Daudio", ignoreCase = true)
+        ) {
+            TubeInnerTubeClient.GOOGLE_VIDEO_AUDIO_CHUNK_BYTES
+        } else {
+            TubeInnerTubeClient.GOOGLE_VIDEO_VIDEO_CHUNK_BYTES
+        }
         var desired = if (remainingRequested != C.LENGTH_UNSET.toLong()) {
             minOf(maxChunk, remainingRequested)
         } else {
@@ -350,7 +359,12 @@ internal fun createTubeMediaSource(
         .setUserAgent(ua)
         .setDefaultRequestProperties(mapOf("Accept-Encoding" to "identity"))
     val mainFactory = DefaultMediaSourceFactory(
-        TubeChunkedGoogleVideoDataSource.Factory(context, httpFactory, stream.contentLength)
+        TubeChunkedGoogleVideoDataSource.Factory(
+            context = context,
+            httpFactory = httpFactory,
+            contentLengthHint = stream.contentLength,
+            isAudioStream = stream.audioOnly
+        )
     )
 
     val mainMime = when {
@@ -371,7 +385,12 @@ internal fun createTubeMediaSource(
             .setUserAgent(audioUa)
             .setDefaultRequestProperties(mapOf("Accept-Encoding" to "identity"))
         val audioFactory = DefaultMediaSourceFactory(
-            TubeChunkedGoogleVideoDataSource.Factory(context, audioHttpFactory, audioStream.contentLength)
+            TubeChunkedGoogleVideoDataSource.Factory(
+                context = context,
+                httpFactory = audioHttpFactory,
+                contentLengthHint = audioStream.contentLength,
+                isAudioStream = true
+            )
         )
         val audMime = when {
             audioStream.mimeType.contains("webm", ignoreCase = true) -> MimeTypes.AUDIO_WEBM
@@ -461,12 +480,12 @@ internal fun TubeVideoPlayerOverlay(
             insetsController?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insetsController?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
             if (isFullscreen) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 insetsController?.show(WindowInsetsCompat.Type.systemBars())
             }
         }

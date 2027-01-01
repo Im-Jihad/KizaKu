@@ -177,17 +177,23 @@ object TubeInnerTubeClient {
         )
     )
 
-    internal const val GOOGLE_VIDEO_CHUNK_BYTES = 512L * 1024L
+    // YouTube rejects open-ended and >256 KiB Range requests on low-bitrate audio (itag 139/249)
+    // with HTTP 403 Forbidden (proven live 2027-01-01). Keep audio chunks at 128 KiB and video at 256 KiB.
+    internal const val GOOGLE_VIDEO_VIDEO_CHUNK_BYTES = 256L * 1024L
+    internal const val GOOGLE_VIDEO_AUDIO_CHUNK_BYTES = 128L * 1024L
+    internal const val GOOGLE_VIDEO_CHUNK_BYTES = 256L * 1024L
 
     /**
-     * Downloads a YouTube `googlevideo.com` URL using bounded 512 KiB HTTP Range chunks.
-     * Google rejects open-ended and >1 MiB Range requests with HTTP 403 Forbidden.
+     * Downloads a YouTube `googlevideo.com` URL using bounded Range chunks
+     * (128 KiB for audio, 256 KiB for video, with automatic 64 KiB fallback if a chunk 403s).
      */
     fun downloadStreamChunked(
         url: String,
         userAgent: String,
         contentLengthHint: Long,
-        dest: java.io.File
+        dest: java.io.File,
+        isAudio: Boolean = false,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): Long {
         val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true) ||
             url.contains("videoplayback?", ignoreCase = true)
@@ -200,17 +206,25 @@ object TubeInnerTubeClient {
             streamOkHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body ?: error("Empty body")
-                dest.outputStream().use { out -> return body.byteStream().copyTo(out) }
+                val total = body.contentLength().takeIf { it > 0L } ?: contentLengthHint
+                dest.outputStream().use { out ->
+                    val copied = body.byteStream().copyTo(out)
+                    onProgress?.invoke(copied, total)
+                    return copied
+                }
             }
         }
+        val urlLooksAudio = isAudio || url.contains("mime=audio", ignoreCase = true) ||
+            url.contains("mime%3Daudio", ignoreCase = true)
+        var chunkSize = if (urlLooksAudio) GOOGLE_VIDEO_AUDIO_CHUNK_BYTES else GOOGLE_VIDEO_VIDEO_CHUNK_BYTES
         var offset = 0L
         var totalLength = contentLengthHint.takeIf { it > 0L } ?: -1L
         dest.outputStream().use { out ->
             while (totalLength < 0L || offset < totalLength) {
                 val endInclusive = if (totalLength > 0L) {
-                    minOf(offset + GOOGLE_VIDEO_CHUNK_BYTES - 1L, totalLength - 1L)
+                    minOf(offset + chunkSize - 1L, totalLength - 1L)
                 } else {
-                    offset + GOOGLE_VIDEO_CHUNK_BYTES - 1L
+                    offset + chunkSize - 1L
                 }
                 val req = Request.Builder()
                     .url(url)
@@ -218,10 +232,13 @@ object TubeInnerTubeClient {
                     .header("Accept-Encoding", "identity")
                     .header("Range", "bytes=$offset-$endInclusive")
                     .build()
-                streamOkHttpClient.newCall(req).execute().use { resp ->
+                val result = streamOkHttpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         if (offset > 0L && resp.code == 416) {
-                            return offset
+                            return@use -2L
+                        }
+                        if (resp.code == 403 && chunkSize > 64L * 1024L) {
+                            return@use -3L
                         }
                         error("HTTP ${resp.code}")
                     }
@@ -229,12 +246,27 @@ object TubeInnerTubeClient {
                     if (totalLength < 0L && !contentRange.isNullOrBlank()) {
                         totalLength = contentRange.substringAfter('/', "").trim().toLongOrNull() ?: -1L
                     }
-                    val body = resp.body ?: return offset
+                    val body = resp.body ?: return@use -2L
                     val copied = body.byteStream().copyTo(out)
-                    if (copied <= 0L) return offset
-                    offset += copied
+                    if (copied <= 0L) return@use -2L
                     if (resp.code == 200 && totalLength < 0L) {
+                        offset += copied
+                        return@use -2L
+                    }
+                    copied
+                }
+                when (result) {
+                    -2L -> {
+                        onProgress?.invoke(offset, totalLength)
                         return offset
+                    }
+                    -3L -> {
+                        chunkSize = 64L * 1024L
+                        continue
+                    }
+                    else -> {
+                        offset += result
+                        onProgress?.invoke(offset, totalLength)
                     }
                 }
             }
@@ -557,6 +589,72 @@ object TubeInnerTubeClient {
             related.values.take(28) to (commentToken to createParams)
         }
 
+    /**
+     * Fetches real creator name, @handle, channelId, avatar, views, like count, and timestamp
+     * for a Short via `reel/reel_item_watch` so Shorts never display a placeholder "Shorts" author.
+     */
+    suspend fun fetchShortDetails(videoId: String): TubeShortMeta? = withContext(Dispatchers.IO) {
+        val root = postWeb(
+            "reel/reel_item_watch",
+            buildJsonObject {
+                put("context", webContext())
+                putJsonObject("playerRequest") { put("videoId", videoId) }
+            }
+        ) ?: return@withContext null
+        val playerDetails = root["playerResponse"]?.jsonObject?.get("videoDetails")?.jsonObject
+        val channelId = playerDetails?.get("channelId")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val author = playerDetails?.get("author")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val title = playerDetails?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val viewLabel = playerDetails?.get("viewCount")?.jsonPrimitive?.longOrNull?.let { formatViews(it) }.orEmpty()
+
+        val overlay = root["overlay"]?.jsonObject?.get("reelPlayerOverlayRenderer")?.jsonObject
+        val header = overlay?.get("reelPlayerHeaderSupportedRenderers")?.jsonObject
+            ?.get("reelPlayerHeaderRenderer")?.jsonObject
+        val timestamp = readText(header?.get("timestampText"))
+        val headerAvatar = header?.get("channelThumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
+            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            ?: findKey(overlay, "avatarViewModel")?.let { av ->
+                findKey(av, "url")?.jsonPrimitive?.contentOrNull
+            }
+            ?: Regex("""https://yt3\.ggpht\.com/[^"'\\ ]+=s(?:88|176|48)-[^"'\\ ]+""")
+                .find(root.toString())?.value
+        val rawHandle = findKey(overlay, "canonicalBaseUrl")?.jsonPrimitive?.contentOrNull
+            ?.trimStart('/')?.substringBefore('/')?.takeIf { it.startsWith("@") }
+            ?: header?.get("channelNavigationEndpoint")?.jsonObject?.get("browseEndpoint")?.jsonObject
+                ?.get("canonicalBaseUrl")?.jsonPrimitive?.contentOrNull
+                ?.trimStart('/')?.substringBefore('/')?.takeIf { it.startsWith("@") }
+            ?: ""
+        val fallbackChannelId = channelId.ifBlank {
+            header?.get("channelNavigationEndpoint")?.jsonObject?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull.orEmpty()
+        }
+        val likeLabel = ((findKey(root, "likeCount") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            ?: (findKey(overlay, "likeCount") as? JsonPrimitive)?.contentOrNull?.toLongOrNull())
+            ?.takeIf { it > 0L }
+            ?.let { formatCompactCount(it) }
+            .orEmpty()
+        val commentLabel = (findKey(root, "commentCount") as? JsonPrimitive)?.contentOrNull
+            ?.toLongOrNull()?.takeIf { it > 0L }?.let { formatCompactCount(it) }
+            ?: readText(findKey(overlay, "commentsButton"))
+                .takeIf { it.any(Char::isDigit) && it.length <= 12 }.orEmpty()
+        val resolvedName = author.ifBlank {
+            rawHandle.removePrefix("@").ifBlank { readText(header?.get("channelTitleText")) }
+        }
+        if (resolvedName.isBlank() && fallbackChannelId.isBlank()) return@withContext null
+        TubeShortMeta(
+            videoId = videoId,
+            channelName = resolvedName,
+            channelId = fallbackChannelId,
+            handle = rawHandle,
+            avatarUrl = headerAvatar?.let { normalizeThumb(it) },
+            viewCountLabel = viewLabel,
+            likeCountLabel = likeLabel,
+            commentCountLabel = commentLabel,
+            publishedLabel = timestamp,
+            title = title
+        )
+    }
+
     suspend fun fetchComments(videoId: String, initialToken: String? = null): List<TubeCommentItem> =
         withContext(Dispatchers.IO) {
             val token = initialToken ?: fetchRelatedAndCommentsToken(videoId).second.first ?: return@withContext emptyList()
@@ -859,7 +957,20 @@ object TubeInnerTubeClient {
         val title = readText(obj["headline"]).ifBlank { "Short" }
         val views = readText(obj["viewCountText"])
         val thumb = obj["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-        return TubeVideo(id, title, "Shorts", "", null, normalizeThumb(thumb), "Short", views, "", isShort = true)
+        val channelName = readText(obj["channelTitleText"]).ifBlank { readText(obj["navigationEndpoint"]?.jsonObject?.get("reelWatchEndpoint")) }
+        val channelId = findKey(obj, "browseId")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val avatar = obj["channelThumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        return TubeVideo(
+            id = id,
+            title = title,
+            channelName = channelName,
+            channelId = channelId,
+            channelAvatarUrl = avatar?.let { normalizeThumb(it) },
+            thumbnailUrl = normalizeThumb(thumb),
+            durationLabel = "Short",
+            viewCountLabel = views,
+            isShort = true
+        )
     }
 
     private fun parseShortsLockup(obj: JsonObject): TubeVideo? {
@@ -872,7 +983,21 @@ object TubeInnerTubeClient {
         val views = overlay?.get("secondaryText")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
         val thumb = obj["thumbnail"]?.jsonObject?.get("sources")?.jsonArray?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
             ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-        return TubeVideo(id, title, "Shorts", "", null, normalizeThumb(thumb), "Short", views, "", isShort = true)
+        val handle = findKey(obj, "canonicalBaseUrl")?.jsonPrimitive?.contentOrNull
+            ?.trimStart('/')?.substringBefore('/')?.takeIf { it.startsWith("@") }.orEmpty()
+        val channelId = findKey(obj, "browseId")?.jsonPrimitive?.contentOrNull.orEmpty()
+        return TubeVideo(
+            id = id,
+            title = title,
+            channelName = handle.removePrefix("@"),
+            channelId = channelId,
+            channelHandle = handle,
+            channelAvatarUrl = null,
+            thumbnailUrl = normalizeThumb(thumb),
+            durationLabel = "Short",
+            viewCountLabel = views,
+            isShort = true
+        )
     }
 
     private fun findBottomContinuation(elem: JsonElement): String? {
@@ -988,6 +1113,13 @@ object TubeInnerTubeClient {
     private fun isShortDuration(duration: String): Boolean {
         val parts = duration.split(":").mapNotNull { it.toIntOrNull() }
         return parts.size == 2 && parts[0] == 0 && parts[1] in 1..60
+    }
+
+    private fun formatCompactCount(count: Long): String = when {
+        count >= 1_000_000_000L -> String.format(Locale.US, "%.1fB", count / 1_000_000_000.0)
+        count >= 1_000_000L -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
+        count >= 1_000L -> String.format(Locale.US, "%.1fK", count / 1_000.0)
+        else -> count.toString()
     }
 
     private fun formatViews(count: Long): String = when {

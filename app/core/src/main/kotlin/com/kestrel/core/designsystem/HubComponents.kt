@@ -177,10 +177,10 @@ fun HubTopBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Top-Left Single-Provider Search icon button
+            // Top-Left Single-Provider Search floating frosted capsule (matched to MeeTube/Kizaku style)
             Row(
                 modifier = Modifier
-                    .height(40.dp)
+                    .height(44.dp)
                     .graphicsLayer {
                         scaleX = searchScale
                         scaleY = searchScale
@@ -195,11 +195,15 @@ fun HubTopBar(
                             )
                         } else {
                             Modifier
-                                .background(Color.Black.copy(alpha = 0.46f))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x881E2128), Color(0xAA101217))
+                                    )
+                                )
                                 .border(
-                                    1.2.dp,
+                                    0.85.dp,
                                     if (!activeProviderName.isNullOrBlank()) colors.accent.copy(alpha = 0.55f)
-                                    else Color.White.copy(alpha = 0.22f),
+                                    else Color.White.copy(alpha = 0.18f),
                                     CircleShape
                                 )
                         }
@@ -209,9 +213,9 @@ fun HubTopBar(
                         indication = null,
                         onClick = onOpenSingleProviderSearch
                     )
-                    .padding(horizontal = if (!activeProviderName.isNullOrBlank()) 12.dp else 10.dp),
+                    .padding(horizontal = if (!activeProviderName.isNullOrBlank()) 14.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Search,
@@ -222,28 +226,32 @@ fun HubTopBar(
                 if (!activeProviderName.isNullOrBlank()) {
                     Text(
                         text = activeProviderName,
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.width(78.dp)
+                        modifier = Modifier.width(88.dp)
                     )
                 }
             }
 
-            // Top-Right Profile Avatar & Menu (Switch Profile + Settings only)
+            // Top-Right Profile Avatar frosted pill & Menu (Switch Profile + Settings only)
             Box {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .graphicsLayer {
                             scaleX = avatarScale
                             scaleY = avatarScale
                         }
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.44f))
-                        .border(1.5.dp, colors.accent.copy(alpha = 0.65f), CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0x881E2128), Color(0xAA101217))
+                            )
+                        )
+                        .border(0.95.dp, colors.accent.copy(alpha = 0.62f), CircleShape)
                         .clickable(
                             interactionSource = avatarInteraction,
                             indication = null
@@ -255,7 +263,7 @@ fun HubTopBar(
                         name = activeProfile.name,
                         avatarUrl = activeProfile.avatarUrl,
                         avatarColorHex = activeProfile.avatarColorHex,
-                        size = 32.dp,
+                        size = 34.dp,
                         borderColor = Color.Transparent
                     )
                 }

@@ -722,7 +722,9 @@ fun KestrelAppShell(
                 ) {
                     DetailsScreen(
                         onBack = { navController.popBackStack() },
-                        onPlayStarted = { navController.navigate("player") },
+                        onPlayStarted = {
+                            navController.navigate("player") { launchSingleTop = true }
+                        },
                         onOpenMedia = { media -> navController.navigate(detailsRoute(media.providerId, media.url)) }
                     )
                 }

@@ -174,9 +174,15 @@ open class CloudStreamApp : Application() {
         private fun configureCloudStreamNetworking(context: Context): OkHttpClient? {
             var updatedClient: OkHttpClient? = null
             runCatching {
-                val mainApiKt = Class.forName("com.lagradost.cloudstream3.MainAPIKt")
+                // CloudStream's pinned library defines top-level `app` & `insecureApp` on
+                // MainActivityKt (NOT MainAPIKt). Try MainActivityKt first with fallback.
+                val ownerClass = runCatching {
+                    Class.forName("com.lagradost.cloudstream3.MainActivityKt")
+                }.getOrElse {
+                    Class.forName("com.lagradost.cloudstream3.MainAPIKt")
+                }
                 for (getterName in listOf("getApp", "getInsecureApp")) {
-                    val getter = mainApiKt.methods.firstOrNull { it.name == getterName && it.parameterCount == 0 }
+                    val getter = ownerClass.methods.firstOrNull { it.name == getterName && it.parameterCount == 0 }
                     val requestsObj = getter?.invoke(null) ?: continue
                     val reqClass = requestsObj.javaClass
 
@@ -200,7 +206,8 @@ open class CloudStreamApp : Application() {
                         val setBaseClient = reqClass.methods.firstOrNull {
                             it.name == "setBaseClient" && it.parameterCount == 1
                         }
-                        val client = getBaseClient?.invoke(requestsObj) as? OkHttpClient
+                        val client = (getBaseClient?.invoke(requestsObj)
+                            ?: runCatching { reqClass.getField("baseClient").get(requestsObj) }.getOrNull()) as? OkHttpClient
                         if (client != null && setBaseClient != null) {
                             val csDispatcher = Dispatcher().apply {
                                 maxRequests = 128
@@ -228,6 +235,7 @@ open class CloudStreamApp : Application() {
                                 .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
                                 .build()
                             setBaseClient.invoke(requestsObj, updated)
+                            Log.i("KestrelCS3", "Tuned ${ownerClass.simpleName}.$getterName with DoH, CookieJar, CF bypass & desktop UA")
                             if (getterName == "getApp") {
                                 updatedClient = updated
                             }

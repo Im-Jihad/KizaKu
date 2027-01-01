@@ -2976,8 +2976,8 @@ fun PlayerScreen(
             )
         }
 
-        // Error dialog overlay
-        if (playerError != null) {
+        // Error dialog overlay (hidden while user browses a server/source drawer so they can pick a server cleanly)
+        if (playerError != null && sheetMode == PlayerSheetMode.NONE && !adaptiveDrawerOpen) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)

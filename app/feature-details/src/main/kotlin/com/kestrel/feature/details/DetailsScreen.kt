@@ -170,6 +170,7 @@ fun DetailsScreen(
 
     LaunchedEffect(state.autoPlayEvent) {
         if (state.autoPlayEvent > 0) {
+            viewModel.consumeAutoPlayEvent()
             onPlayStarted()
         }
     }

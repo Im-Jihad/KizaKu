@@ -3,6 +3,7 @@ package com.kestrel.feature.player
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -139,6 +140,27 @@ fun KestrelAdaptivePlayerHost(
     var showColorShadersDrawer by remember { mutableStateOf(false) }
     var childOverlayOpen by remember { mutableStateOf(false) }
     var landscapeBoxSize by remember { mutableStateOf(IntSize.Zero) }
+    var hasExited by remember { mutableStateOf(false) }
+
+    val safeExit: () -> Unit = {
+        if (!hasExited) {
+            hasExited = true
+            activity?.let { act ->
+                val ctrl = act.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+                ctrl?.show(WindowInsetsCompat.Type.systemBars())
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            onBack()
+        }
+    }
+
+    BackHandler {
+        when {
+            showColorShadersDrawer -> showColorShadersDrawer = false
+            activeDrawer != KizakuPlayerDrawerKind.NONE -> activeDrawer = KizakuPlayerDrawerKind.NONE
+            !childOverlayOpen -> safeExit()
+        }
+    }
 
     var doubleTapSide by remember { mutableIntStateOf(0) }
     var doubleTapAccumulatedSec by remember { mutableIntStateOf(0) }
@@ -178,7 +200,7 @@ fun KestrelAdaptivePlayerHost(
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             controller?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())

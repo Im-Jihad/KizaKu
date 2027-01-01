@@ -468,14 +468,16 @@ fun CinemaGlassPlayerHud(
                                             onRetryCloudflare()
                                             inspectorOpen = false
                                         }
-                                        .padding(vertical = 10.dp),
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         "Bypass Cloudflare & Retry Current Server",
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
