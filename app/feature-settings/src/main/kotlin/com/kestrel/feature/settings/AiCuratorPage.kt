@@ -23,15 +23,22 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WorkspacePremium
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -48,14 +55,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
@@ -118,42 +132,87 @@ fun AiCuratorPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.canvas)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        colors.canvas,
+                        accent.copy(alpha = if (colors.isLightTheme) 0.04f else 0.07f),
+                        colors.canvas
+                    )
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = if (isTv) 32.dp else 16.dp)
-            .padding(bottom = navClearance + 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(bottom = (navClearance - 2.dp).coerceAtLeast(10.dp)),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Fixed Header — title gets weight(1f), compact "For You" pill NEVER squishes!
-        KestrelSubPageHeader(
-            title = "AI Curator",
-            subtitle = "${activeConfig.provider.displayName} • ${activeConfig.model}",
-            headerTextColor = headerTextColor,
-            headerSubtextColor = headerSubtextColor,
-            onBack = onBack,
-            trailingActions = {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        // Redesigned Top Header: [<-] AI Curator    [✦ For You]  [tune]
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.borderSubtle, CircleShape)
                 ) {
-                    KestrelGlassPillButton(
-                        label = "For You",
-                        icon = Icons.Outlined.NotificationsActive,
-                        busy = ui.isGeneratingPicks,
-                        accentTint = accent,
-                        onClick = {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                }
+                Text(
+                    text = "AI Curator",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                // Glowing For You pill button matching reference mockup
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
+                        .clickable(enabled = !ui.isGeneratingPicks) {
                             if (!isConfigured) showApiSetup = true
                             else viewModel.triggerProactivePicksNow()
                         }
-                    )
-                    KestrelOrbIconButton(
-                        icon = Icons.Outlined.Tune,
-                        contentDescription = "AI API Settings",
-                        onClick = { showApiSetup = true }
-                    )
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (ui.isGeneratingPicks) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = accent)
+                    } else {
+                        Icon(Icons.Outlined.AutoAwesome, null, tint = accent, modifier = Modifier.size(15.dp))
+                    }
+                    Text("For You", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                IconButton(
+                    onClick = { showApiSetup = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceLow)
+                        .border(1.dp, colors.borderSubtle, CircleShape)
+                ) {
+                    Icon(Icons.Outlined.Tune, "AI API Settings", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
                 }
             }
-        )
+            Text(
+                text = "${activeConfig.provider.displayName} • ${activeConfig.model}",
+                fontSize = 12.5.sp,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(start = 2.dp)
+            )
+        }
 
         if (!ui.notice.isNullOrBlank()) {
             KestrelBannerAlert(ui.notice!!, isError = false, onDismiss = viewModel::clearAiBanner)
@@ -162,7 +221,7 @@ fun AiCuratorPage(
             KestrelBannerAlert(ui.error!!, isError = true, onDismiss = viewModel::clearAiBanner)
         }
 
-        // Scrollable Chat + Onboarding + Recommendations ABOVE the docked composer bar!
+        // Scrollable Onboarding Card + Centered Welcome + 2x2 Quick Prompt Grid / Chat Stream
         WithoutPlatformOverscroll {
             LazyColumn(
                 state = listState,
@@ -170,7 +229,7 @@ fun AiCuratorPage(
                     .weight(1f)
                     .fillMaxWidth(),
                 flingBehavior = rememberKestrelFling(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(vertical = 4.dp)
             ) {
                 // Inline Free API Setup Card whenever no API key is configured yet
@@ -180,10 +239,10 @@ fun AiCuratorPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(colors.surfaceLow)
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+                                .background(colors.surfaceLow.copy(alpha = 0.88f))
+                                .border(1.dp, accent.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
                                 .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -191,51 +250,52 @@ fun AiCuratorPage(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(42.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(accent.copy(alpha = 0.16f)),
+                                        .background(accent.copy(alpha = 0.16f))
+                                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(21.dp))
                                 }
-                                Column {
-                                    Text("Connect an AI API in 30 Seconds", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
-                                    Text("Free Gemini & Groq keys supported", fontSize = 11.5.sp, color = colors.textSecondary)
-                                }
+                                Text(
+                                    text = "Connect an AI API in 30 Seconds",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = colors.textPrimary
+                                )
                             }
                             Text(
-                                "Google Gemini & Groq offer generous FREE API keys. Tap a link below, create a key, then paste it into AI API Settings.",
+                                text = "Google Gemini & Groq offer free API keys. Create a key, then paste it into AI API Settings.",
                                 fontSize = 12.5.sp,
                                 color = colors.textSecondary,
                                 lineHeight = 18.sp
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                KestrelGlassPillButton(
+                                AiOutlinedKeyPill(
                                     label = "Free Gemini Key",
-                                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    accentTint = accent,
                                     onClick = { openExternalUrl(context, "https://aistudio.google.com/apikey") },
                                     modifier = Modifier.weight(1f)
                                 )
-                                KestrelGlassPillButton(
+                                AiOutlinedKeyPill(
                                     label = "Free Groq Key",
-                                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    accentTint = accent,
                                     onClick = { openExternalUrl(context, "https://console.groq.com/keys") },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            KestrelGlassPillButton(
-                                label = "Configure AI API Key",
-                                icon = Icons.Outlined.Key,
-                                accentTint = accent,
-                                filled = true,
+                            Button(
                                 onClick = { showApiSetup = true },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.Outlined.Key, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Configure AI API Key", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
                         }
                     }
                 }
@@ -251,7 +311,8 @@ fun AiCuratorPage(
                                         modifier = Modifier
                                             .size(width = 215.dp, height = 118.dp)
                                             .clip(RoundedCornerShape(18.dp))
-                                            .kestrelSettingsGlass(tokens = liquid, cornerRadius = 18.dp, elevated = true)
+                                            .background(colors.surfaceLow)
+                                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
                                             .clickable { onOpenSearchForPick(pick.title) }
                                             .padding(12.dp),
                                         verticalArrangement = Arrangement.SpaceBetween
@@ -268,25 +329,93 @@ fun AiCuratorPage(
                     }
                 }
 
-                // Chat Messages
+                // Empty State Hero + 2x2 Quick Prompt Cards matching mockup identically
                 if (messages.isEmpty()) {
                     item(key = "ai_welcome") {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(colors.surfaceLow)
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Ask KizaKu AI anything", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.radialGradient(
+                                            listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.06f))
+                                        )
+                                    )
+                                    .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
                             Text(
-                                "Ask for trending anime, hidden-gem movies, light novels similar to your favorites, or tap 'For You' to get proactive personalized picks.",
-                                fontSize = 12.5.sp,
-                                color = colors.textSecondary,
-                                lineHeight = 18.sp
+                                text = "Ask KizaKu AI anything",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = colors.textPrimary,
+                                textAlign = TextAlign.Center
                             )
+                            Text(
+                                text = "Ask for trending anime, hidden-gem movies, light novels, or tap For You for personalized picks.",
+                                fontSize = 13.sp,
+                                color = colors.textSecondary,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+
+                    item(key = "ai_prompt_grid") {
+                        val onPromptTap: (String) -> Unit = { qp ->
+                            if (!isConfigured) showApiSetup = true
+                            else viewModel.sendAiChat(qp)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AiPromptGridCard(
+                                    icon = Icons.Outlined.LocalFireDepartment,
+                                    title = "Trending This Week",
+                                    subtitle = "Best new movies & series",
+                                    accent = accent,
+                                    onClick = { onPromptTap("Best new movies & series this week") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AiPromptGridCard(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    title = "Hidden-Gem Anime",
+                                    subtitle = "Underrated shows to watch",
+                                    accent = accent,
+                                    onClick = { onPromptTap("Hidden-gem anime like Solo Leveling") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AiPromptGridCard(
+                                    icon = Icons.AutoMirrored.Outlined.MenuBook,
+                                    title = "Light Novels",
+                                    subtitle = "Similar to your favorites",
+                                    accent = accent,
+                                    onClick = { onPromptTap("Top web novels & manga to read tonight") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AiPromptGridCard(
+                                    icon = Icons.Outlined.WorkspacePremium,
+                                    title = "Personalized Picks",
+                                    subtitle = "Curated just for your taste",
+                                    accent = accent,
+                                    onClick = { onPromptTap("Surprise me based on my taste") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 } else {
@@ -300,7 +429,7 @@ fun AiCuratorPage(
                                 modifier = Modifier
                                     .fillMaxWidth(0.92f)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(if (isUser) accent.copy(alpha = 0.16f) else colors.surface)
+                                    .background(if (isUser) accent.copy(alpha = 0.16f) else colors.surfaceLow)
                                     .border(
                                         1.dp,
                                         if (isUser) accent.copy(alpha = 0.45f) else colors.borderSubtle,
@@ -352,34 +481,14 @@ fun AiCuratorPage(
             }
         }
 
-        // Quick Prompt Chips right above Composer
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val quickPrompts = listOf(
-                "Best new movies & series this week",
-                "Hidden-gem anime like Solo Leveling",
-                "Top web novels & manga to read tonight",
-                "Surprise me based on my taste"
-            )
-            items(quickPrompts) { qp ->
-                KestrelGlassChip(
-                    label = qp,
-                    selected = false,
-                    onClick = {
-                        if (!isConfigured) showApiSetup = true
-                        else viewModel.sendAiChat(qp)
-                    }
-                )
-            }
-        }
-
-        // Docked Bottom Clean Theme-Reactive Pill Composer Bar
+        // Docked Bottom Clean Theme-Reactive Pill Composer Bar (matches mockup!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CircleShape)
                 .background(colors.surfaceLow)
                 .border(1.dp, colors.borderSubtle, CircleShape)
-                .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -642,4 +751,75 @@ private fun aiProviderGuide(provider: AiProviderType): Pair<String, List<String>
         "Install Ollama on your PC on the same Wi-Fi and run: OLLAMA_HOST=0.0.0.0 ollama serve",
         "Set Base URL to http://YOUR-PC-IP:11434 and choose any pulled model (e.g. llama3.2). No API key needed!"
     )
+}
+
+@Composable
+private fun AiOutlinedKeyPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KestrelTheme.colors
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(colors.canvas.copy(alpha = 0.55f))
+            .border(1.dp, colors.borderSubtle, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.width(5.dp))
+        Icon(
+            Icons.AutoMirrored.Outlined.OpenInNew,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun AiPromptGridCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KestrelTheme.colors
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(colors.surfaceLow.copy(alpha = 0.90f))
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.14f))
+                .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 11.5.sp, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }

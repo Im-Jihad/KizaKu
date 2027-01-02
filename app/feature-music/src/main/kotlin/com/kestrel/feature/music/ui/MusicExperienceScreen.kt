@@ -98,7 +98,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
+import com.kestrel.feature.music.model.MusicItemType
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -187,7 +190,13 @@ fun MusicExperienceScreen(
     qualityBadge: String,
     activeDetail: MusicCollectionDetail?,
     callbacks: MusicExperienceCallbacks,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    searchSuggestions: List<String> = emptyList(),
+    artistResults: List<MusicCardItem> = emptyList(),
+    videoResults: List<MusicCardItem> = emptyList(),
+    albumResults: List<MusicCardItem> = emptyList(),
+    onSearchQueryChange: (String) -> Unit = {},
+    styledPlayerContent: (@Composable (onDismiss: () -> Unit) -> Unit)? = null
 ) {
     val tokens = rememberMusicMintTokens(settings)
     MusicStatusBarController(hideStatusBar = settings.hideStatusBar, isLightSurface = !tokens.isDark)
@@ -266,10 +275,15 @@ fun MusicExperienceScreen(
                             query = searchQuery,
                             isSearching = isSearching,
                             results = searchResults,
+                            artistResults = artistResults,
+                            videoResults = videoResults,
+                            albumResults = albumResults,
+                            suggestions = searchSuggestions,
                             shelves = homeShelves,
                             providers = providerOptions,
                             selectedProviderId = selectedProviderId,
                             coverShape = settings.coverShape,
+                            onQueryChange = onSearchQueryChange,
                             callbacks = callbacks
                         )
                     }
@@ -296,7 +310,9 @@ fun MusicExperienceScreen(
                 enter = slideInVertically(MusicMotion.pageTween(tokens.reducedMotion, 300)) { it } + fadeIn(),
                 exit = slideOutVertically(MusicMotion.pageTween(tokens.reducedMotion, 240)) { it } + fadeOut()
             ) {
-                if (currentTrack != null) {
+                if (styledPlayerContent != null) {
+                    styledPlayerContent { isPlayerExpanded = false }
+                } else if (currentTrack != null) {
                     MusicFullPlayerOverlay(
                         track = currentTrack,
                         isPlaying = isPlaying,
@@ -418,6 +434,7 @@ fun MusicExperienceScreen(
                     containerColor = tokens.surfaceCard
                 ) {
                     LazyColumn(
+                        modifier = Modifier.expressiveRubberBandScroll(),
                         contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -505,6 +522,7 @@ private fun MusicHomeTab(
         }
     }
     LazyColumn(
+        modifier = Modifier.expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 156.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -552,7 +570,7 @@ private fun MusicHomeTab(
         item(key = "mornye_moods") {
             MornyeMoodGenreGrid { mood ->
                 onOpenSearchTab()
-                callbacks.onSearchSubmit(mood, "saavn")
+                callbacks.onSearchSubmit(mood, null)
             }
         }
 
@@ -747,6 +765,7 @@ private fun MusicLibraryTab(
         } else if (settings.libraryGridView && section == MusicLibrarySection.ALBUMS) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
+                modifier = Modifier.expressiveRubberBandScroll(),
                 contentPadding = PaddingValues(bottom = 156.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -767,6 +786,7 @@ private fun MusicLibraryTab(
             }
         } else {
             LazyColumn(
+                modifier = Modifier.expressiveRubberBandScroll(),
                 contentPadding = PaddingValues(bottom = 156.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -799,6 +819,7 @@ private fun MusicRadioTab(
 ) {
     val tokens = LocalMusicMintTokens.current
     LazyColumn(
+        modifier = Modifier.expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 156.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -953,7 +974,8 @@ private fun MusicExtensionsTab(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 228.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1104,17 +1126,24 @@ private fun MusicSearchTab(
     query: String,
     isSearching: Boolean,
     results: List<MusicCardItem>,
+    artistResults: List<MusicCardItem> = emptyList(),
+    videoResults: List<MusicCardItem> = emptyList(),
+    albumResults: List<MusicCardItem> = emptyList(),
+    suggestions: List<String> = emptyList(),
     shelves: List<MusicShelf>,
     providers: List<Pair<String?, String>>,
     selectedProviderId: String?,
     coverShape: com.kestrel.feature.music.model.MusicCoverShape,
+    onQueryChange: (String) -> Unit = {},
     callbacks: MusicExperienceCallbacks
 ) {
     val tokens = LocalMusicMintTokens.current
     var draft by rememberSaveable(query) { mutableStateOf(query) }
     var menuOpen by remember { mutableStateOf(false) }
+    var activeFilter by rememberSaveable { mutableStateOf(0) } // 0=All, 1=Songs, 2=Videos, 3=Artists, 4=Albums
     val selectedName = providers.firstOrNull { it.first == selectedProviderId }?.second ?: "Auto"
 
+    val hasAnyResults = results.isNotEmpty() || artistResults.isNotEmpty() || videoResults.isNotEmpty() || albumResults.isNotEmpty()
     val heroPool = remember(shelves) {
         shelves.flatMap { shelf ->
             shelf.items.map { item -> shelf.title to item }
@@ -1128,8 +1157,9 @@ private fun MusicSearchTab(
     }
 
     LazyColumn(
+        modifier = Modifier.expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 156.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "music_search_header") {
             Text(
@@ -1215,7 +1245,10 @@ private fun MusicSearchTab(
                     }
                     BasicTextField(
                         value = draft,
-                        onValueChange = { draft = it },
+                        onValueChange = {
+                            draft = it
+                            onQueryChange(it)
+                        },
                         singleLine = true,
                         textStyle = TextStyle(
                             fontSize = 15.sp,
@@ -1264,6 +1297,57 @@ private fun MusicSearchTab(
             }
         }
 
+        // Live Search Suggestions while typing
+        if (draft.isNotBlank() && suggestions.isNotEmpty() && !hasAnyResults) {
+            item(key = "music_search_suggestions") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(tokens.surfaceCard)
+                        .padding(vertical = 6.dp)
+                ) {
+                    suggestions.take(6).forEach { sug ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    draft = sug
+                                    callbacks.onSearchSubmit(sug, selectedProviderId)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                            Text(sug, fontSize = 14.sp, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = tokens.textMuted, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        } else if (draft.isNotBlank() && suggestions.isNotEmpty()) {
+            item(key = "music_search_suggestion_chips") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(suggestions.take(8)) { sug ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(tokens.surfaceCard)
+                                .border(1.dp, tokens.divider, CircleShape)
+                                .clickable {
+                                    draft = sug
+                                    callbacks.onSearchSubmit(sug, selectedProviderId)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(sug, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = tokens.textPrimary, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
         if (isSearching) {
             item(key = "music_search_loading") {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -1272,44 +1356,176 @@ private fun MusicSearchTab(
             }
         }
 
-        if (results.isNotEmpty()) {
-            items(results, key = { it.id }) { item ->
-                val track = item.toTrackOrNull()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(tokens.surfaceCard)
-                        .clickable { if (track != null) callbacks.onPlayTrack(track) else callbacks.onOpenCollection(item) }
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AsyncImage(
-                        model = item.thumbnailUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(52.dp).clip(coverShapeFor(coverShape))
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            item.title,
-                            fontWeight = FontWeight.SemiBold,
-                            color = tokens.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            item.subtitle,
-                            fontSize = 12.sp,
-                            color = tokens.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+        if (hasAnyResults) {
+            item(key = "music_search_filter_chips") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("All", "Songs", "Videos", "Artists", "Albums").forEachIndexed { idx, label ->
+                        val active = activeFilter == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) tokens.accent else tokens.surfaceCard)
+                                .border(1.dp, if (active) tokens.accent else tokens.divider, CircleShape)
+                                .clickable { activeFilter = idx }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) tokens.onAccent else tokens.textPrimary
+                            )
+                        }
                     }
-                    if (track != null) {
-                        IconButton(onClick = { callbacks.onDownloadTrack(track) }) {
-                            Icon(Icons.Outlined.Download, "Download", tint = tokens.textSecondary)
+                }
+            }
+
+            // Singers / Artists carousel
+            if ((activeFilter == 0 || activeFilter == 3) && artistResults.isNotEmpty()) {
+                item(key = "music_search_artists") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Singers & Artists", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(artistResults.take(12), key = { "art_${it.id}" }) { artist ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(88.dp)
+                                        .clickable {
+                                            if (artist.browseId != null || artist.artistId != null) callbacks.onOpenCollection(artist)
+                                            else {
+                                                draft = artist.title
+                                                callbacks.onSearchSubmit(artist.title, selectedProviderId)
+                                            }
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = artist.thumbnailUrl,
+                                        contentDescription = artist.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(76.dp).clip(CircleShape).background(tokens.surface)
+                                    )
+                                    Text(artist.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Music Videos carousel
+            if ((activeFilter == 0 || activeFilter == 2) && videoResults.isNotEmpty()) {
+                item(key = "music_search_videos") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Videos", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(videoResults.take(12), key = { "vid_${it.id}" }) { vid ->
+                                val track = vid.toTrackOrNull()
+                                Column(
+                                    modifier = Modifier
+                                        .width(196.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(tokens.surfaceCard)
+                                        .clickable { if (track != null) callbacks.onPlayTrack(track) else callbacks.onOpenCollection(vid) }
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(tokens.surface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AsyncImage(
+                                            model = vid.thumbnailUrl,
+                                            contentDescription = vid.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Box(
+                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, "Play video", tint = Color.White, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(vid.title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(vid.subtitle, fontSize = 11.sp, color = tokens.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Albums carousel
+            if ((activeFilter == 0 || activeFilter == 4) && albumResults.isNotEmpty()) {
+                item(key = "music_search_albums") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Albums", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(albumResults.take(10), key = { "alb_${it.id}" }) { alb ->
+                                Column(
+                                    modifier = Modifier.width(126.dp).clickable { callbacks.onOpenCollection(alb) },
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = alb.thumbnailUrl,
+                                        contentDescription = alb.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(126.dp).clip(RoundedCornerShape(16.dp)).background(tokens.surface)
+                                    )
+                                    Text(alb.title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(alb.subtitle, fontSize = 11.sp, color = tokens.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Songs list
+            if ((activeFilter == 0 || activeFilter == 1) && results.isNotEmpty()) {
+                item(key = "music_search_songs_hdr") {
+                    Text("Songs", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
+                }
+                items(results, key = { "song_${it.id}" }) { item ->
+                    val track = item.toTrackOrNull()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(tokens.surfaceCard)
+                            .clickable { if (track != null) callbacks.onPlayTrack(track) else callbacks.onOpenCollection(item) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AsyncImage(
+                            model = item.thumbnailUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(52.dp).clip(coverShapeFor(coverShape))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                item.title,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                item.subtitle,
+                                fontSize = 12.sp,
+                                color = tokens.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (track != null) {
+                            IconButton(onClick = { callbacks.onDownloadTrack(track) }) {
+                                Icon(Icons.Outlined.Download, "Download", tint = tokens.textSecondary)
+                            }
                         }
                     }
                 }
@@ -1943,20 +2159,31 @@ private fun MornyeMusicHomeHeroCard(
                 .clip(RoundedCornerShape(34.dp))
                 .background(tokens.surfaceElevated)
         ) {
+            val isYtLetterboxed = track.thumbnailUrl.contains("ytimg.com", true)
             AsyncImage(
                 model = track.thumbnailUrl,
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (isYtLetterboxed) {
+                            scaleX = 1.38f
+                            scaleY = 1.38f
+                        }
+                    }
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         androidx.compose.ui.graphics.Brush.verticalGradient(
-                            0.25f to Color.Transparent,
-                            0.72f to tokens.background.copy(alpha = 0.65f),
-                            1f to tokens.background.copy(alpha = 0.94f)
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.42f to Color.Black.copy(alpha = 0.08f),
+                                0.72f to Color.Black.copy(alpha = 0.62f),
+                                1.0f to Color.Black.copy(alpha = 0.88f)
+                            )
                         )
                     )
             )
@@ -1968,16 +2195,16 @@ private fun MornyeMusicHomeHeroCard(
             ) {
                 Text(
                     text = track.title.uppercase(),
-                    fontSize = 23.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = tokens.textPrimary,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${track.artist}, $remText",
+                    text = "${track.artist} • $remText",
                     fontSize = 13.sp,
-                    color = tokens.textSecondary,
+                    color = Color.White.copy(alpha = 0.84f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1987,7 +2214,7 @@ private fun MornyeMusicHomeHeroCard(
                         .fillMaxWidth()
                         .height(5.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(tokens.textPrimary.copy(alpha = 0.16f))
+                        .background(Color.White.copy(alpha = 0.25f))
                 ) {
                     Box(
                         modifier = Modifier

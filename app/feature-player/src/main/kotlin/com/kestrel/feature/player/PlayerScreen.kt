@@ -1307,37 +1307,49 @@ fun PlayerScreen(
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
                     generateSequence<Throwable>(error) { it.cause }.take(6).any { it is UnrecognizedInputFormatException }
                 if (isFormatMismatch && !KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url)) {
-                    val isDeclaredHls = inferStreamMime(curSession.selectedSource) == MimeTypes.APPLICATION_M3U8
-                    if (latestFirstFormatError == null) {
-                        firstFormatError = formatPlaybackError(error)
-                    }
-                    when (latestFormatFallbackMode) {
-                        0 -> {
-                            DisguisedHlsMediaInterceptor.clearHostCache()
-                            // Try auto container sniffing first for non-HLS streams (MP4/MKV/WebM),
-                            // and try header-stripped HLS directly for declared HLS streams.
-                            formatFallbackMode = if (isDeclaredHls) 3 else 2
+                    val isTelegramLoopback = curSession.selectedSource.providerId == "telegram_tdlib" ||
+                        curSession.selectedSource.url.startsWith("http://127.0.0.1:")
+                    if (isTelegramLoopback) {
+                        // Never escalate local progressive Telegram MP4/MKV streams into HLS (#EXTM3U)!
+                        if (latestFormatFallbackMode == 0) {
+                            formatFallbackMode = 2
                             playerError = null
                             isBuffering = true
                             return
                         }
-                        2 -> {
-                            formatFallbackMode = if (isDeclaredHls) 4 else 1
-                            playerError = null
-                            isBuffering = true
-                            return
+                    } else {
+                        val isDeclaredHls = inferStreamMime(curSession.selectedSource) == MimeTypes.APPLICATION_M3U8
+                        if (latestFirstFormatError == null) {
+                            firstFormatError = formatPlaybackError(error)
                         }
-                        1 -> {
-                            formatFallbackMode = 3
-                            playerError = null
-                            isBuffering = true
-                            return
-                        }
-                        3 -> {
-                            formatFallbackMode = if (isDeclaredHls) 2 else 4
-                            playerError = null
-                            isBuffering = true
-                            return
+                        when (latestFormatFallbackMode) {
+                            0 -> {
+                                DisguisedHlsMediaInterceptor.clearHostCache()
+                                // Try auto container sniffing first for non-HLS streams (MP4/MKV/WebM),
+                                // and try header-stripped HLS directly for declared HLS streams.
+                                formatFallbackMode = if (isDeclaredHls) 3 else 2
+                                playerError = null
+                                isBuffering = true
+                                return
+                            }
+                            2 -> {
+                                formatFallbackMode = if (isDeclaredHls) 4 else 1
+                                playerError = null
+                                isBuffering = true
+                                return
+                            }
+                            1 -> {
+                                formatFallbackMode = 3
+                                playerError = null
+                                isBuffering = true
+                                return
+                            }
+                            3 -> {
+                                formatFallbackMode = if (isDeclaredHls) 2 else 4
+                                playerError = null
+                                isBuffering = true
+                                return
+                            }
                         }
                     }
                 }

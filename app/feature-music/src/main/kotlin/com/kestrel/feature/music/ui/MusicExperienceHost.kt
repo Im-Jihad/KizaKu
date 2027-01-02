@@ -16,6 +16,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
+import com.kestrel.feature.music.model.MusicAppearanceStore
+import com.kestrel.feature.music.model.MusicItemType
+import com.kestrel.feature.music.model.MusicPlayerStyle
 import com.kestrel.feature.music.model.MusicTrack
 import com.kestrel.feature.music.viewmodel.MusicExperienceViewModel
 import com.kestrel.feature.music.viewmodel.MusicViewModel
@@ -31,6 +34,9 @@ fun MusicExperienceHost(
     expViewModel: MusicExperienceViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    LaunchedEffect(context) { MusicAppearanceStore.ensureInitialized(context) }
+    val appearance by MusicAppearanceStore.settings.collectAsStateWithLifecycle()
+    val lyricsState by musicViewModel.lyricsState.collectAsStateWithLifecycle()
     val browseState by musicViewModel.browseState.collectAsStateWithLifecycle()
     val playerState by musicViewModel.playerState.collectAsStateWithLifecycle()
 
@@ -49,6 +55,7 @@ fun MusicExperienceHost(
 
     // JioSaavn direct provider state
     val saavnResults by expViewModel.saavnSearchResults.collectAsStateWithLifecycle()
+    val saavnTopArtists by expViewModel.saavnTopArtists.collectAsStateWithLifecycle()
     val activeDirectTrack by expViewModel.activeDirectTrack.collectAsStateWithLifecycle()
     val isDirectPlaying by expViewModel.isDirectPlaying.collectAsStateWithLifecycle()
     val activeProviderId by expViewModel.activeProviderId.collectAsStateWithLifecycle()
@@ -135,8 +142,27 @@ fun MusicExperienceHost(
         }
     }
 
-    val flatSearchResults = remember(browseState.searchResults) {
+    val allYtItems = remember(browseState.searchResults) {
         browseState.searchResults.flatMap { it.items }
+    }
+    val artistSearchResults = remember(allYtItems, saavnTopArtists, activeProviderId) {
+        val ytArtists = allYtItems.filter { it.type == MusicItemType.ARTIST }
+        val saavnArts = if (activeProviderId == "saavn") saavnTopArtists else emptyList()
+        (ytArtists + saavnArts).distinctBy { it.title.lowercase() }
+    }
+    val videoSearchResults = remember(allYtItems) {
+        allYtItems.filter { it.type == MusicItemType.VIDEO }
+    }
+    val albumSearchResults = remember(allYtItems) {
+        allYtItems.filter { it.type == MusicItemType.ALBUM }
+    }
+    val songSearchResults = remember(allYtItems, saavnResults, activeProviderId) {
+        if (activeProviderId == "saavn") {
+            val ytSongs = allYtItems.filter { it.type == MusicItemType.SONG }
+            (saavnResults + ytSongs).distinctBy { "${it.title.lowercase()}_${it.subtitle.lowercase().take(12)}" }
+        } else {
+            allYtItems.filter { it.type == MusicItemType.SONG }.ifEmpty { allYtItems }
+        }
     }
 
     val radioAsTrack = remember(activeRadio) {
@@ -251,6 +277,10 @@ fun MusicExperienceHost(
                 expViewModel.selectProvider(providerId)
                 if (providerId == "saavn") {
                     expViewModel.searchSaavn(query)
+                    // Also query YouTube Music in parallel so Singers, Videos & Albums appear alongside JioSaavn 320k songs!
+                    musicViewModel.selectEchoProvider(null)
+                    musicViewModel.onSearchQueryChanged(query)
+                    musicViewModel.submitSearch()
                 } else {
                     musicViewModel.selectEchoProvider(providerId)
                     musicViewModel.onSearchQueryChanged(query)
@@ -323,9 +353,32 @@ fun MusicExperienceHost(
         recentlyPlayed = browseState.recentTracks,
         likedTracks = browseState.likedTracks,
         downloadedTracks = browseState.downloadedTracks,
-        searchResults = if (activeProviderId == "saavn") saavnResults else flatSearchResults,
+        searchResults = songSearchResults,
+        searchSuggestions = browseState.searchSuggestions,
+        artistResults = artistSearchResults,
+        videoResults = videoSearchResults,
+        albumResults = albumSearchResults,
+        onSearchQueryChange = { q -> musicViewModel.onSearchQueryChanged(q) },
+        styledPlayerContent = if (appearance.playerStyle != MusicPlayerStyle.AURA_DEFAULT &&
+            activeDirectTrack == null &&
+            activeRadio == null &&
+            playerState.currentTrack != null
+        ) {
+            { onDismiss ->
+                StyledMusicPlayerHost(
+                    style = appearance.playerStyle,
+                    controller = musicViewModel.playbackController,
+                    playerState = playerState,
+                    lyricsState = lyricsState,
+                    onDismiss = onDismiss,
+                    onOpenOptions = {},
+                    onOpenSleepTimer = {},
+                    onOpenStudioEqualizer = onOpenStudioEqualizer
+                )
+            }
+        } else null,
         searchQuery = browseState.searchQuery,
-        isSearching = if (activeProviderId == "saavn") isSaavnLoading else browseState.isSearching,
+        isSearching = if (activeProviderId == "saavn") (isSaavnLoading && songSearchResults.isEmpty()) else browseState.isSearching,
         providerOptions = providerOptions,
         selectedProviderId = activeProviderId ?: browseState.selectedEchoProviderId,
         featuredStations = featuredStations,

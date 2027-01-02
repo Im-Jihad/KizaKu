@@ -1235,8 +1235,10 @@ private fun playTelegramVideoInKizakuPlayer(
     val streamUrl = TdLibTelegramManager.buildStreamUrl(video)
     val format = when {
         video.mimeType.contains("mpegurl", true) || video.fileName.endsWith(".m3u8", true) -> StreamFormat.HLS
-        video.fileName.endsWith(".mkv", true) || video.fileName.endsWith(".webm", true) -> StreamFormat.OTHER
-        else -> StreamFormat.MP4
+        video.mimeType.contains("matroska", true) || video.fileName.endsWith(".mkv", true) ||
+            video.mimeType.contains("webm", true) || video.fileName.endsWith(".webm", true) -> StreamFormat.OTHER
+        video.mimeType.contains("mp4", true) || video.fileName.endsWith(".mp4", true) -> StreamFormat.MP4
+        else -> StreamFormat.OTHER
     }
     val source = StreamSource(
         id = "tg_${video.chatId}_${video.messageId}",

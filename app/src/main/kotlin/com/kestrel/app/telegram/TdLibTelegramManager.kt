@@ -15,9 +15,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
-import java.io.FileInputStream
-import java.io.FilterInputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -856,30 +855,50 @@ object TdLibTelegramManager {
     fun buildStreamUrl(video: TelegramVideoItem): String {
         val srv = ensureStreamServer()
         val port = srv.listeningPort
-        return "http://127.0.0.1:$port/stream/${video.fileId}?mime=${java.net.URLEncoder.encode(video.mimeType, "UTF-8")}"
+        val ext = when {
+            video.mimeType.contains("matroska", true) || video.fileName.endsWith(".mkv", true) -> "mkv"
+            video.mimeType.contains("webm", true) || video.fileName.endsWith(".webm", true) -> "webm"
+            video.mimeType.contains("quicktime", true) || video.fileName.endsWith(".mov", true) -> "mov"
+            else -> "mp4"
+        }
+        return "http://127.0.0.1:$port/stream/${video.fileId}/video.$ext?mime=${java.net.URLEncoder.encode(video.mimeType, "UTF-8")}"
     }
 
     private fun ensureStreamServer(): TelegramLocalStreamServer {
         streamServer?.let { return it }
         return synchronized(this) {
-            streamServer ?: TelegramLocalStreamServer(::readFileChunkBlocking).also { srv ->
+            streamServer ?: TelegramLocalStreamServer(
+                fileMeta = { id -> fileCache[id] },
+                ensureRange = ::ensureRangeDownloadedBlocking
+            ).also { srv ->
                 runCatching { srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) }
                 streamServer = srv
             }
         }
     }
 
-    private fun readFileChunkBlocking(fileId: Int, offset: Long, minBytes: Long): File? {
-        val c = client ?: return null
-        val known = fileCache[fileId]
-        val existingPath = known?.local?.path
-        if (!existingPath.isNullOrBlank()) {
-            val f = File(existingPath)
-            if (f.exists() && known.local.isDownloadingCompleted) return f
+    /**
+     * Checks if byte [offset] is already downloaded in TDLib's local file.
+     * If not, prioritizes downloading a chunk starting right at [offset] (priority 32)
+     * and waits until TDLib writes at least 1 byte at [offset] (or [timeoutMs] expires).
+     */
+    private fun ensureRangeDownloadedBlocking(
+        fileId: Int,
+        offset: Long,
+        chunkBytes: Long,
+        timeoutMs: Long = 22_000L
+    ): TdApi.File? {
+        val safeOffset = offset.coerceAtLeast(0L)
+        val c = client ?: return fileCache[fileId]
+        val fastCheck = fileCache[fileId]
+        if (fastCheck != null && isOffsetDownloaded(fastCheck, safeOffset)) {
+            val p = fastCheck.local?.path
+            if (!p.isNullOrBlank() && File(p).exists()) return fastCheck
         }
 
+        val reqLen = chunkBytes.coerceAtLeast(524_288L)
         val deferred = CompletableDeferred<TdApi.File?>()
-        c.send(TdApi.DownloadFile(fileId, 32, offset.coerceAtLeast(0L), minBytes.coerceAtLeast(512_000L), false)) { res ->
+        c.send(TdApi.DownloadFile(fileId, 32, safeOffset, reqLen, false)) { res ->
             if (res is TdApi.File) {
                 recordFileUpdate(res)
                 deferred.complete(res)
@@ -889,23 +908,54 @@ object TdLibTelegramManager {
         }
 
         val initial = runBlocking(Dispatchers.IO) {
-            withTimeoutOrNull(4_000L) { deferred.await() }
+            withTimeoutOrNull(3_500L) { deferred.await() }
         } ?: fileCache[fileId]
 
-        val deadline = System.currentTimeMillis() + 12_000L
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastReissue = System.currentTimeMillis()
         while (System.currentTimeMillis() < deadline) {
             val cur = fileCache[fileId] ?: initial
-            val path = cur?.local?.path
-            if (!path.isNullOrBlank()) {
-                val f = File(path)
-                val readyBytes = cur.local.downloadedPrefixSize
-                if (f.exists() && (cur.local.isDownloadingCompleted || readyBytes > offset || f.length() > offset)) {
-                    return f
+            if (cur != null && isOffsetDownloaded(cur, safeOffset)) {
+                val p = cur.local?.path
+                if (!p.isNullOrBlank() && File(p).exists()) return cur
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastReissue >= 4_500L) {
+                lastReissue = now
+                c.send(TdApi.DownloadFile(fileId, 32, safeOffset, reqLen, false)) { res ->
+                    if (res is TdApi.File) recordFileUpdate(res)
                 }
             }
-            Thread.sleep(150L)
+            try {
+                Thread.sleep(100L)
+            } catch (_: InterruptedException) {
+                break
+            }
         }
-        return fileCache[fileId]?.local?.path?.let { File(it) }?.takeIf { it.exists() }
+        return fileCache[fileId]
+    }
+
+    internal fun isOffsetDownloaded(file: TdApi.File, offset: Long): Boolean {
+        val local = file.local ?: return false
+        if (local.isDownloadingCompleted) return true
+        val start = local.downloadOffset
+        val prefix = local.downloadedPrefixSize
+        return prefix > 0L && offset >= start && offset < start + prefix
+    }
+
+    internal fun availableBytesAt(file: TdApi.File, offset: Long): Long {
+        val local = file.local ?: return 0L
+        if (local.isDownloadingCompleted) {
+            val total = maxOf(file.size, file.expectedSize)
+            return if (total > offset) total - offset else 0L
+        }
+        val start = local.downloadOffset
+        val prefixEnd = start + local.downloadedPrefixSize
+        return if (local.downloadedPrefixSize > 0L && offset >= start && offset < prefixEnd) {
+            prefixEnd - offset
+        } else {
+            0L
+        }
     }
 
     fun clearError() {
@@ -918,7 +968,8 @@ object TdLibTelegramManager {
 }
 
 private class TelegramLocalStreamServer(
-    private val resolveFile: (fileId: Int, offset: Long, minBytes: Long) -> File?
+    private val fileMeta: (fileId: Int) -> TdApi.File?,
+    private val ensureRange: (fileId: Int, offset: Long, chunkBytes: Long, timeoutMs: Long) -> TdApi.File?
 ) : NanoHTTPD("127.0.0.1", 0) {
 
     override fun serve(session: IHTTPSession): Response {
@@ -928,53 +979,139 @@ private class TelegramLocalStreamServer(
         }
         val fileId = path.removePrefix("/stream/").substringBefore('/').toIntOrNull()
             ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "Bad file id")
-        val mime = session.parameters["mime"]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "video/mp4"
+        val mimeParam = session.parameters["mime"]?.firstOrNull()?.takeIf { it.isNotBlank() }
+        val mime = when {
+            path.endsWith(".mkv", true) || mimeParam?.contains("matroska", true) == true -> "video/x-matroska"
+            path.endsWith(".webm", true) || mimeParam?.contains("webm", true) == true -> "video/webm"
+            mimeParam != null && mimeParam.startsWith("video/", true) -> mimeParam
+            else -> "video/mp4"
+        }
+
+        // Know true full Telegram file length BEFORE serving any byte range (never partial localFile.length!)
+        val meta = fileMeta(fileId) ?: ensureRange(fileId, 0L, 1_048_576L, 12_000L)
+            ?: return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "text/plain", "Buffering from Telegram")
+        val existingLocalLen = meta.local?.path?.takeIf { it.isNotBlank() }?.let { File(it).takeIf { f -> f.exists() }?.length() } ?: 0L
+        val totalLen = maxOf(meta.size, meta.expectedSize, existingLocalLen)
+        if (totalLen <= 0L) {
+            return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "text/plain", "Unknown file size")
+        }
+
+        if (session.method == Method.HEAD) {
+            val headResp = newFixedLengthResponse(Response.Status.OK, mime, "")
+            headResp.addHeader("Accept-Ranges", "bytes")
+            headResp.addHeader("Content-Length", totalLen.toString())
+            return headResp
+        }
 
         val rangeHeader = session.headers["range"]
         var start = 0L
-        var end = -1L
+        var end = totalLen - 1L
         if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=")) {
             val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
-            start = spec.substringBefore('-').toLongOrNull() ?: 0L
-            end = spec.substringAfter('-', "").toLongOrNull() ?: -1L
+            val startStr = spec.substringBefore('-')
+            val endStr = spec.substringAfter('-', "")
+            if (startStr.isBlank() && endStr.isNotBlank()) {
+                // Suffix range: bytes=-500
+                val suffix = endStr.toLongOrNull()?.coerceAtLeast(1L) ?: 0L
+                start = (totalLen - suffix).coerceAtLeast(0L)
+                end = totalLen - 1L
+            } else {
+                start = startStr.toLongOrNull() ?: 0L
+                val parsedEnd = endStr.toLongOrNull()
+                if (parsedEnd != null && parsedEnd < totalLen) end = parsedEnd
+            }
         }
 
-        val localFile = resolveFile(fileId, start, 1_500_000L)
+        // CRITICAL: Never silently reset out-of-bounds seeks back to 0!
+        if (start < 0L || start >= totalLen || start > end) {
+            val r416 = newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "Range Not Satisfiable")
+            r416.addHeader("Content-Range", "bytes */$totalLen")
+            return r416
+        }
+
+        // Ensure first bytes at the requested seek offset are actually downloaded (never sparse zeros!)
+        val readyMeta = ensureRange(fileId, start, 2_097_152L, 22_000L)
             ?: return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "text/plain", "Buffering from Telegram")
-        val totalLen = localFile.length()
-        if (totalLen <= 0L) {
-            return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "text/plain", "Buffering")
+        val localPath = readyMeta.local?.path?.takeIf { it.isNotBlank() }
+            ?: return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "text/plain", "Buffering from Telegram")
+        val localFile = File(localPath)
+        if (!localFile.exists()) {
+            return newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "text/plain", "Buffering from Telegram")
         }
-        if (end < 0L || end >= totalLen) end = totalLen - 1L
-        if (start > end) start = 0L
-        val contentLen = (end - start + 1L).coerceAtLeast(1L)
 
-        val fis = FileInputStream(localFile)
-        if (start > 0L) fis.skip(start)
-        val bounded: InputStream = object : FilterInputStream(fis) {
-            private var remaining = contentLen
-            override fun read(): Int {
-                if (remaining <= 0L) return -1
-                val b = super.read()
-                if (b >= 0) remaining--
-                return b
-            }
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (remaining <= 0L) return -1
-                val toRead = min(len.toLong(), remaining).toInt()
-                val n = super.read(b, off, toRead)
-                if (n > 0) remaining -= n
-                return n
-            }
-        }
+        val contentLen = (end - start + 1L).coerceAtLeast(1L)
+        val stream = TdLibStreamingInputStream(
+            fileId = fileId,
+            file = localFile,
+            startOffset = start,
+            endInclusive = end,
+            fileMeta = fileMeta,
+            ensureRange = ensureRange
+        )
 
         val status = if (!rangeHeader.isNullOrBlank()) Response.Status.PARTIAL_CONTENT else Response.Status.OK
-        val resp = newFixedLengthResponse(status, mime, bounded, contentLen)
+        val resp = newFixedLengthResponse(status, mime, stream, contentLen)
         resp.addHeader("Accept-Ranges", "bytes")
         resp.addHeader("Content-Length", contentLen.toString())
         if (!rangeHeader.isNullOrBlank()) {
             resp.addHeader("Content-Range", "bytes $start-$end/$totalLen")
         }
         return resp
+    }
+}
+
+/**
+ * Chunk-aware InputStream backed by RandomAccessFile that NEVER feeds un-downloaded sparse zero
+ * bytes to ExoPlayer and NEVER terminates prematurely before [endInclusive].
+ */
+private class TdLibStreamingInputStream(
+    private val fileId: Int,
+    private val file: File,
+    startOffset: Long,
+    private val endInclusive: Long,
+    private val fileMeta: (fileId: Int) -> TdApi.File?,
+    private val ensureRange: (fileId: Int, offset: Long, chunkBytes: Long, timeoutMs: Long) -> TdApi.File?
+) : InputStream() {
+    private val raf = RandomAccessFile(file, "r")
+    private var cursor = startOffset
+    private var closed = false
+    private val oneByte = ByteArray(1)
+
+    init {
+        raf.seek(startOffset)
+    }
+
+    override fun read(): Int {
+        val n = read(oneByte, 0, 1)
+        return if (n <= 0) -1 else (oneByte[0].toInt() and 0xFF)
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (closed || cursor > endInclusive) return -1
+        if (len <= 0) return 0
+
+        val remainingInRange = (endInclusive - cursor + 1L)
+        var meta = fileMeta(fileId)
+        var avail = if (meta != null) TdLibTelegramManager.availableBytesAt(meta, cursor) else 0L
+        if (avail <= 0L) {
+            // Prioritize next 2 MB window directly at current cursor (handles seeks & progressive reads)
+            meta = ensureRange(fileId, cursor, 2_097_152L, 22_000L)
+            avail = if (meta != null) TdLibTelegramManager.availableBytesAt(meta, cursor) else 0L
+            if (avail <= 0L) {
+                return -1
+            }
+        }
+        val toRead = minOf(len.toLong(), remainingInRange, avail).toInt().coerceAtLeast(1)
+        raf.seek(cursor)
+        val n = raf.read(b, off, toRead)
+        if (n > 0) {
+            cursor += n.toLong()
+        }
+        return n
+    }
+
+    override fun close() {
+        closed = true
+        runCatching { raf.close() }
     }
 }

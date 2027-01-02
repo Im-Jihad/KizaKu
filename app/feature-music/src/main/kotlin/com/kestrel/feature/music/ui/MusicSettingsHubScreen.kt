@@ -10,7 +10,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PlayArrow
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
+import com.kestrel.feature.music.model.MusicAppearanceStore
+import com.kestrel.feature.music.model.MusicPlayerStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -250,7 +258,8 @@ private fun MusicSettingsHubContent(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -335,9 +344,12 @@ private fun MusicSettingsHubContent(
             }
         }
         item {
+            val ctx = LocalContext.current
+            LaunchedEffect(ctx) { MusicAppearanceStore.ensureInitialized(ctx) }
+            val appearance by MusicAppearanceStore.settings.collectAsState()
             TwoColRow(
                 left = { MusicIllustratedTile("Layout", if (settings.libraryGridView) "Grid" else "List", KizakuIllustrationKind.LAYOUT_GRID, isLight, Modifier.weight(1f)) { onNavigate(MusicSettingsPage.LAYOUT) } },
-                right = { MusicIllustratedTile("Player", settings.coverPresentation.label, KizakuIllustrationKind.PLAYER_ART, isLight, Modifier.weight(1f)) { onNavigate(MusicSettingsPage.PLAYER) } }
+                right = { MusicIllustratedTile("Player", appearance.playerStyle.displayName, KizakuIllustrationKind.PLAYER_ART, isLight, Modifier.weight(1f)) { onNavigate(MusicSettingsPage.PLAYER) } }
             )
         }
         item {
@@ -438,7 +450,7 @@ private fun MornyeMusicSettingsSearchPage(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(tokens.background).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(tokens.background).statusBarsPadding().expressiveRubberBandScroll(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -760,7 +772,120 @@ private fun MusicLayoutSubPage(settings: MusicSettingsState, onUpdate: ((MusicSe
 
 @Composable
 private fun MusicPlayerSubPage(settings: MusicSettingsState, onUpdate: ((MusicSettingsState) -> MusicSettingsState) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val tokens = LocalMusicMintTokens.current
+    LaunchedEffect(context) { MusicAppearanceStore.ensureInitialized(context) }
+    val appearance by MusicAppearanceStore.settings.collectAsState()
+    val allStyles = remember { MusicPlayerStyle.entries }
+
     SubPageScaffold("Player", onBack) {
+        SubCard {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Now Playing Player Style (${allStyles.size})", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = tokens.textPrimary)
+                Text("Choose your preferred full-screen music player design.", fontSize = 12.sp, color = tokens.textSecondary)
+            }
+            allStyles.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pair.forEach { style ->
+                        val selected = appearance.playerStyle == style
+                        val pBg = Color(style.previewBgHex)
+                        val pSurf = Color(style.previewSurfaceHex)
+                        val pAcc = Color(style.previewAccentHex)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (selected) tokens.accentSoft else tokens.surface)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) tokens.accent else tokens.divider,
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                                .clickable { MusicAppearanceStore.setPlayerStyle(context, style) }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(74.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(pBg)
+                                    .padding(8.dp)
+                            ) {
+                                // Mini mock album art + progress bar + play orb
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .align(Alignment.CenterStart)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(pSurf)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(start = 42.dp)
+                                        .fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(pAcc.copy(alpha = 0.85f))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(pAcc),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = if (style.isLight) Color.White else pBg,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                if (selected) {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(18.dp).align(Alignment.TopEnd)
+                                    )
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = style.displayName,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = style.subtitle,
+                                    fontSize = 10.sp,
+                                    color = tokens.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
         SubCard {
             ChipSelector("Cover layout", MusicCoverPresentation.entries.map { it.label }, settings.coverPresentation.ordinal) { idx ->
                 onUpdate { it.copy(coverPresentation = MusicCoverPresentation.entries[idx]) }
@@ -936,7 +1061,7 @@ private fun MusicAboutSubPage(appVersionName: String, onBack: () -> Unit) {
 private fun SubPageScaffold(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
     val tokens = LocalMusicMintTokens.current
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(tokens.background).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(tokens.background).statusBarsPadding().expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
