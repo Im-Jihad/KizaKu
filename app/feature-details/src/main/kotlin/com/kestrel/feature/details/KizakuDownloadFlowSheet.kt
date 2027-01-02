@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.preferences.KestrelExternalApps
+import com.kestrel.core.preferences.KestrelSystemDeckStore
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.StreamMetadataParser
 import com.kestrel.domain.model.StreamSource
@@ -99,12 +100,20 @@ fun KizakuDownloadFlowSheet(
     ) -> Unit,
     isMovie: Boolean = false,
     sourceNameHint: String? = null,
+    onApplyConcurrencyCap: ((Int) -> Unit)? = null,
     onOpenDownloadSettings: (() -> Unit)? = null
 ) {
     val colors = KestrelTheme.colors
     val context = LocalContext.current
     val prefs = remember(context) {
         context.applicationContext.getSharedPreferences("kizaku_download_sheet_prefs", Context.MODE_PRIVATE)
+    }
+
+    var downloadScope by remember { mutableStateOf(KizakuDownloadScope.THIS_EPISODE) }
+    var rangeStartIdx by remember(allEpisodes.size) { mutableStateOf(0) }
+    var rangeEndIdx by remember(allEpisodes.size) { mutableStateOf((allEpisodes.lastIndex).coerceAtLeast(0)) }
+    var selectedConcurrency by remember {
+        mutableStateOf(KestrelSystemDeckStore.current.transferVault.parallelQueueCap.coerceIn(1, 6))
     }
 
     var permanentStorage by remember { mutableStateOf(prefs.getBoolean("permanent", false)) }
@@ -153,8 +162,30 @@ fun KizakuDownloadFlowSheet(
         ?: orderedStreams.firstOrNull()
 
     val effectiveEpisode = targetEpisode ?: allEpisodes.firstOrNull()
+    val episodesToQueue = remember(downloadScope, effectiveEpisode, allEpisodes, rangeStartIdx, rangeEndIdx, isMovie) {
+        if (isMovie || allEpisodes.size <= 1) {
+            listOfNotNull(effectiveEpisode)
+        } else {
+            when (downloadScope) {
+                KizakuDownloadScope.THIS_EPISODE -> listOfNotNull(effectiveEpisode)
+                KizakuDownloadScope.ALL_EPISODES -> allEpisodes
+                KizakuDownloadScope.NEXT_FIVE -> {
+                    val start = effectiveEpisode?.let { ep ->
+                        allEpisodes.indexOfFirst { it.id == ep.id }.takeIf { it >= 0 }
+                    } ?: 0
+                    allEpisodes.subList(start, (start + 5).coerceAtMost(allEpisodes.size))
+                }
+                KizakuDownloadScope.EPISODE_RANGE -> {
+                    val s = rangeStartIdx.coerceIn(0, allEpisodes.lastIndex)
+                    val e = rangeEndIdx.coerceIn(s, allEpisodes.lastIndex)
+                    allEpisodes.subList(s, e + 1)
+                }
+            }
+        }
+    }
     val mediaLabel = when {
         isMovie -> "Movie"
+        episodesToQueue.size > 1 -> "${episodesToQueue.size} episodes"
         effectiveEpisode?.season != null && effectiveEpisode.episodeNumber != null ->
             "S${effectiveEpisode.season}E${effectiveEpisode.episodeNumber}"
         effectiveEpisode?.episodeNumber != null -> "Episode ${effectiveEpisode.episodeNumber}"
@@ -232,6 +263,140 @@ fun KizakuDownloadFlowSheet(
             color = colors.textSecondary,
             fontSize = 12.5.sp
         )
+
+        // Batch episode selector + concurrent queue limit (e.g. 5 selected -> 3 active + 2 queued)
+        if (!isMovie && allEpisodes.size > 1) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Episodes to download",
+                    color = colors.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val options = listOf(
+                        KizakuDownloadScope.THIS_EPISODE to "This ep",
+                        KizakuDownloadScope.NEXT_FIVE to "Next 5",
+                        KizakuDownloadScope.ALL_EPISODES to "All (${allEpisodes.size})",
+                        KizakuDownloadScope.EPISODE_RANGE to "Range"
+                    )
+                    options.forEach { (scopeOpt, label) ->
+                        val active = downloadScope == scopeOpt
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) selectedPillBg else colors.surface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (active) accentTint.copy(alpha = 0.45f) else colors.borderSubtle,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { downloadScope = scopeOpt }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) colors.textPrimary else colors.textSecondary,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+                if (downloadScope == KizakuDownloadScope.EPISODE_RANGE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surface)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("-", color = colors.textPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                if (rangeStartIdx > 0) rangeStartIdx--
+                            }.padding(horizontal = 8.dp, vertical = 2.dp))
+                            Text("From ${rangeStartIdx + 1}", color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("+", color = colors.textPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                if (rangeStartIdx < rangeEndIdx) rangeStartIdx++
+                            }.padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surface)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("-", color = colors.textPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                if (rangeEndIdx > rangeStartIdx) rangeEndIdx--
+                            }.padding(horizontal = 8.dp, vertical = 2.dp))
+                            Text("To ${rangeEndIdx + 1}", color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("+", color = colors.textPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                if (rangeEndIdx < allEpisodes.lastIndex) rangeEndIdx++
+                            }.padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                    }
+                }
+                if (episodesToQueue.size > 1) {
+                    val activeNow = selectedConcurrency.coerceAtMost(episodesToQueue.size)
+                    val waitingCount = (episodesToQueue.size - activeNow).coerceAtLeast(0)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "At the same time: $activeNow active" +
+                                if (waitingCount > 0) " • $waitingCount queued" else "",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(1, 2, 3, 4, 5, 6).forEach { cap ->
+                                val active = selectedConcurrency == cap
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) accentTint else colors.surface)
+                                        .border(
+                                            width = if (active) 0.dp else 1.dp,
+                                            color = if (active) Color.Transparent else colors.borderSubtle,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            selectedConcurrency = cap
+                                            KestrelSystemDeckStore.updateTransferVault { it.copy(parallelQueueCap = cap) }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$cap",
+                                        color = if (active) colors.onAccent else colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Segmented Offline copy / Permanent toggle
         Row(
@@ -612,8 +777,12 @@ fun KizakuDownloadFlowSheet(
                         } else {
                             chosenSource?.let { detectDownloadAudioCategory(it) } ?: selectedAudioLang
                         }
+                        if (episodesToQueue.size > 1) {
+                            KestrelSystemDeckStore.updateTransferVault { it.copy(parallelQueueCap = selectedConcurrency) }
+                            onApplyConcurrencyCap?.invoke(selectedConcurrency)
+                        }
                         onStartDownloads(
-                            listOfNotNull(effectiveEpisode),
+                            episodesToQueue,
                             chosenSource,
                             selectedQuality.removePrefix("Up to "),
                             selectedSubLang,
@@ -637,7 +806,11 @@ fun KizakuDownloadFlowSheet(
                 } else {
                     Icon(Icons.Outlined.Download, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(20.dp))
                     Text(
-                        text = if (canStart) "Download" else "Retry server search",
+                        text = when {
+                            !canStart -> "Retry server search"
+                            episodesToQueue.size > 1 -> "Download ${episodesToQueue.size} eps (${selectedConcurrency.coerceAtMost(episodesToQueue.size)} at once)"
+                            else -> "Download"
+                        },
                         color = colors.onAccent,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold

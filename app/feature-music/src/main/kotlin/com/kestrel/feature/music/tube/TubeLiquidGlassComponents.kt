@@ -168,13 +168,13 @@ internal fun TubeFloatingTopBar(
                         .clip(CircleShape)
                         .then(
                             if (backdrop != null) {
-                                Modifier.liquidGlassSurface(22.dp, true, Color(0xFF23262E), backdrop, glassCfg, bar = true)
-                                    .background(Brush.verticalGradient(listOf(Color(0x661C1F26), Color(0x88101217))))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                Modifier.liquidGlassSurface(22.dp, true, Color(0xFF0A0A0C), backdrop, glassCfg, bar = true)
+                                    .background(Brush.verticalGradient(listOf(Color(0xC2141418), Color(0xDC070709))))
+                                    .border(0.85.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                             } else {
                                 Modifier
-                                    .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                    .background(Brush.verticalGradient(listOf(Color(0xEB111115), Color(0xF6060608))))
+                                    .border(0.85.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                             }
                         )
                         .clickable(onClick = onToggleMode)
@@ -207,13 +207,13 @@ internal fun TubeFloatingTopBar(
                             .clip(CircleShape)
                             .then(
                                 if (backdrop != null) {
-                                    Modifier.liquidGlassSurface(22.dp, true, Color(0xFF23262E), backdrop, glassCfg, bar = true)
-                                        .background(Brush.verticalGradient(listOf(Color(0x661C1F26), Color(0x88101217))))
-                                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                    Modifier.liquidGlassSurface(22.dp, true, Color(0xFF0A0A0C), backdrop, glassCfg, bar = true)
+                                        .background(Brush.verticalGradient(listOf(Color(0xC2141418), Color(0xDC070709))))
+                                        .border(0.85.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                                 } else {
                                     Modifier
-                                        .background(Brush.verticalGradient(listOf(Color(0xD822242A), Color(0xE8101114))))
-                                        .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                        .background(Brush.verticalGradient(listOf(Color(0xEB111115), Color(0xF6060608))))
+                                        .border(0.85.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                                 }
                             )
                             .padding(horizontal = 4.dp),

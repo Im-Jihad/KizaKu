@@ -1030,6 +1030,10 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
+    fun setDownloadConcurrency(limit: Int) {
+        highSpeedDownloadManager.setRuntimeParallelQueueCap(limit.coerceIn(1, 8))
+    }
+
     fun startHighSpeedDownload(
         source: StreamSource,
         qualityLabel: String? = null,

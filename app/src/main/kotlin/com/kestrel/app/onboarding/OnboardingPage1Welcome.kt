@@ -13,6 +13,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,13 +64,32 @@ import com.kestrel.app.R
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal const val KIZAKU_GITHUB_URL = "https://github.com/mdzisan01898-art/KizaKu"
+internal const val KIZAKU_GITHUB_URL = "https://github.com/Im-Jihad/KizaKu"
+
+internal data class KizakuLauncherIconChoice(
+    val id: String,
+    val label: String,
+    val aliasClassName: String,
+    val previewResId: Int,
+    val isSeasonalWinter: Boolean = false
+)
+
+internal val OnboardingLauncherIcons: List<KizakuLauncherIconChoice> = listOf(
+    KizakuLauncherIconChoice("winter", "Winter", "com.kestrel.app.MainActivityAliasWinter", R.drawable.kizaku_icon_winter, isSeasonalWinter = true),
+    KizakuLauncherIconChoice("default", "Classic", "com.kestrel.app.MainActivityAliasDefault", R.drawable.ic_launcher_foreground),
+    KizakuLauncherIconChoice("indigo", "Indigo", "com.kestrel.app.MainActivityAliasIndigo", R.drawable.kizaku_icon_indigo_vector),
+    KizakuLauncherIconChoice("mint", "Mint", "com.kestrel.app.MainActivityAliasMint", R.drawable.kizaku_icon_mint_vector),
+    KizakuLauncherIconChoice("sakura", "Sakura", "com.kestrel.app.MainActivityAliasSakura", R.drawable.kizaku_icon_sakura_vector),
+    KizakuLauncherIconChoice("obsidian", "Obsidian", "com.kestrel.app.MainActivityAliasObsidian", R.drawable.kizaku_icon_obsidian_vector)
+)
 
 @Composable
 internal fun OnboardingPage1Welcome(
     pageKey: Int,
+    selectedIconId: String,
     githubStarred: Boolean,
     telegramJoined: Boolean,
+    onSelectAppIcon: (KizakuLauncherIconChoice) -> Unit,
     onStarGithub: () -> Unit,
     onJoinTelegram: () -> Unit,
     onGetStarted: () -> Unit,
@@ -140,21 +161,88 @@ internal fun OnboardingPage1Welcome(
             // Signature 3x3 Expressive Material 3 Mosaic Grid (from reference 00:04)
             ExpressiveWelcomeMosaic(
                 pageKey = pageKey,
+                selectedIconId = selectedIconId,
                 floatPhase = floatPhase,
                 spinSlow = spinSlow,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = 8.dp)
                     .align(Alignment.CenterHorizontally)
             )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Seasonal App Icon Switcher (restarts app with chosen icon alias)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "App icon • tap to switch & restart",
+                    color = OnboardingPalette.IndigoSubInk.copy(alpha = 0.85f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OnboardingLauncherIcons.forEach { choice ->
+                        val active = choice.id == selectedIconId
+                        PressableExpressiveBox(
+                            onClick = { onSelectAppIcon(choice) },
+                            pressedScale = 0.90f,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (active) OnboardingPalette.IndigoButtonBg
+                                    else OnboardingPalette.IndigoSurface.copy(alpha = 0.85f)
+                                )
+                                .border(
+                                    width = if (active) 2.dp else 1.dp,
+                                    color = if (active) OnboardingPalette.CyanPop else Color.White.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = choice.previewResId),
+                                    contentDescription = choice.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(OnboardingPalette.IndigoDeepTile)
+                                )
+                                Text(
+                                    text = if (choice.isSeasonalWinter) "❄ ${choice.label}" else choice.label,
+                                    color = if (active) OnboardingPalette.IndigoButtonInk else OnboardingPalette.IndigoInk,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 
             // Star on GitHub + Join Telegram expressive pills
             SpringEntrance(
                 key = pageKey,
-                delayMs = 340,
-                initialOffsetY = 28f,
+                delayMs = 140,
+                initialOffsetY = 20f,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -404,13 +492,18 @@ private fun CommunityActionPill(
 @Composable
 private fun ExpressiveWelcomeMosaic(
     pageKey: Int,
+    selectedIconId: String,
     floatPhase: Float,
     spinSlow: Float,
     modifier: Modifier = Modifier
 ) {
+    val activeIconRes = remember(selectedIconId) {
+        OnboardingLauncherIcons.firstOrNull { it.id == selectedIconId }?.previewResId
+            ?: R.drawable.kizaku_icon_winter
+    }
     val gap = 12.dp
     Column(
-        modifier = modifier.widthIn(max = 318.dp),
+        modifier = modifier.widthIn(max = 266.dp),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
         // Row 1: Scallop sticker square | Arched pill | Rotated soft diamond
@@ -508,28 +601,30 @@ private fun ExpressiveWelcomeMosaic(
             }
             SpringEntrance(
                 key = pageKey,
-                delayMs = 60,
-                initialScale = 0.42f,
-                initialRotation = -22f,
+                delayMs = 0,
+                initialScale = 0.72f,
+                initialRotation = -12f,
                 modifier = Modifier.weight(1f).aspectRatio(1f)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val breathe = 1f + sin(floatPhase) * 0.03f
+                            val breathe = 1f + sin(floatPhase) * 0.025f
                             scaleX = breathe
                             scaleY = breathe
                         }
-                        .clip(ExpressiveScallopShape(lobes = 12, amplitude = 0.10f))
-                        .background(OnboardingPalette.IndigoButtonBg),
+                        .clip(SharedScallop12)
+                        .background(OnboardingPalette.IndigoDeepTile),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                        painter = painterResource(id = activeIconRes),
                         contentDescription = "KizaKu",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(0.84f)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize(0.86f)
+                            .clip(RoundedCornerShape(18.dp))
                     )
                 }
             }

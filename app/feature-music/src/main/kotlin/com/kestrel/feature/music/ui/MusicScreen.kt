@@ -78,6 +78,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.CrystalGlassAmbientBackdrop
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.rememberIsTvLayout
@@ -1317,7 +1318,8 @@ private fun PhoneCollectionDetailView(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {

@@ -146,6 +146,8 @@ import com.kestrel.core.designsystem.AnisuFrostedCard
 import com.kestrel.core.designsystem.AnisuFrostedTopBar
 import com.kestrel.pluginhost.kizaku.KizakuReposContent
 import com.kestrel.core.designsystem.AtelierBackdropLayer
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
+import com.kestrel.core.designsystem.expressiveScreenTransition
 import com.kestrel.core.designsystem.AuraToggleSwitch
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.accentBrush
@@ -464,8 +466,7 @@ fun AnisuSettingsHubScreen(
             AnimatedContent(
                 targetState = page,
                 transitionSpec = {
-                    (fadeIn() + slideInHorizontally { it / 12 }) togetherWith
-                        (fadeOut() + slideOutHorizontally { -it / 14 })
+                    com.kestrel.core.designsystem.expressiveScreenTransition(forward = targetState != AuraSettingsRoute.ROOT)
                 },
                 label = "aura_settings_page"
             ) { activePage ->
@@ -3254,7 +3255,8 @@ private fun PlaybackSettingsContent(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -3664,6 +3666,49 @@ private fun PlaybackSettingsContent(
                 KizakuMintSwitchRow("Incognito mode", "Do not record watch history or sync progress", pb.incognitoMode, { v ->
                     onUpdate { it.copy(playback = it.playback.copy(incognitoMode = v)) }
                 }, palette)
+                KizakuMintDivider(palette)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { settingsViewModel.resetDisclaimer() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.badgeBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RestartAlt,
+                            contentDescription = "Redo setup",
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Redo setup",
+                            color = palette.inkPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Replay the first-open setup, genres, icons & repo wizard",
+                            color = palette.inkSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = palette.inkSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

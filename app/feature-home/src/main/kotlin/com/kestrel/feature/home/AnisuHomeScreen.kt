@@ -130,6 +130,7 @@ import com.kestrel.core.designsystem.POSTER_REQUEST_HEIGHT
 import com.kestrel.core.designsystem.POSTER_REQUEST_WIDTH
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.hikariPosterGlow
+import com.kestrel.core.designsystem.posterScrollEntrance
 import com.kestrel.core.designsystem.kestrelPressScale
 import com.kestrel.core.designsystem.onPrimaryColor
 import com.kestrel.core.designsystem.primaryColor
@@ -2380,6 +2381,7 @@ fun AnisuPosterCard(
 
     Column(
         modifier = modifier
+            .posterScrollEntrance(entranceKey = "${item.providerId}_${item.id}")
             .kestrelPressScale(interactionSource = interactionSource, pressedScale = 0.94f)
             .clickable(
                 interactionSource = interactionSource,

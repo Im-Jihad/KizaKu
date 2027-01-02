@@ -373,29 +373,14 @@ private fun GenreStickerChip(
     onClick: () -> Unit,
     index: Int
 ) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) OnboardingPalette.MintAccent else OnboardingPalette.MintCard,
-        animationSpec = tween(220),
-        label = "chipBg"
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) OnboardingPalette.MintCard else OnboardingPalette.MintInk,
-        animationSpec = tween(220),
-        label = "chipFg"
-    )
-    val badgeScale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 0.94f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-        label = "badgeScale"
-    )
-    val badgeShape: Shape = remember(genre.badgeShapeKind) {
-        when (genre.badgeShapeKind) {
-            0 -> ExpressiveScallopShape(lobes = 10, amplitude = 0.14f)
-            1 -> ExpressiveScallopShape(lobes = 4, amplitude = 0.22f, rotationDeg = 45f)
-            2 -> ExpressiveHeartShape(scale = 0.92f)
-            3 -> ExpressiveSoftDiamondShape(exponent = 0.68f)
-            else -> CircleShape
-        }
+    val bg = if (selected) OnboardingPalette.MintAccent else OnboardingPalette.MintCard
+    val fg = if (selected) OnboardingPalette.MintCard else OnboardingPalette.MintInk
+    val badgeShape: Shape = when (genre.badgeShapeKind) {
+        0 -> SharedScallop10
+        1 -> SharedClover4
+        2 -> SharedHeart
+        3 -> SharedDiamond
+        else -> CircleShape
     }
 
     PressableExpressiveBox(
@@ -404,10 +389,9 @@ private fun GenreStickerChip(
         modifier = Modifier
             .clip(CircleShape)
             .background(bg)
-            .border(
-                width = if (selected) 0.dp else 1.dp,
-                color = if (selected) Color.Transparent else OnboardingPalette.MintInk.copy(alpha = 0.10f),
-                shape = CircleShape
+            .then(
+                if (selected) Modifier
+                else Modifier.border(1.dp, OnboardingPalette.MintInk.copy(alpha = 0.10f), CircleShape)
             )
             .padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
     ) {
@@ -419,9 +403,10 @@ private fun GenreStickerChip(
                 modifier = Modifier
                     .size(26.dp)
                     .graphicsLayer {
-                        scaleX = badgeScale
-                        scaleY = badgeScale
-                        rotationZ = if (selected) 0f else ((index % 3) - 1) * 8f
+                        val s = if (selected) 1.06f else 0.96f
+                        scaleX = s
+                        scaleY = s
+                        rotationZ = if (selected) 0f else ((index % 3) - 1) * 6f
                     }
                     .clip(badgeShape)
                     .background(if (selected) OnboardingPalette.MintYellow else genre.swatchColor),

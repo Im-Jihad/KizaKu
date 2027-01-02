@@ -118,6 +118,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.kestrel.core.R
 import com.kestrel.core.designsystem.AtelierBackdropLayer
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
+import com.kestrel.core.designsystem.expressiveScreenTransition
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.KizakuBadgeCatalog
 import com.kestrel.core.designsystem.KizakuBadgeDetailDialog
@@ -271,6 +273,7 @@ fun AnisuProfileScreen(
 
         AnimatedContent(
             targetState = libraryOverlay,
+            transitionSpec = { expressiveScreenTransition(forward = targetState != null) },
             label = "profile_overlay_transition"
         ) { activeOverlay ->
             if (activeOverlay != null) {
@@ -398,12 +401,11 @@ fun AnisuProfileScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 18.dp)
                 ) {
                     Spacer(Modifier.height(8.dp))
 
-                    // Clean Personal header (hamburger & search buttons removed)
+                    // Pinned Personal top bar (stays still while cards below rubber-band scroll)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -443,181 +445,30 @@ fun AnisuProfileScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-
-                    // Equipped Kizaku Circle & Wardrobe Identity Card
-                    val frameColors = if (guild.showAvatarFrames) {
-                        when (guild.equippedDecorationId) {
-                            "leafy_halo" -> Color(0xFF8EE596) to Color(0xFF1F7A4D)
-                            "sky_crescent" -> Color(0xFF38BDF8) to Color(0xFF1D4ED8)
-                            "amber_forager" -> Color(0xFFF59E0B) to Color(0xFF92400E)
-                            "frost_prism" -> Color(0xFFE0F2FE) to Color(0xFF64748B)
-                            "crimson_crest" -> Color(0xFFF43F5E) to Color(0xFF881337)
-                            else -> null
-                        }
-                    } else null
-                    val nameplateSpec = if (guild.showNameplates) {
-                        when (guild.equippedNameplateId) {
-                            "emerald_drift" -> Triple("Emerald Drift", Color(0xFF1E3A2F), Color(0xFF8EE596))
-                            "azure_horizon" -> Triple("Azure Horizon", Color(0xFF122B4A), Color(0xFF7DD3FC))
-                            "golden_dusk" -> Triple("Golden Dusk", Color(0xFF3B2314), Color(0xFFFBBF24))
-                            "obsidian_gold" -> Triple("Obsidian Gold", Color(0xFF18181B), Color(0xFFFDE047))
-                            else -> null
-                        }
-                    } else null
-                    val effectColors = if (guild.showProfileEffects) {
-                        when (guild.equippedEffectId) {
-                            "autumn_drift" -> Color(0xFFFBBF24) to Color(0xFFF97316)
-                            "sky_glint" -> Color(0xFF7DD3FC) to Color(0xFFFFFFFF)
-                            "emerald_spores" -> Color(0xFF8EE596) to Color(0xFF34D399)
-                            "starlight_rain" -> Color(0xFFE2E8F0) to Color(0xFF94A3B8)
-                            else -> null
-                        }
-                    } else null
-                    val hasBanner = guild.showCustomBanners && (guild.customBannerUrl.isNotBlank() || guild.equippedBannerId != null)
-                    val effectTransition = rememberInfiniteTransition(label = "profile_effect")
-                    val effectPhase by effectTransition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
-                        label = "profile_effect_phase"
-                    )
-
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+                            .weight(1f)
+                            .expressiveRubberBandScroll()
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        // Top gradient banner strip (matches Personal card reference)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(82.dp)
-                                .align(Alignment.TopCenter)
-                        ) {
-                            if (hasBanner) {
-                                when {
-                                    guild.customBannerUrl.isNotBlank() -> {
-                                        AsyncImage(
-                                            model = guild.customBannerUrl,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                    guild.equippedBannerId == "sky_observatory" -> {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.kestrel_sky_backdrop),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                    else -> {
-                                        val bannerGradient = when (guild.equippedBannerId) {
-                                            "midnight_fjord" -> listOf(Color(0xFF0F172A), Color(0xFF1E3A8A))
-                                            "autumn_grove" -> listOf(Color(0xFF451A03), Color(0xFFD97706))
-                                            "emerald_canopy" -> listOf(Color(0xFF064E3B), Color(0xFF10B981))
-                                            "velvet_dusk" -> listOf(Color(0xFF31102F), Color(0xFFEC4899))
-                                            else -> listOf(Color(0xFF4A2B18), Color(0xFF233042))
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Brush.horizontalGradient(bannerGradient))
-                                        )
-                                    }
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.linearGradient(
-                                                colors = listOf(Color(0xFF56341E), Color(0xFF2B3544), Color(0xFF181414))
-                                            )
-                                        )
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, cardBg.copy(alpha = 0.88f))
-                                        )
-                                    )
-                            )
-                            // Customize pill button top-right
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(12.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.56f))
-                                    .border(1.dp, accent.copy(alpha = 0.5f), CircleShape)
-                                    .clickable { showEditProfileDialog = true }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Palette,
-                                    contentDescription = "Customize",
-                                    tint = accent,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "Customize",
-                                    color = Color.White,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
+                    Spacer(Modifier.height(10.dp))
 
-                        if (effectColors != null) {
-                            Canvas(modifier = Modifier.matchParentSize()) {
-                                for (i in 0 until 14) {
-                                    val xNorm = ((i * 0.173f) + effectPhase * 0.25f) % 1f
-                                    val yNorm = ((i * 0.291f) + effectPhase * (0.4f + (i % 3) * 0.15f)) % 1f
-                                    val pulse = 0.4f + 0.5f * sin((effectPhase * 6.28f) + i)
-                                    drawCircle(
-                                        color = (if (i % 2 == 0) effectColors.first else effectColors.second)
-                                            .copy(alpha = (0.22f + 0.42f * pulse).coerceIn(0f, 0.78f)),
-                                        radius = 3.2f + (i % 4) * 1.4f,
-                                        center = Offset(xNorm * size.width, yNorm * size.height)
-                                    )
-                                }
-                            }
-                        }
-
+                    // Clean MeeTube-style profile header: bare pfp + name/subtitle + Accounts | Settings pill
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 56.dp, bottom = 18.dp),
-                            verticalAlignment = Alignment.Bottom
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(72.dp)
+                                    .size(68.dp)
                                     .clip(CircleShape)
-                                    .then(
-                                        if (frameColors != null) {
-                                            Modifier.border(
-                                                width = 3.dp,
-                                                brush = Brush.sweepGradient(listOf(frameColors.first, frameColors.second, frameColors.first)),
-                                                shape = CircleShape
-                                            )
-                                        } else {
-                                            Modifier.border(2.5.dp, accent, CircleShape)
-                                        }
-                                    )
-                                    .padding(3.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isLight) Color(activeProfile.avatarColorHex) else Color(0xFF28170C))
+                                    .background(if (isLight) Color(activeProfile.avatarColorHex) else Color(0xFF1E1E22))
+                                    .border(1.5.dp, if (isLight) colors.borderSubtle else Color.White.copy(alpha = 0.14f), CircleShape)
                                     .clickable { showEditProfileDialog = true },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -636,90 +487,91 @@ fun AnisuProfileScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.PersonOutline,
                                         contentDescription = profileName,
-                                        tint = accent,
-                                        modifier = Modifier.size(34.dp)
+                                        tint = if (isLight) Color.White else Color.White.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(32.dp)
                                     )
                                 }
                             }
 
-                            Spacer(Modifier.width(14.dp))
+                            Spacer(Modifier.width(16.dp))
 
-                            Column(modifier = Modifier.weight(1f).padding(bottom = 4.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = profileName.ifBlank { "Guest" },
-                                        color = if (isLight) colors.textPrimary else Color.White,
-                                        fontSize = 21.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (guild.showUserBadges) {
-                                        KizakuUserBadgesRow(
-                                            roleId = guild.userRole,
-                                            equippedBadgeIds = guild.equippedBadgeIds,
-                                            badgeSize = 20.dp,
-                                            spacing = 4.dp
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(2.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = connectedProviderLabel ?: activeProfile.subtitle.ifBlank { "Local Account" },
-                                    color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.62f),
-                                    fontSize = 12.5.sp,
+                                    text = profileName.ifBlank { "Guest" },
+                                    color = if (isLight) colors.textPrimary else Color.White,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (nameplateSpec != null) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Brush.horizontalGradient(listOf(nameplateSpec.second, nameplateSpec.third.copy(alpha = 0.42f))))
-                                            .border(1.dp, nameplateSpec.third.copy(alpha = 0.60f), RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Rounded.AutoAwesome, null, tint = nameplateSpec.third, modifier = Modifier.size(11.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(nameplateSpec.first, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                                if (guild.showTrackerBadges && (
-                                        guild.linkedAnilistHandle.isNotBlank() ||
-                                        guild.linkedMalHandle.isNotBlank() ||
-                                        guild.linkedSimklHandle.isNotBlank() ||
-                                        guild.linkedTraktHandle.isNotBlank()
-                                    )
-                                ) {
-                                    Spacer(Modifier.height(7.dp))
-                                    KizakuLinkedTrackersRow(
-                                        anilistHandle = guild.linkedAnilistHandle,
-                                        malHandle = guild.linkedMalHandle,
-                                        simklHandle = guild.linkedSimklHandle,
-                                        traktHandle = guild.linkedTraktHandle
-                                    )
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .padding(bottom = 8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
+                                Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Offline Ready",
-                                    color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.72f),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium
+                                    text = connectedProviderLabel ?: activeProfile.subtitle.ifBlank { "Local account" },
+                                    color = if (isLight) colors.textSecondary else Color.White.copy(alpha = 0.62f),
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Sleek side-by-side Accounts | Settings pill container (matches MeeTube reference)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(if (isLight) colors.surfaceLow else Color(0xFF141417))
+                                .border(1.dp, if (isLight) colors.borderSubtle else Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (isLight) colors.surfaceHigh else Color(0xFF202026))
+                                    .clickable { showEditProfileDialog = true }
+                                    .padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PersonOutline,
+                                    contentDescription = "Accounts",
+                                    tint = if (isLight) colors.textPrimary else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Accounts",
+                                    color = if (isLight) colors.textPrimary else Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (isLight) colors.surfaceHigh else Color(0xFF202026))
+                                    .clickable(onClick = onOpenSettings)
+                                    .padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Settings",
+                                    tint = if (isLight) colors.textPrimary else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Settings",
+                                    color = if (isLight) colors.textPrimary else Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -947,6 +799,7 @@ fun AnisuProfileScreen(
                     )
 
                     Spacer(Modifier.height(114.dp))
+                    }
                 }
             }
         }

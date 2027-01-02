@@ -2,6 +2,8 @@
 package com.kestrel.app.onboarding
 
 import android.Manifest
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -116,6 +118,12 @@ fun KizakuOnboardingScreen(
     }
 
     // Page 1 state
+    val iconPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("kizaku_launcher_icon_prefs", Context.MODE_PRIVATE)
+    }
+    var selectedIconId by remember {
+        mutableStateOf(iconPrefs.getString("selected_icon_id", "default") ?: "default")
+    }
     var githubStarred by remember { mutableStateOf(false) }
     var telegramJoined by remember { mutableStateOf(false) }
 
@@ -215,13 +223,13 @@ fun KizakuOnboardingScreen(
             transitionProgress.snapTo(0f)
             transitionProgress.animateTo(
                 targetValue = 0.5f,
-                animationSpec = tween(durationMillis = 360, easing = LinearEasing)
+                animationSpec = tween(durationMillis = 240, easing = LinearEasing)
             )
             activePage = clamped
             pageEnterToken += 1
             transitionProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 420, easing = LinearEasing)
+                animationSpec = tween(durationMillis = 280, easing = LinearEasing)
             )
             transitionProgress.snapTo(0f)
             isTransitioning = false
@@ -379,8 +387,21 @@ fun KizakuOnboardingScreen(
         when (activePage) {
             0 -> OnboardingPage1Welcome(
                 pageKey = pageEnterToken,
+                selectedIconId = selectedIconId,
                 githubStarred = githubStarred,
                 telegramJoined = telegramJoined,
+                onSelectAppIcon = { choice ->
+                    if (choice.id != selectedIconId) {
+                        selectedIconId = choice.id
+                        iconPrefs.edit().putString("selected_icon_id", choice.id).apply()
+                        Toast.makeText(
+                            context,
+                            "Switching to ${choice.label} icon — restarting…",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        applyLauncherIconAndRestart(context, choice.aliasClassName)
+                    }
+                },
                 onStarGithub = {
                     githubStarred = true
                     openExternalUrl(KIZAKU_GITHUB_URL, "Could not open GitHub link")
@@ -610,10 +631,12 @@ private fun OnboardingReadyHaloOverlay() {
                 contentAlignment = Alignment.Center
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                    painter = painterResource(id = R.drawable.kizaku_icon_winter),
                     contentDescription = "KizaKu",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(116.dp)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(RoundedCornerShape(28.dp))
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -633,5 +656,30 @@ private fun OnboardingReadyHaloOverlay() {
                 )
             }
         }
+    }
+}
+
+private fun applyLauncherIconAndRestart(context: Context, targetAliasClassName: String) {
+    runCatching {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        // Enable the chosen alias first so there is never a window with zero launcher components
+        pm.setComponentEnabledSetting(
+            ComponentName(pkg, targetAliasClassName),
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP
+        )
+        OnboardingLauncherIcons
+            .filterNot { it.aliasClassName == targetAliasClassName }
+            .forEach { option ->
+                pm.setComponentEnabledSetting(
+                    ComponentName(pkg, option.aliasClassName),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+        val restartIntent = Intent.makeRestartActivityTask(ComponentName(pkg, targetAliasClassName))
+        context.startActivity(restartIntent)
+        Runtime.getRuntime().exit(0)
     }
 }

@@ -87,23 +87,24 @@ fun PosterGlassDock(
         label = "dockHideAlpha"
     )
     val glass = @Composable { m: Modifier ->
+        // Deep smoky black frosted glass matching the MeeTube dock (never white/washed-out)
         m
-            .shadow(16.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.48f), spotColor = Color.Black.copy(alpha = 0.58f))
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.62f), spotColor = Color.Black.copy(alpha = 0.72f))
             .clip(CircleShape)
-            .liquidGlassSurface(30.dp, true, Color(0xFF282C36), backdrop, config, bar = true)
+            .liquidGlassSurface(31.dp, true, Color(0xFF0A0A0C), backdrop, config, bar = true)
             .background(
                 Brush.verticalGradient(
                     if (hasBlurApi) {
-                        listOf(Color(0x9E2C303A), Color(0xB8181B22))
+                        listOf(Color(0xC2141418), Color(0xDC070709))
                     } else {
-                        listOf(Color(0xE02A2E38), Color(0xEC161920))
+                        listOf(Color(0xEB111115), Color(0xF6060608))
                     }
                 )
             )
             .border(
-                width = 0.9.dp,
+                width = 0.85.dp,
                 brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.14f))
+                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.08f))
                 ),
                 shape = CircleShape
             )
@@ -112,7 +113,7 @@ fun PosterGlassDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         if (items.isNotEmpty()) {
             BoxWithConstraints(
@@ -121,7 +122,7 @@ fun PosterGlassDock(
                         .offset(y = slideY)
                         .graphicsLayer { alpha = dockAlpha }
                         .fillMaxWidth()
-                        .height(60.dp)
+                        .height(62.dp)
                 )
                     .padding(4.dp)
                     .pointerInput(items.size) {
@@ -143,10 +144,11 @@ fun PosterGlassDock(
                 val slotWidth = maxWidth / items.size
                 val pillX by animateDpAsState(
                     targetValue = slotWidth * shown.coerceAtLeast(0),
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
                     label = "dockPill"
                 )
                 if (shown >= 0) {
+                    // Elevated dark smoky capsule pill (matches MeeTube active tab)
                     Box(
                         Modifier
                             .offset(x = pillX)
@@ -155,16 +157,16 @@ fun PosterGlassDock(
                             .clip(CircleShape)
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.18f))
+                                    listOf(Color(0xD82C2C32), Color(0xE81C1C20))
                                 )
                             )
-                            .border(0.75.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                     )
                 }
                 Row(Modifier.fillMaxSize()) {
                     items.forEachIndexed { index, item ->
                         val active = index == shown
-                        val tint = if (active) Color.White else Color.White.copy(alpha = 0.78f)
+                        val tint = if (active) Color.White else Color.White.copy(alpha = 0.66f)
                         val iconScale by animateFloatAsState(
                             targetValue = if (active) 1.05f else 0.96f,
                             animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
@@ -194,7 +196,7 @@ fun PosterGlassDock(
                                     imageVector = if (active) item.selectedIcon else item.icon,
                                     contentDescription = item.label,
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(21.dp)
                                         .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
                                     tint = tint
                                 )
@@ -219,10 +221,10 @@ fun PosterGlassDock(
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             Box(
-                glass(Modifier.size(54.dp)).clickable(onClick = onSearch),
+                glass(Modifier.size(52.dp)).clickable(onClick = onSearch),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Search, "Search", Modifier.size(24.dp), Color.White)
+                Icon(Icons.Outlined.Search, "Search", Modifier.size(22.dp), Color.White)
             }
         }
     }

@@ -50,7 +50,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
+import coil3.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -140,11 +142,15 @@ internal fun OnboardingPage5ReposAndProviders(
         }
     }
     val downloadablePlugins = remember(plugins) {
-        plugins.sortedWith(
-            compareByDescending<PluginMetadata> { it.installState == PluginInstallState.INSTALLED }
-                .thenByDescending { it.installState == PluginInstallState.INSTALLING }
-                .thenBy { it.displayName.lowercase() }
-        ).take(12)
+        plugins
+            .sortedWith(
+                compareByDescending<PluginMetadata> { it.installState == PluginInstallState.INSTALLED }
+                    .thenByDescending { it.installState == PluginInstallState.INSTALLING }
+                    .thenByDescending { !it.iconUrl.isNullOrBlank() }
+                    .thenBy { it.displayName.lowercase() }
+            )
+            .distinctBy { "${it.displayName.trim().lowercase()}|${it.repoType.name}" }
+            .take(18)
     }
 
     Box(
@@ -639,17 +645,44 @@ private fun ProviderDownloadPillRow(
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
-                .clip(ExpressiveScallopShape(lobes = 8, amplitude = 0.14f))
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
                 .background(if (installed) OnboardingPalette.BlushLime else OnboardingPalette.BlushBg),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (installed) Icons.Rounded.Check else Icons.Rounded.Extension,
-                contentDescription = null,
-                tint = OnboardingPalette.BlushBurgundy,
-                modifier = Modifier.size(16.dp)
-            )
+            val iconUrl = plugin.iconUrl?.trim().orEmpty()
+            if (iconUrl.isNotEmpty()) {
+                AsyncImage(
+                    model = iconUrl,
+                    contentDescription = plugin.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = if (installed) Icons.Rounded.Check else Icons.Rounded.Extension,
+                    contentDescription = null,
+                    tint = OnboardingPalette.BlushBurgundy,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            if (installed && iconUrl.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(15.dp)
+                        .clip(CircleShape)
+                        .background(OnboardingPalette.BlushLime),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = OnboardingPalette.BlushBurgundy,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(

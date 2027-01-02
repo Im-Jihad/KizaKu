@@ -156,7 +156,7 @@ internal fun buildScallopPath(
     lobes: Int,
     amplitude: Float,
     rotationDeg: Float = 0f,
-    samplesPerLobe: Int = 10
+    samplesPerLobe: Int = 6
 ): Path {
     val path = Path()
     val totalSamples = (lobes * samplesPerLobe).coerceAtLeast(36)
@@ -328,6 +328,15 @@ internal class ExpressiveSoftDiamondShape(private val exponent: Float = 0.72f) :
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         Outline.Generic(buildSoftDiamondPath(size, exponent))
 }
+
+// Cached shared shape instances to avoid per-chip / per-frame allocations during wipes & scrolling
+internal val SharedScallop12: Shape = ExpressiveScallopShape(lobes = 12, amplitude = 0.10f)
+internal val SharedScallop10: Shape = ExpressiveScallopShape(lobes = 10, amplitude = 0.14f)
+internal val SharedScallop8: Shape = ExpressiveScallopShape(lobes = 8, amplitude = 0.14f)
+internal val SharedClover4: Shape = ExpressiveScallopShape(lobes = 4, amplitude = 0.22f, rotationDeg = 45f)
+internal val SharedHeart: Shape = ExpressiveHeartShape(scale = 0.92f)
+internal val SharedDiamond: Shape = ExpressiveSoftDiamondShape(exponent = 0.68f)
+internal val SharedArch: Shape = ExpressiveArchShape()
 
 internal class PerforatedTicketShape(
     private val cornerRadiusDp: Dp = 26.dp,

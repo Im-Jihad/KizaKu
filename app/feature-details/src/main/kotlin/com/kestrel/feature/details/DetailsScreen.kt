@@ -1251,6 +1251,7 @@ fun DetailsScreen(
                     onDismiss = viewModel::dismissDownloadPicker,
                     isMovie = d.episodes.isEmpty(),
                     sourceNameHint = d.providerId.takeIf { it.isNotBlank() },
+                    onApplyConcurrencyCap = viewModel::setDownloadConcurrency,
                     onStartDownloads = { episodesToQueue, source, qualityLabel, subtitleLang, _, _, audioLabel ->
                         val chosen = source ?: return@KizakuDownloadFlowSheet
                         val combinedLanguage = when {

@@ -96,7 +96,7 @@ enum class AtelierStageArtSource(val displayLabel: String) {
 enum class AtelierNavTabId(val displayLabel: String, val isOptionalExtra: Boolean = false) {
     HOME("Home", false),
     SEARCH("Search", false),
-    READER("Reader", false),
+    READER("Manga", false),
     SCHEDULE("Schedule", false),
     PROFILE("Profile", false),
     WWE("WWE", true),
@@ -109,16 +109,16 @@ enum class AtelierNavTabId(val displayLabel: String, val isOptionalExtra: Boolea
 fun defaultAtelierVisibleTabs(): List<AtelierNavTabId> = listOf(
     AtelierNavTabId.HOME,
     AtelierNavTabId.SEARCH,
-    AtelierNavTabId.WWE,
-    AtelierNavTabId.MUSIC,
+    AtelierNavTabId.READER,
+    AtelierNavTabId.IPTV,
     AtelierNavTabId.PROFILE
 )
 
 fun defaultAtelierHiddenTabs(): List<AtelierNavTabId> = listOf(
-    AtelierNavTabId.READER,
+    AtelierNavTabId.WWE,
+    AtelierNavTabId.MUSIC,
     AtelierNavTabId.SCHEDULE,
     AtelierNavTabId.EXTENSIONS,
-    AtelierNavTabId.IPTV,
     AtelierNavTabId.NEWS
 )
 
@@ -574,6 +574,19 @@ object KestrelAtelierStore {
                     ?.let { loaded ->
                         _state.value = sanitizeConfig(loaded)
                     }
+            }
+            if (!sp.getBoolean("dock_tabs_manga_iptv_v1", false)) {
+                val migrated = sanitizeConfig(
+                    _state.value.copy(
+                        canvasDock = _state.value.canvasDock.copy(
+                            visibleTabs = defaultAtelierVisibleTabs(),
+                            hiddenTabs = defaultAtelierHiddenTabs()
+                        )
+                    )
+                )
+                _state.value = migrated
+                persist(migrated)
+                sp.edit().putBoolean("dock_tabs_manga_iptv_v1", true).apply()
             }
             TmdbUserKeyStore.initialize(context)
             MusicEqualizerPrefsStore.initialize(context)

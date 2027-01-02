@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
 import com.kestrel.core.designsystem.KizakuIllustrationKind
 import com.kestrel.core.designsystem.KizakuMintIllustration
 import com.kestrel.core.designsystem.KizakuMintPalette
@@ -102,15 +103,23 @@ fun KizakuNativeSettingsDashboard(
         )
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(canvas)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .statusBarsPadding()
     ) {
-        item { ModernSettingsTopBar("Settings", onBack = onBack, onSearch = onOpenSearch, isLight = isLight) }
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            ModernSettingsTopBar("Settings", onBack = onBack, onSearch = onOpenSearch, isLight = isLight)
+        }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .expressiveRubberBandScroll(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 128.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         item {
             ModernThemeBannerCard(
                 title = "Theme",
@@ -262,6 +271,7 @@ fun KizakuNativeSettingsDashboard(
                 IllustratedSettingsTile("About", "Version & KizaKu credits", KizakuIllustrationKind.STORAGE_SEAL, isLight, Modifier.weight(1f), onOpenAbout)
             }
         }
+        }
     }
 }
 
@@ -289,15 +299,23 @@ fun KizakuNativeAppearanceGrid(
     val isLight = tc.isLightTheme
     val canvas = Color.Transparent
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(canvas)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .statusBarsPadding()
     ) {
-        item { ModernSettingsTopBar("Appearance", onBack = onBack, onSearch = onOpenSearch, isLight = isLight) }
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            ModernSettingsTopBar("Appearance", onBack = onBack, onSearch = onOpenSearch, isLight = isLight)
+        }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .expressiveRubberBandScroll(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         item {
             ModernThemeBannerCard(
                 title = "Theme & colors",
@@ -342,6 +360,7 @@ fun KizakuNativeAppearanceGrid(
                 IllustratedSettingsTile("Subtitles", "Caption styling & font sizes", KizakuIllustrationKind.LYRICS_LINES, isLight, Modifier.weight(1f), onOpenSubtitles)
                 IllustratedSettingsTile("Language", "App localization & translation", KizakuIllustrationKind.LANGUAGE_GLOBE, isLight, Modifier.weight(1f), onOpenLanguage)
             }
+        }
         }
     }
 }

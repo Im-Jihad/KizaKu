@@ -945,10 +945,8 @@ fun KestrelAppShell(
             val liquidItems = remember(liquidAvatarUrl) {
                 listOf(
                     GlassDockItem("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
-                    GlassDockItem("livetv", "Live TV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
-                    GlassDockItem("music", "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
                     GlassDockItem("manga", "Manga", Icons.Outlined.AutoStories, Icons.Filled.AutoStories),
-                    GlassDockItem("novels", "Novels", Icons.Outlined.MenuBook, Icons.Filled.MenuBook),
+                    GlassDockItem("livetv", "IPTV", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
                     GlassDockItem("library", "Library", Icons.Outlined.Subscriptions, Icons.Filled.Subscriptions),
                     GlassDockItem(
                         id = "profile_settings",
@@ -962,23 +960,19 @@ fun KestrelAppShell(
             val liquidSelectedIndex = when {
                 isSearchRoute -> -1
                 currentRoute == KestrelRoute.Home.route -> 0
-                currentRoute == KestrelRoute.LiveTv.route -> 1
-                currentRoute == KestrelRoute.Music.route -> 2
-                currentRoute == KestrelRoute.Manga.route -> 3
-                currentRoute == KestrelRoute.Novels.route -> 4
-                currentRoute == KestrelRoute.Library.route -> 5
-                currentRoute == KestrelRoute.Settings.route -> 6
+                currentRoute == KestrelRoute.Manga.route -> 1
+                currentRoute == KestrelRoute.LiveTv.route -> 2
+                currentRoute == KestrelRoute.Library.route -> 3
+                currentRoute == KestrelRoute.Settings.route -> 4
                 else -> -1
             }
             val handleDockSelect: (Int) -> Unit = { index ->
                 when (index) {
                     0 -> navigateToTopTab(KestrelRoute.Home.route)
-                    1 -> navigateToTopTab(KestrelRoute.LiveTv.route)
-                    2 -> navigateToTopTab(KestrelRoute.Music.route)
-                    3 -> navigateToTopTab(KestrelRoute.Manga.route)
-                    4 -> navigateToTopTab(KestrelRoute.Novels.route)
-                    5 -> navigateToTopTab(KestrelRoute.Library.route)
-                    6 -> openSettingsAt(SettingsDestination.HUB)
+                    1 -> navigateToTopTab(KestrelRoute.Manga.route)
+                    2 -> navigateToTopTab(KestrelRoute.LiveTv.route)
+                    3 -> navigateToTopTab(KestrelRoute.Library.route)
+                    4 -> openSettingsAt(SettingsDestination.HUB)
                 }
             }
             PosterGlassDock(
