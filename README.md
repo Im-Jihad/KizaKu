@@ -1,6 +1,11 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="KizaKu" width="100%">
+<img src="assets/logo.png" alt="KizaKu logo" width="160">
+
+# KizaKu
+
+**Anime · Movies · Series · Manga · Novels · Music · Live TV**<br>
+One app. Every ecosystem.
 
 [![Stars](https://img.shields.io/github/stars/mdzisan01898-art/KizaKu?style=for-the-badge&color=facc15)](https://github.com/mdzisan01898-art/KizaKu/stargazers)
 [![Telegram](https://img.shields.io/badge/Telegram-Join-26a5e4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/KiazkuOfficials)
@@ -9,6 +14,20 @@
 **[Download](https://github.com/mdzisan01898-art/KizaKu/releases/latest)** · **[Report a bug](#reporting-a-bug)** · **[Screenshots](#screenshots)** · **[Features](#features)** · **[Sources](#supported-ecosystems)** · **[Community](#support--community)**
 
 </div>
+
+---
+
+## Screenshots
+
+<table>
+<tr>
+<td><img src="assets/screen-1.jpg" alt="Ad-free and open source" width="100%"></td>
+<td><img src="assets/screen-2.jpg" alt="Movies, anime and more" width="100%"></td>
+<td><img src="assets/screen-3.jpg" alt="TV and phone support" width="100%"></td>
+<td><img src="assets/screen-4.jpg" alt="Music and manga" width="100%"></td>
+<td><img src="assets/screen-5.jpg" alt="IPTV and stream sources" width="100%"></td>
+</tr>
+</table>
 
 ---
 
@@ -25,23 +44,6 @@ Need help, found a bug or want to request a feature? Join the KizaKu Telegram gr
 1. Note your phone model and Android version.
 2. Write what you did and what went wrong, and add a screenshot.
 3. Send it in the Telegram group or open an issue.
-
-## Screenshots
-
-<table>
-<tr><th width="33%">Home</th><th width="33%">Manga</th><th width="33%">Profile</th></tr>
-<tr>
-<td><img src="shot-1.png" alt="Home" width="100%"></td>
-<td><img src="shot-2.png" alt="Manga" width="100%"></td>
-<td><img src="shot-3.png" alt="Profile" width="100%"></td>
-</tr>
-<tr><th width="33%">Music</th><th width="33%">IPTV</th><th width="33%">Settings</th></tr>
-<tr>
-<td><img src="shot-4.png" alt="Music" width="100%"></td>
-<td><img src="shot-5.png" alt="IPTV" width="100%"></td>
-<td><img src="shot-6.png" alt="Settings" width="100%"></td>
-</tr>
-</table>
 
 ### Player
 
