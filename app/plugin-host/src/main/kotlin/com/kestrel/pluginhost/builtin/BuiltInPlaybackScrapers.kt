@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -274,10 +276,11 @@ class BuiltInPlaybackScrapers @Inject constructor(
                         format = if (isHls) StreamFormat.HLS else StreamFormat.MP4,
                         headers = mapOf("Referer" to ref, "User-Agent" to MOBILE_CHROME_UA),
                         referer = ref,
-                        providerId = "builtin",
-                        providerName = "Built-in",
+                        providerId = BuiltInMetadataClient.PROVIDER_ID,
+                        providerName = BuiltInMetadataClient.PROVIDER_NAME,
                         extractorName = "CineJoy Fast (EN)",
-                        languageTag = "English"
+                        languageTag = "English",
+                        isConfirmed = true
                     )
                 )
             }
@@ -301,10 +304,11 @@ class BuiltInPlaybackScrapers @Inject constructor(
                             format = StreamFormat.HLS,
                             headers = mapOf("Referer" to ref, "User-Agent" to MOBILE_CHROME_UA),
                             referer = ref,
-                            providerId = "builtin",
-                            providerName = "Built-in",
+                            providerId = BuiltInMetadataClient.PROVIDER_ID,
+                            providerName = BuiltInMetadataClient.PROVIDER_NAME,
                             extractorName = "CineJoy Fast (EN)",
-                            languageTag = "English"
+                            languageTag = "English",
+                            isConfirmed = true
                         )
                     )
                     break
@@ -313,7 +317,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
         }
     }
 
-    private fun scrape4kHdHub(
+    private suspend fun scrape4kHdHub(
         title: String,
         year: Int?,
         season: Int,
@@ -355,7 +359,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
                         .trim()
                     val yearInCard = Regex("\\b(19|20)\\d{2}\\b").find(a.text())?.value?.toIntOrNull()
                     val matchScore = scoreTitleMatch(cleanLabel, q, yearInCard ?: relaxYear, requireYear = relaxYear)
-                    if (matchScore < 75) return@mapNotNull null
+                    if (matchScore < 60) return@mapNotNull null
                     Triple(href, cleanLabel, matchScore)
                 }
                 .distinctBy { it.first }
@@ -440,31 +444,38 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     .toList()
             }
 
-            val seenHub = HashSet<String>()
-            for ((rawUrl, label) in targets) {
-                if (season > 0 && episode > 0 && isSeasonPackLabel(label)) continue
-                val resolvedUrl = if (rawUrl.contains("greenmotors.", true)) {
-                    decodeGreenMotors(rawUrl, "$liveBase/") ?: continue
-                } else {
-                    rawUrl
-                }
-                when {
-                    resolvedUrl.contains("hubdrive.", true) -> {
-                        val hdHtml = httpGet(resolvedUrl, rawUrl) ?: continue
-                        val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\s<>]+""").find(hdHtml)?.value ?: continue
-                        if (seenHub.add(hcUrl)) {
-                            resolveHubCloudDirect(hcUrl, label, "4KHDHub.one", onStream)
+            val seenHub = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+            val sem = Semaphore(4)
+            coroutineScope {
+                targets.map { (rawUrl, label) ->
+                    async(Dispatchers.IO) {
+                        sem.withPermit {
+                            if (season > 0 && episode > 0 && isSeasonPackLabel(label)) return@withPermit
+                            val resolvedUrl = if (rawUrl.contains("greenmotors.", true)) {
+                                decodeGreenMotors(rawUrl, "$liveBase/") ?: return@withPermit
+                            } else {
+                                rawUrl
+                            }
+                            when {
+                                resolvedUrl.contains("hubdrive.", true) -> {
+                                    val hdHtml = httpGet(resolvedUrl, rawUrl) ?: return@withPermit
+                                    val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\s<>]+""").find(hdHtml)?.value ?: return@withPermit
+                                    if (seenHub.add(hcUrl)) {
+                                        resolveHubCloudDirect(hcUrl, label, "4KHDHub.lol", onStream, referer = resolvedUrl)
+                                    }
+                                }
+                                resolvedUrl.contains("hubcloud.", true) || resolvedUrl.contains("vcloud.", true) -> {
+                                    if (seenHub.add(resolvedUrl)) {
+                                        resolveHubCloudDirect(resolvedUrl, label, "4KHDHub.lol", onStream, referer = rawUrl)
+                                    }
+                                }
+                                resolvedUrl.contains("pixeldrain.", true) -> {
+                                    emitPixelDrainDirect(resolvedUrl, label, "4KHDHub.lol", onStream)
+                                }
+                            }
                         }
                     }
-                    resolvedUrl.contains("hubcloud.", true) || resolvedUrl.contains("vcloud.", true) -> {
-                        if (seenHub.add(resolvedUrl)) {
-                            resolveHubCloudDirect(resolvedUrl, label, "4KHDHub.one", onStream)
-                        }
-                    }
-                    resolvedUrl.contains("pixeldrain.", true) -> {
-                        emitPixelDrainDirect(resolvedUrl, label, "4KHDHub.one", onStream)
-                    }
-                }
+                }.awaitAll()
             }
         }
     }
@@ -539,7 +550,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
         return HDHUB4U_FALLBACK_MIRROR
     }
 
-    private fun scrapeHdHub4u(
+    private suspend fun scrapeHdHub4u(
         title: String,
         year: Int?,
         season: Int,
@@ -598,7 +609,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
             .take(3)
 
         val cloudRegex = Regex(
-            """https?://(?:hubcloud\.[^"'\s<>]+|vcloud\.[^"'\s<>]+|hubdrive\.[^"'\s<>]+|greenmotors\.[^"'\s<>]+|new\d*\.gdflix\.[^"'\s<>]+|gdflix\.[^"'\s<>]+|pixeldrain\.[^"'\s<>]+|fastdl\.[^"'\s<>]+|dl\.fastdlserver\.[^"'\s<>]+)[^"'\s<>]*""",
+            """https?://(?:hubcloud\.[^"'\s<>]+|vcloud\.[^"'\s<>]+|hubdrive\.[^"'\s<>]+|hubcdn\.[^"'\s<>]+|greenmotors\.[^"'\s<>]+|new\d*\.gdflix\.[^"'\s<>]+|gdflix\.[^"'\s<>]+|pixeldrain\.[^"'\s<>]+|fastdl\.[^"'\s<>]+|dl\.fastdlserver\.[^"'\s<>]+)[^"'\s<>]*""",
             RegexOption.IGNORE_CASE
         )
 
@@ -624,31 +635,43 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 .take(12)
                 .toList()
 
-            val seenHub = HashSet<String>()
-            for (rawTarget in targets) {
-                val resolvedTarget = if (rawTarget.contains("greenmotors.", true)) {
-                    decodeGreenMotors(rawTarget, detailUrl) ?: continue
-                } else {
-                    rawTarget
-                }
-                when {
-                    resolvedTarget.contains("hubdrive.", true) -> {
-                        val hdHtml = httpGet(resolvedTarget, detailUrl) ?: continue
-                        val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\s<>]+""").find(hdHtml)?.value ?: continue
-                        if (seenHub.add(hcUrl)) {
-                            resolveHubCloudDirect(hcUrl, detailTitle, "HDHub4u.md", onStream)
+            val seenHub = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+            val sem = Semaphore(4)
+            coroutineScope {
+                targets.map { rawTarget ->
+                    async(Dispatchers.IO) {
+                        sem.withPermit {
+                            val resolvedTarget = if (rawTarget.contains("greenmotors.", true)) {
+                                decodeGreenMotors(rawTarget, detailUrl) ?: return@withPermit
+                            } else {
+                                rawTarget
+                            }
+                            when {
+                                resolvedTarget.contains("hubdrive.", true) -> {
+                                    val hdHtml = httpGet(resolvedTarget, detailUrl) ?: return@withPermit
+                                    val hcUrl = Regex("""https?://hubcloud\.[a-z]+/drive/[^"'\s<>]+""").find(hdHtml)?.value ?: return@withPermit
+                                    if (seenHub.add(hcUrl)) {
+                                        resolveHubCloudDirect(hcUrl, detailTitle, "HDHub4u.md", onStream, referer = resolvedTarget)
+                                    }
+                                }
+                                resolvedTarget.contains("hubcdn.", true) -> {
+                                    if (seenHub.add(resolvedTarget)) {
+                                        resolveHubCdnWiki(resolvedTarget, detailUrl, detailTitle, "HDHub4u.md", onStream)
+                                    }
+                                }
+                                resolvedTarget.contains("hubcloud.", true) || resolvedTarget.contains("vcloud.", true) -> {
+                                    if (seenHub.add(resolvedTarget)) {
+                                        resolveHubCloudDirect(resolvedTarget, detailTitle, "HDHub4u.md", onStream, referer = detailUrl)
+                                    }
+                                }
+                                resolvedTarget.contains("pixeldrain.", true) ->
+                                    emitPixelDrainDirect(resolvedTarget, detailTitle, "HDHub4u.md", onStream)
+                                resolvedTarget.contains("gdflix.", true) || resolvedTarget.contains("fastdl", true) ->
+                                    resolveGdFlixOrFastDl(resolvedTarget, detailUrl, detailTitle, "HDHub4u.md", onStream)
+                            }
                         }
                     }
-                    resolvedTarget.contains("hubcloud.", true) || resolvedTarget.contains("vcloud.", true) -> {
-                        if (seenHub.add(resolvedTarget)) {
-                            resolveHubCloudDirect(resolvedTarget, detailTitle, "HDHub4u.md", onStream)
-                        }
-                    }
-                    resolvedTarget.contains("pixeldrain.", true) ->
-                        emitPixelDrainDirect(resolvedTarget, detailTitle, "HDHub4u.md", onStream)
-                    resolvedTarget.contains("gdflix.", true) || resolvedTarget.contains("fastdl", true) ->
-                        resolveGdFlixOrFastDl(resolvedTarget, detailUrl, detailTitle, "HDHub4u.md", onStream)
-                }
+                }.awaitAll()
             }
         }
     }
@@ -1620,13 +1643,53 @@ class BuiltInPlaybackScrapers @Inject constructor(
     // SHARED DIRECT CLOUD RESOLVERS (HubCloud, GDFlix, FastDL, PixelDrain, Generic)
     // =========================================================================
 
-    private fun resolveHubCloudDirect(
-        hubCloudUrl: String,
+    private fun resolveHubCdnWiki(
+        wikiUrl: String,
+        referer: String,
         fileLabel: String,
         siteTag: String,
         onStream: (StreamSource) -> Unit
     ) {
-        val hcHtml = httpGet(hubCloudUrl, "https://greenmotors.cc/") ?: return
+        val html = httpGet(wikiUrl, referer) ?: return
+        val reurl = Regex("reurl\\s*=\\s*\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1) ?: return
+        val rParam = Regex("""[?&]r=([^&]+)""").find(reurl)?.groupValues?.getOrNull(1) ?: return
+        val decoded = runCatching {
+            String(Base64.decode(URLDecoder.decode(rParam, StandardCharsets.UTF_8.name()), Base64.DEFAULT), Charsets.UTF_8)
+        }.getOrNull() ?: return
+        val directTarget = Regex("""[?&]link=(https?://[^&]+)""").find(decoded)?.groupValues?.getOrNull(1)
+            ?.let { runCatching { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) }.getOrDefault(it) }
+            ?: decoded.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: return
+        val safeTarget = encodeUnsafeUrlChars(directTarget)
+        val probe = probePlayableWithMeta(safeTarget, wikiUrl) ?: return
+        val quality = inferQualityLabel(fileLabel)
+        onStream(
+            StreamSource(
+                id = "builtin_${siteTag.lowercase()}_hcdn_${safeTarget.hashCode()}",
+                providerId = BuiltInMetadataClient.PROVIDER_ID,
+                providerName = BuiltInMetadataClient.PROVIDER_NAME,
+                extractorName = "$siteTag • HubCDN",
+                url = safeTarget,
+                qualityLabel = quality,
+                qualityScore = inferQualityScore(quality) + 210,
+                format = if ("matroska" in probe.contentType) StreamFormat.OTHER else StreamFormat.MP4,
+                referer = probe.headers["Referer"],
+                headers = probe.headers + ("User-Agent" to MOBILE_CHROME_UA),
+                releaseTitle = fileLabel,
+                languageTag = inferLanguageTag(fileLabel),
+                isConfirmed = true
+            )
+        )
+    }
+
+    private fun resolveHubCloudDirect(
+        hubCloudUrl: String,
+        fileLabel: String,
+        siteTag: String,
+        onStream: (StreamSource) -> Unit,
+        referer: String = "https://greenmotors.club/"
+    ) {
+        val hcHtml = httpGet(hubCloudUrl, referer) ?: return
         val phpUrl = (Regex("href=\"(https://[^\"']*hubcloud\\.php[^\"]+)\"").find(hcHtml)?.groupValues?.get(1)
             ?: Regex("var\\s+url\\s*=\\s*['\"](https?://[^'\"]+)['\"]").find(hcHtml)?.groupValues?.get(1))
             ?.replace("&amp;", "&")
@@ -1639,7 +1702,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
         val langTag = inferLanguageTag(fileLabel)
 
         for (anchor in doc.select("a[href]")) {
-            val rawHref = anchor.attr("href").trim().replace("&amp;", "&").replace(" ", "%20")
+            val rawHref = encodeUnsafeUrlChars(anchor.attr("href").trim().replace("&amp;", "&"))
             if (!rawHref.startsWith("http")) continue
             val anchorText = anchor.text().trim()
             val textLower = anchorText.lowercase(Locale.US)
@@ -1654,8 +1717,8 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 if (lbl.contains("MB", true)) num / 1024.0 else num
             } ?: 0.0
 
-            // Allow up to 30 GB (so valid 4K WEB-DL streams aren't dropped), still ranking smaller files highest
-            if (sizeGb > 30.0) continue
+            // Allow up to 80 GB so valid 4K Remux/HDR streams are never dropped; still rank 0.15-3.5 GB highest!
+            if (sizeGb > 80.0) continue
             if (isSeasonPackLabel(fileLabel) && sizeGb > 8.0) continue
 
             val sizeSuffix = if (!sizeLabel.isNullOrBlank()) " • $sizeLabel" else ""
@@ -1810,13 +1873,14 @@ class BuiltInPlaybackScrapers @Inject constructor(
         }
 
         for (hdrs in candidates) {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", MOBILE_CHROME_UA)
-                .header("Range", "bytes=0-15")
-                .apply { hdrs.forEach { (k, v) -> header(k, v) } }
-                .build()
+            val safeUrl = encodeUnsafeUrlChars(url)
             val meta = runCatching {
+                val req = Request.Builder()
+                    .url(safeUrl)
+                    .header("User-Agent", MOBILE_CHROME_UA)
+                    .header("Range", "bytes=0-15")
+                    .apply { hdrs.forEach { (k, v) -> header(k, v) } }
+                    .build()
                 fastProbeClient.newCall(req).execute().use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use null
                     val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
@@ -2110,19 +2174,27 @@ class BuiltInPlaybackScrapers @Inject constructor(
         return httpGetWithHeaders(url, headers)
     }
 
-    private fun httpGetWithHeaders(url: String, headers: Map<String, String>): String? {
+    private fun encodeUnsafeUrlChars(raw: String): String = raw
+        .replace(" ", "%20")
+        .replace("[", "%5B")
+        .replace("]", "%5D")
+        .replace("{", "%7B")
+        .replace("}", "%7D")
+        .replace("|", "%7C")
+        .replace("^", "%5E")
+        .replace("`", "%60")
+
+    private fun httpGetWithHeaders(url: String, headers: Map<String, String>): String? = runCatching {
         val builder = Request.Builder()
-            .url(url)
+            .url(encodeUnsafeUrlChars(url))
             .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9")
         headers.forEach { (k, v) -> builder.header(k, v) }
-        return runCatching {
-            okHttpClient.newCall(builder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                resp.body?.string()
-            }
-        }.getOrNull()
-    }
+        okHttpClient.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            resp.body?.string()
+        }
+    }.getOrNull()
 
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 }

@@ -74,6 +74,7 @@ import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.core.preferences.KizakuExtrasStore
 import com.kestrel.core.transfer.QrExtensionTransferServer
 import com.kestrel.app.telegram.TelegramAccountScreen
+import com.kestrel.app.telegram.TelegramVideoItem
 import com.kestrel.data.integrations.DiscordNowPlaying
 import com.kestrel.data.integrations.KizakuIntegrationsClient
 import com.kestrel.data.telegram.TelegramBotMovieSearch
@@ -90,7 +91,11 @@ private fun openLink(context: Context, url: String) {
 }
 
 @Composable
-fun KizakuLabsScreen(onBack: () -> Unit, onPlayReady: () -> Unit) {
+fun KizakuLabsScreen(
+    onBack: () -> Unit,
+    onPlayReady: () -> Unit,
+    onPlayTelegramVideo: (TelegramVideoItem) -> Unit = {}
+) {
     val colors = KestrelTheme.colors
     var tab by remember { mutableIntStateOf(0) }
     val client = remember { OkHttpClient() }
@@ -186,7 +191,7 @@ fun KizakuLabsScreen(onBack: () -> Unit, onPlayReady: () -> Unit) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 0 -> WweWrestlingStudioRoute(onBack = onBack, onPlayReady = onPlayReady)
-                1 -> TelegramAccountTabWrapper(client)
+                1 -> TelegramAccountTabWrapper(client, onPlayTelegramVideo)
                 2 -> DebridTab(client)
                 3 -> TransferTab()
                 4 -> MiruTimeTab(client)
@@ -234,7 +239,10 @@ private fun StyledField(value: String, label: String, secret: Boolean = false, o
 }
 
 @Composable
-private fun TelegramAccountTabWrapper(client: OkHttpClient) {
+private fun TelegramAccountTabWrapper(
+    client: OkHttpClient,
+    onPlayTelegramVideo: (TelegramVideoItem) -> Unit
+) {
     val colors = KestrelTheme.colors
     var mode by remember { mutableIntStateOf(0) } // 0=My Account (TDLib), 1=Bot Search
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -258,7 +266,15 @@ private fun TelegramAccountTabWrapper(client: OkHttpClient) {
             }
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (mode == 0) TelegramAccountScreen() else TelegramTab(client)
+            if (mode == 0) {
+                TelegramAccountScreen(
+                    onPlayVideo = onPlayTelegramVideo,
+                    onExit = null,
+                    showTopHeader = false
+                )
+            } else {
+                TelegramTab(client)
+            }
         }
     }
 }

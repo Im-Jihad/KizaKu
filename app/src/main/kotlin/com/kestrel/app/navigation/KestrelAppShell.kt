@@ -12,7 +12,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kestrel.app.KestrelApplication
+import com.kestrel.app.telegram.TdLibTelegramManager
+import com.kestrel.app.telegram.TelegramAccountScreen
+import com.kestrel.app.telegram.TelegramLoginCard
+import com.kestrel.app.telegram.TelegramVideoItem
 import com.kestrel.core.preferences.KizakuModulesStore
+import com.kestrel.domain.model.Episode
+import com.kestrel.domain.model.MediaDetails
+import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.ResolvedLinks
+import com.kestrel.domain.model.StreamFormat
+import com.kestrel.domain.model.StreamSource
+import com.kestrel.domain.playback.PlaybackSession
 import com.kestrel.feature.music.tube.KizakuTubeScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -824,10 +837,27 @@ fun KestrelAppShell(
                     )
                 }
 
+                composable("telegram_hub") {
+                    TelegramAccountScreen(
+                        onPlayVideo = { video ->
+                            playTelegramVideoInKizakuPlayer(shellContext, video) {
+                                navController.navigate("player")
+                            }
+                        },
+                        onExit = { navController.popBackStack() },
+                        showTopHeader = true
+                    )
+                }
+
                 composable("kizaku_labs") {
                     KizakuLabsScreen(
                         onBack = { navController.popBackStack() },
-                        onPlayReady = { navController.navigate("player") }
+                        onPlayReady = { navController.navigate("player") },
+                        onPlayTelegramVideo = { video ->
+                            playTelegramVideoInKizakuPlayer(shellContext, video) {
+                                navController.navigate("player")
+                            }
+                        }
                     )
                 }
 
@@ -890,7 +920,16 @@ fun KestrelAppShell(
                 },
                 LocalKizakuStudioLauncher provides KizakuStudioLauncher(
                     openStudio = { navController.navigate("kizaku_studio") },
-                    openWrestling = { navController.navigate("wwe_studio") }
+                    openWrestling = { navController.navigate("wwe_studio") },
+                    openTelegram = { navController.navigate("telegram_hub") },
+                    telegramLoginContent = { onOpenFullHub ->
+                        LaunchedEffect(Unit) { TdLibTelegramManager.initialize(shellContext) }
+                        val tgState by TdLibTelegramManager.state.collectAsStateWithLifecycle()
+                        TelegramLoginCard(
+                            state = tgState,
+                            onOpenFullHub = onOpenFullHub
+                        )
+                    }
                 )
             ) {
                 navHostBase()
@@ -1186,4 +1225,63 @@ fun KestrelAppShell(
             )
         }
     }
+}
+
+private fun playTelegramVideoInKizakuPlayer(
+    context: android.content.Context,
+    video: TelegramVideoItem,
+    navigateToPlayer: () -> Unit
+) {
+    val streamUrl = TdLibTelegramManager.buildStreamUrl(video)
+    val format = when {
+        video.mimeType.contains("mpegurl", true) || video.fileName.endsWith(".m3u8", true) -> StreamFormat.HLS
+        video.fileName.endsWith(".mkv", true) || video.fileName.endsWith(".webm", true) -> StreamFormat.OTHER
+        else -> StreamFormat.MP4
+    }
+    val source = StreamSource(
+        id = "tg_${video.chatId}_${video.messageId}",
+        providerId = "telegram_tdlib",
+        providerName = "Telegram",
+        extractorName = "Telegram TDLib • ${video.qualityBadge}",
+        url = streamUrl,
+        qualityLabel = video.qualityBadge,
+        qualityScore = when (video.qualityBadge) {
+            "4K" -> 2160
+            "1080p" -> 1080
+            "720p" -> 720
+            "480p" -> 480
+            else -> 360
+        },
+        format = format,
+        releaseTitle = video.title,
+        isConfirmed = true
+    )
+    val details = MediaDetails(
+        id = "tg_${video.chatId}_${video.messageId}",
+        providerId = "telegram_tdlib",
+        providerName = "Telegram",
+        title = video.title,
+        url = streamUrl,
+        type = MediaType.MOVIE,
+        plot = video.caption.takeIf { it.isNotBlank() },
+        durationMinutes = (video.durationSec / 60).takeIf { it > 0 }
+    )
+    val episode = Episode(
+        id = "tg_ep_${video.messageId}",
+        name = video.title,
+        season = 1,
+        episodeNumber = 1,
+        dataUrl = streamUrl,
+        runtimeMinutes = (video.durationSec / 60).takeIf { it > 0 }
+    )
+    val app = context.applicationContext as? KestrelApplication ?: return
+    app.playbackSessionManager.get().startSession(
+        PlaybackSession(
+            details = details,
+            selectedEpisode = episode,
+            selectedSource = source,
+            links = ResolvedLinks(streams = listOf(source))
+        )
+    )
+    navigateToPlayer()
 }

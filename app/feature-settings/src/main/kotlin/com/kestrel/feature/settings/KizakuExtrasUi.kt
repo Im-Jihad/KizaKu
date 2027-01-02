@@ -140,47 +140,28 @@ fun KizakuExtrasStudioPage(
     onBack: () -> Unit,
     onOpenWrestling: () -> Unit = {},
     viewModel: KizakuExtrasHubViewModel = hiltViewModel()
-) = RepoThemeScopeHost { headerTextColor, headerSubtextColor ->
-    val navClearance = kestrelNavClearance()
+) {
+    val debridManager = remember(viewModel.okHttpClient) { DebridManager(viewModel.okHttpClient) }
+    val telegramBotSearch = remember(viewModel.okHttpClient) {
+        com.kestrel.data.telegram.TelegramBotMovieSearch(viewModel.okHttpClient)
+    }
+    val integrationsClient = remember(viewModel.okHttpClient) {
+        KizakuIntegrationsClient(viewModel.okHttpClient)
+    }
     var showQrTransfer by remember { mutableStateOf(false) }
     var showMiruBrowser by remember { mutableStateOf(false) }
     var showHealthGuard by remember { mutableStateOf(false) }
 
-    WithoutPlatformOverscroll {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            flingBehavior = rememberKestrelFling(),
-            contentPadding = PaddingValues(
-                start = if (isTv) 32.dp else 16.dp,
-                end = if (isTv) 32.dp else 16.dp,
-                bottom = navClearance + 28.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item(key = "extras_header") {
-                KestrelSubPageHeader(
-                    title = "KizaKu Studio & Cloud",
-                    subtitle = "Debrid, Telegram Hub, Jellyfin 12, Discord RPC, QR Transfer & MiruTime",
-                    headerTextColor = headerTextColor,
-                    headerSubtextColor = headerSubtextColor,
-                    onBack = onBack
-                )
-            }
-
-            item(key = "extras_launchers") {
-                KizakuToolLauncherRow(
-                    onOpenWrestling = onOpenWrestling,
-                    onOpenQrTransfer = { showQrTransfer = true },
-                    onOpenMiruTime = { showMiruBrowser = true },
-                    onOpenProviderHealth = { showHealthGuard = true }
-                )
-            }
-
-            item(key = "extras_cards") {
-                KizakuExtrasAccountCards(okHttpClient = viewModel.okHttpClient)
-            }
-        }
-    }
+    KizakuCloudStudioRedesign(
+        debridManager = debridManager,
+        telegramBotSearch = telegramBotSearch,
+        integrationsClient = integrationsClient,
+        onOpenKizakuCloud = onOpenWrestling,
+        onOpenQrTransfer = { showQrTransfer = true },
+        onOpenMiruTime = { showMiruBrowser = true },
+        onOpenHealthGuard = { showHealthGuard = true },
+        onBack = onBack
+    )
 
     if (showQrTransfer) {
         QrExtensionTransferDialog(

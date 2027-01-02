@@ -81,9 +81,9 @@ fun AiCuratorPage(
     val context = LocalContext.current
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
-    val style = rememberAuraResolvedStyle()
-    val accent = style.settings.colorSwatch.primaryColor()
-    val onAccent = style.settings.colorSwatch.onPrimaryColor()
+    // Theme-reactive accent everywhere (replaces hardcoded orange!)
+    val accent = colors.accent
+    val onAccent = colors.onAccent
     val navClearance = kestrelNavClearance()
 
     var showApiSetup by remember { mutableStateOf(false) }
@@ -118,6 +118,7 @@ fun AiCuratorPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(colors.canvas)
             .imePadding()
             .padding(horizontal = if (isTv) 32.dp else 16.dp)
             .padding(bottom = navClearance + 12.dp),
@@ -178,17 +179,29 @@ fun AiCuratorPage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp, elevated = true)
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(colors.surfaceLow)
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
-                                Text("Connect an AI API in 30 Seconds", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(accent.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                                }
+                                Column {
+                                    Text("Connect an AI API in 30 Seconds", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+                                    Text("Free Gemini & Groq keys supported", fontSize = 11.5.sp, color = colors.textSecondary)
+                                }
                             }
                             Text(
                                 "Google Gemini & Groq offer generous FREE API keys. Tap a link below, create a key, then paste it into AI API Settings.",
@@ -203,12 +216,14 @@ fun AiCuratorPage(
                                 KestrelGlassPillButton(
                                     label = "Free Gemini Key",
                                     icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    accentTint = accent,
                                     onClick = { openExternalUrl(context, "https://aistudio.google.com/apikey") },
                                     modifier = Modifier.weight(1f)
                                 )
                                 KestrelGlassPillButton(
                                     label = "Free Groq Key",
                                     icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    accentTint = accent,
                                     onClick = { openExternalUrl(context, "https://console.groq.com/keys") },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -259,12 +274,13 @@ fun AiCuratorPage(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .kestrelSettingsGlass(tokens = liquid, cornerRadius = 20.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(colors.surfaceLow)
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(22.dp))
                                 .padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("Ask Kestrel AI anything", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                            Text("Ask KizaKu AI anything", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
                             Text(
                                 "Ask for trending anime, hidden-gem movies, light novels similar to your favorites, or tap 'For You' to get proactive personalized picks.",
                                 fontSize = 12.5.sp,
@@ -356,13 +372,14 @@ fun AiCuratorPage(
             }
         }
 
-        // Docked Bottom Glass Composer Bar
+        // Docked Bottom Clean Theme-Reactive Pill Composer Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CircleShape)
-                .kestrelSettingsGlass(tokens = liquid, cornerRadius = 28.dp, elevated = true)
-                .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                .background(colors.surfaceLow)
+                .border(1.dp, colors.borderSubtle, CircleShape)
+                .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -436,9 +453,9 @@ private fun AiApiConfigurationScreen(
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
-    val style = rememberAuraResolvedStyle()
-    val accent = style.settings.colorSwatch.primaryColor()
-    val onAccent = style.settings.colorSwatch.onPrimaryColor()
+    // Theme-reactive accent everywhere (replaces hardcoded orange!)
+    val accent = colors.accent
+    val onAccent = colors.onAccent
     val navClearance = kestrelNavClearance()
     var selectedProvider by remember { mutableStateOf(prefs.activeProvider) }
     val current = prefs.providers.firstOrNull { it.provider == selectedProvider }

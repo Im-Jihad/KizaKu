@@ -88,9 +88,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import com.kestrel.core.designsystem.KestrelImageLoading
@@ -1211,75 +1215,101 @@ private fun AnisuHeroCarouselBanner(
         modifier = Modifier
             .fillMaxWidth()
             .height(scaledHeroHeightDp)
+            .clipToBounds()
     ) {
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            val media = items.getOrNull(page) ?: return@HorizontalPager
-            val slideDetails = heroDetails[heroKey(media)]
-            val imageModel = slideDetails?.backdropUrl?.takeIf { it.isNotBlank() }
-                ?: media.backdropUrl?.takeIf { it.isNotBlank() }
-                ?: media.posterUrl
-            val heroRequest = rememberKestrelImageRequest(
-                url = imageModel,
-                headers = media.posterHeaders,
-                width = 1080,
-                height = 1440
-            )
-            // Swipe-linked parallax zoom & smooth fade matching reference hero video
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-            val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
-            AsyncImage(
-                model = heroRequest,
-                contentDescription = media.title,
-                contentScale = ContentScale.Crop,
+        // Offscreen DstIn alpha mask makes the hero poster dissolve seamlessly into whatever
+        // backdrop sits underneath (dynamic poster tint, ambient circles, OLED black, wallpaper, or light theme)
+        // with ZERO color mismatch or hard horizontal seam.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White,
+                                0.50f to Color.White,
+                                0.72f to Color.White.copy(alpha = 0.68f),
+                                0.86f to Color.White.copy(alpha = 0.24f),
+                                0.96f to Color.White.copy(alpha = 0.04f),
+                                1.0f to Color.Transparent
+                            )
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                pageSpacing = 0.dp,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val scale = lerp(1.06f, 1.0f, absOffset)
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = pageOffset * size.width * 0.16f
-                        alpha = lerp(1f, 0.55f, absOffset)
-                    }
-            )
+                    .clipToBounds()
+            ) { page ->
+                val media = items.getOrNull(page) ?: return@HorizontalPager
+                val slideDetails = heroDetails[heroKey(media)]
+                val imageModel = slideDetails?.backdropUrl?.takeIf { it.isNotBlank() }
+                    ?: media.backdropUrl?.takeIf { it.isNotBlank() }
+                    ?: media.posterUrl
+                val heroRequest = rememberKestrelImageRequest(
+                    url = imageModel,
+                    headers = media.posterHeaders,
+                    width = 1080,
+                    height = 1440
+                )
+                // Clipped inside its own page Box so adjacent posters NEVER bleed across page edges!
+                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                ) {
+                    AsyncImage(
+                        model = heroRequest,
+                        contentDescription = media.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val scale = lerp(1.05f, 1.0f, absOffset)
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = pageOffset * size.width * 0.12f
+                                alpha = lerp(1f, 0.72f, absOffset)
+                            }
+                    )
+                }
+            }
         }
 
-        // Seamless bottom fade melting directly into the exact background color (zero seam/line)
-        val baseCanvas = when {
-            KestrelTheme.colors.isLightTheme -> KestrelTheme.colors.canvas
-            settings.amoledBlack -> Color.Black
-            else -> Color(0xFF0A0C0F)
-        }
+        // Subtle scrims for top status icons and white text readability (transparent bottom = zero seam!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
-                    val tint = dynamicTintColor.value
-                    val isDynamic = dynamicBackgroundEnabled && tint != Color.Transparent
-                    val bottomCanvas = if (isDynamic) {
-                        Color(
-                            red = (baseCanvas.red * 0.42f + tint.red * 0.58f).coerceIn(0f, 1f),
-                            green = (baseCanvas.green * 0.42f + tint.green * 0.58f).coerceIn(0f, 1f),
-                            blue = (baseCanvas.blue * 0.42f + tint.blue * 0.58f).coerceIn(0f, 1f),
-                            alpha = 1f
-                        )
-                    } else {
-                        baseCanvas
-                    }
-                    val brush = Brush.verticalGradient(
+                    val topScrim = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.36f),
-                            0.22f to Color.Transparent,
-                            0.52f to bottomCanvas.copy(alpha = 0.24f),
-                            0.74f to bottomCanvas.copy(alpha = 0.72f),
-                            0.90f to bottomCanvas.copy(alpha = 0.96f),
-                            1.0f to bottomCanvas
+                            0.0f to Color.Black.copy(alpha = 0.42f),
+                            0.20f to Color.Transparent
                         )
                     )
-                    onDrawBehind { drawRect(brush) }
+                    val midReadability = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.42f to Color.Transparent,
+                            0.68f to Color.Black.copy(alpha = 0.34f),
+                            0.88f to Color.Black.copy(alpha = 0.12f),
+                            1.0f to Color.Transparent
+                        )
+                    )
+                    onDrawBehind {
+                        drawRect(topScrim)
+                        drawRect(midReadability)
+                    }
                 }
         )
 

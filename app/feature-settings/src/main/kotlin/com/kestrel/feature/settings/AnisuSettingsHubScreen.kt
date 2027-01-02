@@ -50,6 +50,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1198,8 +1199,15 @@ private fun SettingsRootContent(
                         icon = Icons.Outlined.Download,
                         iconTint = ModernSettingsPalette.Blue,
                         title = "Debrid & KizaKu Cloud",
-                        showDivider = false,
+                        showDivider = true,
                         onClick = studio.openStudio
+                    )
+                    ModernSettingsRow(
+                        icon = Icons.AutoMirrored.Outlined.Send,
+                        iconTint = ModernSettingsPalette.Blue,
+                        title = "Telegram Hub",
+                        showDivider = false,
+                        onClick = studio.openTelegram
                     )
                 }
             }

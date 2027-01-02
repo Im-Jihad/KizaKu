@@ -85,11 +85,15 @@ val LocalLiquidGlassUi = staticCompositionLocalOf { LiquidGlassUiConfig.Disabled
 @Stable
 class GlassBackdrop internal constructor(
     val layer: GraphicsLayer,
-    val blurred: GraphicsLayer?
+    val blurred: GraphicsLayer?,
+    val dockBlurred: GraphicsLayer? = null
 ) {
     var origin by mutableStateOf(Offset.Zero)
     var appliedBlurPx by mutableFloatStateOf(-1f)
     internal var captureTopOffsetPx: Float = 0f
+    internal var dockStripTopPx by mutableFloatStateOf(0f)
+    internal var dockStripHeightPx by mutableFloatStateOf(0f)
+    internal var dockBlurReady by mutableStateOf(false)
     internal var lastPreW: Int = -1
     internal var lastPreH: Int = -1
     internal var lastPreBlurPx: Float = -1f
@@ -101,7 +105,12 @@ val LocalGlassBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 fun rememberGlassBackdrop(preBlurred: Boolean = false): GlassBackdrop {
     val raw = rememberGraphicsLayer()
     val blurred = if (preBlurred) rememberGraphicsLayer() else null
-    return remember(raw, blurred) { GlassBackdrop(raw, blurred) }
+    val dockBlurred = if (!preBlurred && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        rememberGraphicsLayer()
+    } else {
+        null
+    }
+    return remember(raw, blurred, dockBlurred) { GlassBackdrop(raw, blurred, dockBlurred) }
 }
 
 private val GlassSaturationFilter: ColorFilter =
@@ -160,14 +169,29 @@ fun Modifier.glassBackdropSource(
                 }
                 drawLayer(backdrop.layer)
             } else if (bottomStripDp > 0.dp) {
-                // Record the screen content ONCE into the GraphicsLayer and draw that layer directly.
-                // Previously, this called drawContent() TWICE per frame — re-walking the entire
-                // Compose display list on every scroll/tap frame and doubling frame time!
+                // Record the screen content ONCE into the GraphicsLayer, draw it to screen,
+                // then blur ONLY the small bottom strip behind the floating dock into dockBlurred
+                // so the dock can sample a pre-blurred RenderNode with zero nested cross-layer reads.
                 backdrop.captureTopOffsetPx = 0f
                 backdrop.layer.record(this, layoutDirection, IntSize(w, h)) {
                     this@drawWithContent.drawContent()
                 }
                 drawLayer(backdrop.layer)
+                val dockLayer = backdrop.dockBlurred
+                if (dockLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val stripH = (bottomStripDp.toPx() * 1.45f).roundToInt().coerceIn(1, h)
+                    val stripTop = (h - stripH).coerceAtLeast(0)
+                    val dockBlurPx = (24f * density).coerceIn(28f, 68f)
+                    dockLayer.applyBlur(dockBlurPx, GlassSaturationFilter)
+                    dockLayer.record(this, layoutDirection, IntSize(w, stripH)) {
+                        translate(left = 0f, top = -stripTop.toFloat()) {
+                            drawLayer(backdrop.layer)
+                        }
+                    }
+                    backdrop.dockStripTopPx = stripTop.toFloat()
+                    backdrop.dockStripHeightPx = stripH.toFloat()
+                    if (!backdrop.dockBlurReady) backdrop.dockBlurReady = true
+                }
             } else {
                 backdrop.captureTopOffsetPx = 0f
                 backdrop.layer.record(this, layoutDirection, IntSize(w, h)) {
