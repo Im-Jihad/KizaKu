@@ -21,11 +21,15 @@ One app. Every ecosystem.
 
 <table>
 <tr>
-<td><img src="assets/screen-1.jpg" alt="Ad-free and open source" width="100%"></td>
-<td><img src="assets/screen-2.jpg" alt="Movies, anime and more" width="100%"></td>
-<td><img src="assets/screen-3.jpg" alt="TV and phone support" width="100%"></td>
-<td><img src="assets/screen-4.jpg" alt="Music and manga" width="100%"></td>
-<td><img src="assets/screen-5.jpg" alt="IPTV and stream sources" width="100%"></td>
+<td width="50%"><img src="assets/screen-1.jpg" alt="Ad-free and open source" width="100%"></td>
+<td width="50%"><img src="assets/screen-2.jpg" alt="Movies, anime and more" width="100%"></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screen-3.jpg" alt="TV and phone support" width="100%"></td>
+<td width="50%"><img src="assets/screen-4.jpg" alt="Music and manga" width="100%"></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="assets/screen-5.jpg" alt="IPTV and stream sources" width="50%"></td>
 </tr>
 </table>
 
@@ -44,10 +48,6 @@ Need help, found a bug or want to request a feature? Join the KizaKu Telegram gr
 1. Note your phone model and Android version.
 2. Write what you did and what went wrong, and add a screenshot.
 3. Send it in the Telegram group or open an issue.
-
-### Player
-
-<img src="assets/player-ui.png" alt="KizaKu player" width="100%">
 
 ## Installing the app
 
