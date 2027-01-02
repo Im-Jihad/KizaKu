@@ -895,6 +895,14 @@ class SettingsViewModel @Inject constructor(
 
     // ==================== APP APPEARANCE ====================
 
+    fun setHideSystemBars(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateAppAppearanceSettings { current ->
+                current.copy(hideSystemBars = enabled)
+            }
+        }
+    }
+
     fun setAppThemeMode(mode: AppThemeMode) {
         viewModelScope.launch {
             settingsRepository.updateAppAppearanceSettings { current ->

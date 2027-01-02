@@ -73,6 +73,7 @@ import com.kestrel.core.designsystem.kestrelSettingsGlass
 import com.kestrel.core.designsystem.tvFocusable
 import com.kestrel.core.preferences.KizakuExtrasStore
 import com.kestrel.core.transfer.QrExtensionTransferServer
+import com.kestrel.app.telegram.TelegramAccountScreen
 import com.kestrel.data.integrations.DiscordNowPlaying
 import com.kestrel.data.integrations.KizakuIntegrationsClient
 import com.kestrel.data.telegram.TelegramBotMovieSearch
@@ -185,7 +186,7 @@ fun KizakuLabsScreen(onBack: () -> Unit, onPlayReady: () -> Unit) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 0 -> WweWrestlingStudioRoute(onBack = onBack, onPlayReady = onPlayReady)
-                1 -> TelegramTab(client)
+                1 -> TelegramAccountTabWrapper(client)
                 2 -> DebridTab(client)
                 3 -> TransferTab()
                 4 -> MiruTimeTab(client)
@@ -230,6 +231,36 @@ private fun StyledField(value: String, label: String, secret: Boolean = false, o
             unfocusedTextColor = colors.textPrimary
         )
     )
+}
+
+@Composable
+private fun TelegramAccountTabWrapper(client: OkHttpClient) {
+    val colors = KestrelTheme.colors
+    var mode by remember { mutableIntStateOf(0) } // 0=My Account (TDLib), 1=Bot Search
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("My Account (Login)", "Bot Search").forEachIndexed { idx, label ->
+                val selected = mode == idx
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) colors.accent else colors.surfaceLow)
+                        .clickable { mode = idx }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) colors.onAccent else colors.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (mode == 0) TelegramAccountScreen() else TelegramTab(client)
+        }
+    }
 }
 
 @Composable

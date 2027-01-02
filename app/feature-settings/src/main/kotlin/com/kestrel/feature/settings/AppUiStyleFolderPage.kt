@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
 import com.kestrel.core.designsystem.KizakuMintPalette
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.preferences.AppUiStylePrefsStore
@@ -86,7 +87,8 @@ fun AppUiStyleFolderPage(
         modifier = Modifier
             .fillMaxSize()
             .background(canvas)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,

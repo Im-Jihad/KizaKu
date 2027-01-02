@@ -531,7 +531,7 @@ fun AnisuProfileScreen(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (isLight) colors.surfaceHigh else Color(0xFF202026))
-                                    .clickable { showEditProfileDialog = true }
+                                    .clickable(onClick = onOpenIntegrationsConnect)
                                     .padding(vertical = 10.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically

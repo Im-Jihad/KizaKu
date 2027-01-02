@@ -360,7 +360,8 @@ data class AppAppearanceSettings(
     val tvAppFont: TvAppFont = TvAppFont.INTER,
     val tvAppLanguage: TvAppLanguage = TvAppLanguage.SYSTEM,
     val appUiScale: Float = 0.90f,
-    val extensionRepoDesign: ExtensionRepoDesignStyle = ExtensionRepoDesignStyle.CLASSIC
+    val extensionRepoDesign: ExtensionRepoDesignStyle = ExtensionRepoDesignStyle.CLASSIC,
+    val hideSystemBars: Boolean = true
 )
 
 @Serializable

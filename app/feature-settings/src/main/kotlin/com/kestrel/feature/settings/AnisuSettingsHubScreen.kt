@@ -1126,7 +1126,8 @@ private fun SettingsRootContent(
             modifier = Modifier
                 .fillMaxSize()
                 .background(ModernSettingsPalette.Background)
-                .statusBarsPadding(),
+                .statusBarsPadding()
+            .expressiveRubberBandScroll(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             flingBehavior = rememberKestrelFling(1.2f)
@@ -1321,7 +1322,8 @@ private fun ExtensionsHubContent(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
             contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -1485,7 +1487,8 @@ private fun ExtensionsHubContent(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -1597,7 +1600,8 @@ private fun AppearanceMenuContent(
             modifier = Modifier
                 .fillMaxSize()
                 .background(ModernSettingsPalette.Background)
-                .statusBarsPadding(),
+                .statusBarsPadding()
+            .expressiveRubberBandScroll(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -1748,7 +1752,8 @@ private fun ThemeSettingsContent(
     var customEmojiText by remember(settings.customEffectEmoji) { mutableStateOf(settings.customEffectEmoji) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -1991,7 +1996,8 @@ private fun NavBarSettingsContent(
 ) {
     val nav = settings.navBar
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -2155,7 +2161,8 @@ private fun FrostedBlurSettingsContent(
 ) {
     val blur = settings.frostedBlur
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -2237,7 +2244,8 @@ private fun LayoutSettingsContent(
     onOpenUiEditorStudio: () -> Unit
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -2451,7 +2459,8 @@ private fun CustomAppLogoSettingsContent(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -2646,7 +2655,8 @@ private fun SubtitlesSettingsContent(
     )
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -2786,7 +2796,8 @@ private fun PlayerAppearanceContent(
 ) {
     val pa = settings.playerAppearance
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -2856,7 +2867,8 @@ private fun LanguageSettingsContent(
     onSelectAppLanguage: (TvAppLanguage) -> Unit
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -2947,7 +2959,8 @@ private fun HomeLayoutSettingsContent(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -3667,6 +3680,14 @@ private fun PlaybackSettingsContent(
                     onUpdate { it.copy(playback = it.playback.copy(incognitoMode = v)) }
                 }, palette)
                 KizakuMintDivider(palette)
+                KizakuMintSwitchRow(
+                    title = "Hide status & navigation bar",
+                    subtitle = "Hide time, battery, network icons & bottom white gesture line",
+                    checked = settingsState.appAppearance.hideSystemBars,
+                    onCheckedChange = { v -> settingsViewModel.setHideSystemBars(v) },
+                    palette = palette
+                )
+                KizakuMintDivider(palette)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3729,7 +3750,8 @@ private fun ServerSearchSettingsContent(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.canvas)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -3884,7 +3906,8 @@ private fun UpdatesSettingsContent(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -4167,7 +4190,8 @@ private fun SystemDiagnosticsContent(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -4340,7 +4364,8 @@ private fun BackupSettingsContent(
 ) {
     val sys = settings.systemAndBackup
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
         contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -4622,7 +4647,8 @@ private fun AuraStremioAddonsPage(
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+            .expressiveRubberBandScroll(),
             contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

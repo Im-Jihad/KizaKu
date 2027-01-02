@@ -203,3 +203,7 @@
 -dontwarn org.luaj.**
 -dontwarn javax.script.**
 -dontwarn org.apache.bcel.**
+
+# TDLib JNI callbacks (real Telegram user login & streaming)
+-keep class org.drinkless.tdlib.** { *; }
+-dontwarn org.drinkless.tdlib.**

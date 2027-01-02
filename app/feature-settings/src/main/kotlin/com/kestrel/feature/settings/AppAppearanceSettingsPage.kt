@@ -67,6 +67,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kestrel.core.designsystem.AtelierPageStageBackdrop
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.expressiveRubberBandScroll
 import com.kestrel.feature.settings.atelier.PageStageControlsGroup
 import com.kestrel.core.designsystem.computeOnAccent
 import com.kestrel.core.designsystem.kestrelNavClearance
@@ -125,7 +126,8 @@ internal fun AppAppearancePage(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+            .expressiveRubberBandScroll(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = navClearance + 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {

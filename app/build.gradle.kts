@@ -202,6 +202,11 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     implementation(libs.okhttp)
+    implementation(libs.nanohttpd)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
+    // Official TDLib Android client for real Telegram phone/code/2FA login & channel video streaming
+    implementation("com.github.tdlibx:td:1.8.56")
     // Sherpa-ONNX AAR (offline Whisper ASR, Silero VAD, 3D-Speaker diarizer, Piper Hindi VITS TTS)
     implementation(files("libs/sherpa-onnx.aar"))
     implementation(libs.hilt.android)

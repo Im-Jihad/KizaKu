@@ -34,6 +34,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
@@ -189,7 +191,7 @@ class MainActivity : com.hikari.app.MainActivity() {
             }
 
             var onboardingLightBars by remember { mutableStateOf<Boolean?>(null) }
-            LaunchedEffect(themeColors.isLightTheme, onboardingLightBars) {
+            LaunchedEffect(themeColors.isLightTheme, onboardingLightBars, appearance.hideSystemBars) {
                 val useLightBars = onboardingLightBars ?: themeColors.isLightTheme
                 if (useLightBars) {
                     enableEdgeToEdge(
@@ -201,6 +203,14 @@ class MainActivity : com.hikari.app.MainActivity() {
                         statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
                         navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
                     )
+                }
+                val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+                if (appearance.hideSystemBars && onboardingLightBars == null) {
+                    insetsController.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    insetsController.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    insetsController.show(WindowInsetsCompat.Type.systemBars())
                 }
             }
 

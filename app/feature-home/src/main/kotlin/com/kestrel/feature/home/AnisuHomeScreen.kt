@@ -510,7 +510,7 @@ fun AnisuHomeScreen(
                                         onAccent = onAccent,
                                         activeDiscoverType = activeDiscoverType,
                                         onSelectDiscoverType = onSelectDiscoverType,
-                                        onOpenMenu = onOpenMenu,
+                                        onOpenMenu = null,
                                         onOpenProviderPicker = onOpenProviderPicker,
                                         onOpenNotifications = onOpenNotifications,
                                         onActiveHeroChanged = { media, url ->
@@ -557,175 +557,24 @@ fun AnisuHomeScreen(
                                     )
                                 }
 
-                                // Top black glow scrim for crisp header contrast (lowered ~1cm below status bar)
+                                // Top black glow scrim for crisp header contrast (hamburger removed permanently)
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
                                         .fillMaxWidth()
-                                        .height(132.dp)
+                                        .height(110.dp)
                                         .background(
                                             Brush.verticalGradient(
                                                 colorStops = arrayOf(
-                                                    0.0f to Color.Black.copy(alpha = 0.80f),
-                                                    0.45f to Color.Black.copy(alpha = 0.42f),
+                                                    0.0f to Color.Black.copy(alpha = 0.68f),
+                                                    0.50f to Color.Black.copy(alpha = 0.28f),
                                                     1.0f to Color.Transparent
                                                 )
                                             )
                                         )
                                 )
-
-                                if (onOpenMenu != null &&
-                                    effectiveHeaderStyle != PhoneHeaderStyle.SHIOPA_SHOWCASE &&
-                                    effectiveHeaderStyle != PhoneHeaderStyle.ZANGETSU
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .statusBarsPadding()
-                                            .padding(
-                                                top = 26.dp,
-                                                start = 16.dp
-                                            )
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isLightTheme) themeColors.surfaceHigh else Color.Black.copy(alpha = 0.52f))
-                                            .border(1.dp, if (isLightTheme) themeColors.borderSubtle else Color.White.copy(alpha = 0.20f), CircleShape)
-                                            .clickable(onClick = onOpenMenu),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Menu,
-                                            contentDescription = "Open menu",
-                                            tint = if (isLightTheme) themeColors.textPrimary else Color.White,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
                             }
                         }
-
-            item(key = "aura_home_discover_strip", contentType = "discover_strip") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item(key = "type_all") {
-                            val active = activeDiscoverType == null && activeDiscoverGenre == null
-                            HomeFilterPill(
-                                label = "All",
-                                selected = active,
-                                accent = accent,
-                                onAccent = onAccent,
-                                onClick = { onSelectDiscoverType(null) }
-                            )
-                        }
-                        itemsIndexed(HomeDiscoverType.entries, key = { _, t -> "type_${t.name}" }) { _, t ->
-                            val active = activeDiscoverType == t
-                            HomeFilterPill(
-                                label = t.label,
-                                selected = active,
-                                accent = accent,
-                                onAccent = onAccent,
-                                onClick = { onSelectDiscoverType(if (active && activeDiscoverGenre == null) null else t) }
-                            )
-                        }
-                        itemsIndexed(DefaultHomeGenreFilters, key = { _, g -> "genre_${g.id}" }) { _, g ->
-                            val active = activeDiscoverGenre?.id == g.id
-                            HomeFilterPill(
-                                label = g.name,
-                                selected = active,
-                                accent = accent,
-                                onAccent = onAccent,
-                                onClick = { onSelectDiscoverGenre(if (active) null else g) }
-                            )
-                        }
-                    }
-
-                    if (activeDiscoverType == HomeDiscoverType.TV) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isLightTheme) themeColors.surfaceLow else Color(0xFF141720))
-                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                .clickable(onClick = onOpenIptv)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LiveTv,
-                                    contentDescription = "Live TV",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Open Live TV & IPTV Channels",
-                                    color = themeColors.textPrimary,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = accent
-                            )
-                        }
-                    }
-
-                    if (activeDiscoverType != null || activeDiscoverGenre != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            val sourceText = buildString {
-                                append(activeDiscoverType?.label ?: "Discover")
-                                activeDiscoverGenre?.let { append(" · ${it.name}") }
-                                append(" · ")
-                                append(if (tmdbPersonalKeyActive) "Personal TMDB API" else "TMDB")
-                                append(" + Stremio TMDB")
-                                if (activeDiscoverType == HomeDiscoverType.ANIME || activeDiscoverType == HomeDiscoverType.FOR_YOU) {
-                                    append(" + Anime Kitsu")
-                                }
-                            }
-                            Text(
-                                text = sourceText,
-                                color = themeColors.textSecondary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "Reset",
-                                color = accent,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { onSelectDiscoverType(null) }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-            }
 
             if (continueWatching.isNotEmpty() && activeDiscoverType == null && activeDiscoverGenre == null) {
                 item(key = "anisu_continue_watching", contentType = "anisu_continue_watching") {
@@ -963,32 +812,22 @@ fun AnisuHomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left glass pill: Menu + Provider selector
+                    // Left glass pill: Provider selector (hamburger permanently removed)
                     Row(
                         modifier = Modifier
                             .height(42.dp)
                             .clip(CircleShape)
-                            .background(Brush.verticalGradient(listOf(Color(0xC2282B31), Color(0xD414161B))))
+                            .background(Brush.verticalGradient(listOf(Color(0x8816161C), Color(0xA80A0A0E))))
                             .border(
-                                1.dp,
-                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.16f))),
+                                0.85.dp,
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))),
                                 CircleShape
                             )
                             .clickable(onClick = onOpenProviderPicker)
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        if (onOpenMenu != null) {
-                            Icon(
-                                imageVector = Icons.Rounded.Menu,
-                                contentDescription = "Menu",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(19.dp)
-                                    .clickable(onClick = onOpenMenu)
-                            )
-                        }
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
@@ -1389,18 +1228,31 @@ private fun AnisuHeroCarouselBanner(
                 width = 1080,
                 height = 1440
             )
+            // Swipe-linked parallax zoom & smooth fade matching reference hero video
+            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+            val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
             AsyncImage(
                 model = heroRequest,
                 contentDescription = media.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val scale = lerp(1.06f, 1.0f, absOffset)
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = pageOffset * size.width * 0.16f
+                        alpha = lerp(1f, 0.55f, absOffset)
+                    }
             )
         }
 
-        // Deep atmospheric gradient fade blending smoothly into full-screen dynamic poster background
-        val baseCanvas = when { KestrelTheme.colors.isLightTheme -> KestrelTheme.colors.canvas; settings.amoledBlack -> Color.Black; else -> Color(0xFF0A0C0F) }
-        // PERF: the tint animates every frame. Reading it in the draw phase repaints the gradient
-        // without recomposing the whole hero banner.
+        // Seamless bottom fade melting directly into the exact background color (zero seam/line)
+        val baseCanvas = when {
+            KestrelTheme.colors.isLightTheme -> KestrelTheme.colors.canvas
+            settings.amoledBlack -> Color.Black
+            else -> Color(0xFF0A0C0F)
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1419,18 +1271,19 @@ private fun AnisuHeroCarouselBanner(
                     }
                     val brush = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.42f),
-                            0.24f to Color.Transparent,
-                            0.50f to bottomCanvas.copy(alpha = if (isDynamic) 0.30f else 0.36f),
-                            0.78f to bottomCanvas.copy(alpha = if (isDynamic) 0.72f else 0.88f),
-                            1.0f to if (isDynamic) bottomCanvas.copy(alpha = 0.88f) else bottomCanvas
+                            0.0f to Color.Black.copy(alpha = 0.36f),
+                            0.22f to Color.Transparent,
+                            0.52f to bottomCanvas.copy(alpha = 0.24f),
+                            0.74f to bottomCanvas.copy(alpha = 0.72f),
+                            0.90f to bottomCanvas.copy(alpha = 0.96f),
+                            1.0f to bottomCanvas
                         )
                     )
                     onDrawBehind { drawRect(brush) }
                 }
         )
 
-        // Top-right controls: Provider Picker + Notification Bell (lowered ~1cm with dark glow)
+        // Top-right controls: Provider Picker + Notification Bell
         HeroTopRightControls(
             activeProviderName = activeProviderName,
             unreadNotificationCount = unreadNotificationCount,
@@ -1440,36 +1293,34 @@ private fun AnisuHeroCarouselBanner(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 26.dp, end = 16.dp)
+                .padding(top = 18.dp, end = 16.dp)
         )
 
-        // Bottom Centered Editorial Overlay (Status Pill -> Logo -> Metadata -> 2-line Plot -> Play/+ /i -> Indicator)
+        // Reference-matched clean Hero Stack: Title Logo -> Type • Genre • Runtime • Year -> [PG | Status] IMDb • Lang -> White "View Details" pill -> Minimalist Dots
+        val swipeAlpha = (1f - pagerState.currentPageOffsetFraction.absoluteValue * 1.4f).coerceIn(0.25f, 1f)
+        val swipeShiftY = pagerState.currentPageOffsetFraction.absoluteValue * 14f
+        val runtimeLabel = enriched?.durationMinutes?.takeIf { it > 0 }?.let { mins ->
+            val h = mins / 60
+            val m = mins % 60
+            if (h > 0) "${h}h ${m}m" else "${m}m"
+        }
+        val pgBadgeText = enriched?.contentRating?.takeIf { it.isNotBlank() }
+            ?: if (typeLabel == "Series" || typeLabel == "Anime") "TV-14" else "PG-13"
+        val releaseBadgeText = enriched?.showStatus?.takeIf { it.isNotBlank() }?.uppercase(Locale.US)
+            ?: if (resolvedYear != null && resolvedYear >= 2025) "RELEASED" else "FEATURED"
+        val langBadgeText = if (typeLabel == "Anime") "JP" else "EN"
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp, vertical = 14.dp),
+                .padding(horizontal = 22.dp, vertical = 14.dp)
+                .graphicsLayer {
+                    alpha = swipeAlpha
+                    translationY = swipeShiftY
+                },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Centered Status Badge Pill
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                    .padding(horizontal = 14.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = statusBadgeLabel,
-                    color = Color.White,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.9.sp
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
             // Title Logo or Clean Drop-Shadowed Display Title
             AnimatedContent(
                 targetState = currentItem.id to resolvedLogoUrl,
@@ -1492,16 +1343,16 @@ private fun AnisuHeroCarouselBanner(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth(0.78f)
-                                .height(80.dp)
+                                .height(78.dp)
                         )
                     } else {
                         Text(
                             text = currentItem.title,
                             color = Color.White,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Black,
                             textAlign = TextAlign.Center,
-                            lineHeight = 32.sp,
+                            lineHeight = 34.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
@@ -1519,138 +1370,118 @@ private fun AnisuHeroCarouselBanner(
 
             Spacer(Modifier.height(10.dp))
 
-            // Compact Metadata Line: Type • Genre1 • Genre2 • Year (• ★ Rating)
+            // Line 1: Type • Genre • Runtime • Year (no synopsis!)
+            val metaParts = buildList {
+                add(typeLabel)
+                resolvedGenres.firstOrNull()?.let { add(it) }
+                runtimeLabel?.let { add(it) }
+                resolvedYear?.let { add(it.toString()) }
+            }
+            Text(
+                text = metaParts.joinToString(" • "),
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            // Line 2: [PG-13 | RELEASED] • IMDb 7.8 • EN
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-            ) {
-                if (qualityText != null) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = qualityText,
-                            color = Color.White,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Spacer(Modifier.width(7.dp))
-                }
-                val metaParts = buildList {
-                    add(typeLabel)
-                    resolvedGenres.forEach { add(it) }
-                    resolvedYear?.let { add(it.toString()) }
-                    if (resolvedRating != null) {
-                        add("★ ${String.format(Locale.US, "%.1f", resolvedRating)}")
-                    }
-                }
-                Text(
-                    text = metaParts.joinToString(" • "),
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (!resolvedOverview.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = resolvedOverview,
-                    color = Color.White.copy(alpha = 0.70f),
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(0.94f)
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Action Row: [ ▶ Play ] [ + ] [ ⓘ ]
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier
-                        .height(46.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                        .clickable { onPlayMedia(currentItem) }
-                        .padding(horizontal = 28.dp),
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
+                    Text(
+                        text = pgBadgeText,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(10.dp)
+                            .background(Color.White.copy(alpha = 0.32f))
                     )
                     Text(
-                        text = "Play",
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = releaseBadgeText,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                        .clickable { onToggleFavorite(currentItem) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isFav) Icons.Rounded.Check else Icons.Rounded.Add,
-                        contentDescription = if (isFav) "Saved in My List" else "Add to My List",
-                        tint = if (isFav) ctaBg else Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
+                if (resolvedRating != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color(0xFFF5C518))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "IMDb",
+                                color = Color.Black,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                        Text(
+                            text = String.format(Locale.US, "%.1f", resolvedRating),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                        .clickable { onOpenDetails(currentItem) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = "Details",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                Text(
+                    text = "• $langBadgeText",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(Modifier.height(14.dp))
 
-            // Pager Dots inside Dark Translucent Pill
-            Row(
+            // Primary Solid White Full-Pill "View Details" Button (matches reference hero)
+            Box(
                 modifier = Modifier
+                    .height(46.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.1f), CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .background(Color.White)
+                    .clickable { onOpenDetails(currentItem) }
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "View Details",
+                    color = Color(0xFF0A0A0C),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Clean floating minimalist pager dots (no dark pill box line under hero)
+            Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1667,7 +1498,7 @@ private fun AnisuHeroCarouselBanner(
                             .width(dotWidth)
                             .clip(CircleShape)
                             .background(
-                                if (active) Color.White else Color.White.copy(alpha = 0.4f)
+                                if (active) Color.White else Color.White.copy(alpha = 0.36f)
                             )
                     )
                 }

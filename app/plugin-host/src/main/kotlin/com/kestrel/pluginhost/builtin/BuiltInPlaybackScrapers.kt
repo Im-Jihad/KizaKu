@@ -58,8 +58,13 @@ class BuiltInPlaybackScrapers @Inject constructor(
     }
 
     companion object {
-        const val FOURK_HDHUB_BASE = "https://4khdhub.one"
+        const val FOURK_HDHUB_BASE = "https://4khdhub.lol"
+        private const val FOURK_HDHUB_FALLBACK = "https://4khdhub.one"
         const val HDHUB4U_BASE = "https://hdhub4u.md"
+        const val CINEJOY_BASE = "https://cinejoy.pk"
+        private const val CINEJOY_API_BASE = "https://api.cinejoy.pk"
+        private const val VIXSRC_BASE = "https://vixsrc.to"
+        private const val CINEMETA_SEARCH_BASE = "https://v3-cinemeta.strem.io"
         private const val HDHUB4U_SEARCH_API = "https://search.pingora.fyi/collections/post/documents/search"
         private const val HDHUB4U_FALLBACK_MIRROR = "https://hdhub4u.ag"
         @Volatile private var cached4kHdHubBase: String? = null
@@ -129,6 +134,9 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 runCatching { scrapeHdHub4u(title, year, season, episode, emit) }
             })
             add(async(Dispatchers.IO) {
+                runCatching { scrapeCineJoy(title, year, isAnime, season, episode, emit) }
+            })
+            add(async(Dispatchers.IO) {
                 runCatching { scrapeBollyFlix(title, year, season, episode, emit) }
             })
             add(async(Dispatchers.IO) {
@@ -180,21 +188,129 @@ class BuiltInPlaybackScrapers @Inject constructor(
         cached4kHdHubBase?.let { cached ->
             if (now - cached4kHdHubBaseAtMs < MIRROR_CACHE_TTL_MS) return cached
         }
-        val resolved = runCatching {
-            val req = Request.Builder()
-                .url("$FOURK_HDHUB_BASE/")
-                .header("User-Agent", MOBILE_CHROME_UA)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                val finalUrl = resp.request.url
-                "${finalUrl.scheme}://${finalUrl.host}"
-            }
-        }.getOrNull()?.takeIf { it.startsWith("http", ignoreCase = true) }
-            ?: FOURK_HDHUB_BASE
+        val resolved = listOf(FOURK_HDHUB_BASE, FOURK_HDHUB_FALLBACK).firstNotNullOfOrNull { candidate ->
+            runCatching {
+                val req = Request.Builder()
+                    .url("$candidate/")
+                    .header("User-Agent", MOBILE_CHROME_UA)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val finalUrl = resp.request.url
+                    "${finalUrl.scheme}://${finalUrl.host}"
+                }
+            }.getOrNull()?.takeIf { it.startsWith("http", ignoreCase = true) }
+        } ?: FOURK_HDHUB_BASE
         cached4kHdHubBase = resolved
         cached4kHdHubBaseAtMs = now
         return resolved
+    }
+
+    // =========================================================================
+    // 1b. CINEJOY.PK (Fast English / Light HLS & direct streams)
+    // =========================================================================
+
+    private fun scrapeCineJoy(
+        title: String,
+        year: Int?,
+        isAnime: Boolean,
+        season: Int,
+        episode: Int,
+        onStream: (StreamSource) -> Unit
+    ) {
+        val kind = if (isAnime || season > 1 || episode > 1) "series" else "movie"
+        val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
+        val metaJson = httpGet("$CINEMETA_SEARCH_BASE/catalog/$kind/top/search=$enc.json", "$CINEMETA_SEARCH_BASE/")
+            ?: return
+        val imdbId = runCatching {
+            val metas = json.parseToJsonElement(metaJson).jsonObject["metas"]?.jsonArray ?: return@runCatching null
+            val best = metas.mapNotNull { el ->
+                val obj = el.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("tt") } ?: return@mapNotNull null
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val rel = obj["releaseInfo"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val yr = Regex("(19|20)\\d{2}").find(rel)?.value?.toIntOrNull()
+                Triple(id, name, scoreTitleMatch(name, title, yr ?: year, requireYear = year))
+            }.maxByOrNull { it.third }
+            best?.takeIf { it.third >= 70 }?.first
+        }.getOrNull() ?: return
+
+        val candidateUrls = buildList {
+            if (kind == "movie") {
+                add("$CINEJOY_API_BASE/api/sources?imdb=$imdbId&type=movie")
+                add("$CINEJOY_API_BASE/api/stream/movie/$imdbId")
+                add("$CINEJOY_BASE/api/sources?imdb=$imdbId&type=movie")
+                add("$VIXSRC_BASE/movie/$imdbId")
+            } else {
+                add("$CINEJOY_API_BASE/api/sources?imdb=$imdbId&type=tv&season=$season&episode=$episode")
+                add("$CINEJOY_API_BASE/api/stream/tv/$imdbId/$season/$episode")
+                add("$CINEJOY_BASE/api/sources?imdb=$imdbId&type=tv&season=$season&episode=$episode")
+                add("$VIXSRC_BASE/tv/$imdbId/$season/$episode")
+            }
+        }
+
+        val emittedUrls = HashSet<String>()
+        for (probeUrl in candidateUrls) {
+            val ref = when {
+                probeUrl.startsWith(VIXSRC_BASE) -> "$VIXSRC_BASE/"
+                else -> "$CINEJOY_BASE/"
+            }
+            val body = httpGet(probeUrl, ref) ?: continue
+            val directMatches = DIRECT_MEDIA_REGEX.findAll(body).map { it.value }.distinct().toList()
+            for (rawUrl in directMatches) {
+                val cleaned = rawUrl.replace("\\/", "/").replace("&amp;", "&").trimEnd('"', '\'', ',', ';')
+                if (!cleaned.startsWith("http", ignoreCase = true) || !emittedUrls.add(cleaned)) continue
+                if (!isDirectPlayableUrl(cleaned)) continue
+                val isHls = cleaned.contains(".m3u8", ignoreCase = true)
+                onStream(
+                    StreamSource(
+                        id = "cinejoy_${cleaned.hashCode()}",
+                        url = cleaned,
+                        releaseTitle = "CineJoy Fast • English ${if (isHls) "HLS" else "Direct"}",
+                        qualityLabel = if ("2160" in cleaned || "4k" in cleaned.lowercase()) "4K"
+                        else if ("1080" in cleaned) "1080p" else "HD",
+                        qualityScore = if ("1080" in cleaned) 920 else 860,
+                        format = if (isHls) StreamFormat.HLS else StreamFormat.MP4,
+                        headers = mapOf("Referer" to ref, "User-Agent" to MOBILE_CHROME_UA),
+                        referer = ref,
+                        providerId = "builtin",
+                        providerName = "Built-in",
+                        extractorName = "CineJoy Fast (EN)",
+                        languageTag = "English"
+                    )
+                )
+            }
+            if (emittedUrls.isNotEmpty()) break
+
+            // Handle VixSrc signed masterPlaylist script object if present
+            val plUrl = Regex("""url\s*:\s*['"](https?://[^'"]+playlist[^'"]*)['"]""").find(body)?.groupValues?.getOrNull(1)
+            val token = Regex("""token\s*:\s*['"]([a-f0-9]+)['"]""").find(body)?.groupValues?.getOrNull(1)
+            val expires = Regex("""expires\s*:\s*['"](\d+)['"]""").find(body)?.groupValues?.getOrNull(1)
+            if (plUrl != null && token != null && expires != null) {
+                val sep = if (plUrl.contains('?')) "&" else "?"
+                val full = "$plUrl${sep}token=$token&expires=$expires&h=1"
+                if (emittedUrls.add(full)) {
+                    onStream(
+                        StreamSource(
+                            id = "cinejoy_hls_${full.hashCode()}",
+                            url = full,
+                            releaseTitle = "CineJoy Fast • English HLS",
+                            qualityLabel = "1080p",
+                            qualityScore = 910,
+                            format = StreamFormat.HLS,
+                            headers = mapOf("Referer" to ref, "User-Agent" to MOBILE_CHROME_UA),
+                            referer = ref,
+                            providerId = "builtin",
+                            providerName = "Built-in",
+                            extractorName = "CineJoy Fast (EN)",
+                            languageTag = "English"
+                        )
+                    )
+                    break
+                }
+            }
+        }
     }
 
     private fun scrape4kHdHub(

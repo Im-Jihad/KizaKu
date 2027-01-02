@@ -35,8 +35,8 @@ import kotlin.math.abs
  * stretches playfully past top/bottom edges and rebounds on a damped spring.
  */
 fun Modifier.expressiveRubberBandScroll(
-    maxStretchPx: Float = 150f,
-    resistance: Float = 0.42f
+    maxStretchPx: Float = 220f,
+    resistance: Float = 0.50f
 ): Modifier = composed {
     val offsetY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -73,15 +73,15 @@ fun Modifier.expressiveRubberBandScroll(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (abs(available.y) > 120f && abs(offsetY.value) < 4f) {
-                    val kick = (available.y * 0.025f).coerceIn(-maxStretchPx * 0.45f, maxStretchPx * 0.45f)
+                if (abs(available.y) > 100f && abs(offsetY.value) < 6f) {
+                    val kick = (available.y * 0.036f).coerceIn(-maxStretchPx * 0.52f, maxStretchPx * 0.52f)
                     offsetY.snapTo(kick)
                 }
                 offsetY.animateTo(
                     targetValue = 0f,
                     animationSpec = spring(
-                        dampingRatio = 0.58f,
-                        stiffness = 340f
+                        dampingRatio = 0.50f,
+                        stiffness = 280f
                     )
                 )
                 return Velocity.Zero
@@ -94,7 +94,7 @@ fun Modifier.expressiveRubberBandScroll(
         .graphicsLayer {
             translationY = offsetY.value
             val stretch = abs(offsetY.value) / maxStretchPx
-            scaleY = 1f + stretch * 0.028f
+            scaleY = 1f + stretch * 0.044f
         }
 }
 

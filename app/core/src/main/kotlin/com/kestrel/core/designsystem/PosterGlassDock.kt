@@ -87,24 +87,24 @@ fun PosterGlassDock(
         label = "dockHideAlpha"
     )
     val glass = @Composable { m: Modifier ->
-        // Deep smoky black frosted glass matching the MeeTube dock (never white/washed-out)
+        // Exact MeeTube translucent frosted smoky-black blurred glass dock
         m
-            .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.62f), spotColor = Color.Black.copy(alpha = 0.72f))
+            .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.52f), spotColor = Color.Black.copy(alpha = 0.64f))
             .clip(CircleShape)
-            .liquidGlassSurface(31.dp, true, Color(0xFF0A0A0C), backdrop, config, bar = true)
+            .liquidGlassSurface(29.dp, true, Color(0xFF0E0E12), backdrop, config, bar = true)
             .background(
                 Brush.verticalGradient(
                     if (hasBlurApi) {
-                        listOf(Color(0xC2141418), Color(0xDC070709))
+                        listOf(Color(0x6E16161C), Color(0x940A0A0E))
                     } else {
-                        listOf(Color(0xEB111115), Color(0xF6060608))
+                        listOf(Color(0xCC141418), Color(0xE008080C))
                     }
                 )
             )
             .border(
                 width = 0.85.dp,
                 brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.08f))
+                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
                 ),
                 shape = CircleShape
             )
@@ -113,7 +113,7 @@ fun PosterGlassDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 22.dp, vertical = 10.dp)
     ) {
         if (items.isNotEmpty()) {
             BoxWithConstraints(
@@ -122,7 +122,7 @@ fun PosterGlassDock(
                         .offset(y = slideY)
                         .graphicsLayer { alpha = dockAlpha }
                         .fillMaxWidth()
-                        .height(62.dp)
+                        .height(58.dp)
                 )
                     .padding(4.dp)
                     .pointerInput(items.size) {
@@ -148,7 +148,7 @@ fun PosterGlassDock(
                     label = "dockPill"
                 )
                 if (shown >= 0) {
-                    // Elevated dark smoky capsule pill (matches MeeTube active tab)
+                    // Sleek translucent frosted active capsule (matches MeeTube pill)
                     Box(
                         Modifier
                             .offset(x = pillX)
@@ -157,16 +157,16 @@ fun PosterGlassDock(
                             .clip(CircleShape)
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color(0xD82C2C32), Color(0xE81C1C20))
+                                    listOf(Color(0x36FFFFFF), Color(0x18FFFFFF))
                                 )
                             )
-                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .border(0.65.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                     )
                 }
                 Row(Modifier.fillMaxSize()) {
                     items.forEachIndexed { index, item ->
                         val active = index == shown
-                        val tint = if (active) Color.White else Color.White.copy(alpha = 0.66f)
+                        val tint = if (active) Color.White else Color.White.copy(alpha = 0.72f)
                         val iconScale by animateFloatAsState(
                             targetValue = if (active) 1.05f else 0.96f,
                             animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
@@ -186,7 +186,7 @@ fun PosterGlassDock(
                                     model = item.profileAvatarUrl,
                                     contentDescription = item.label,
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(21.dp)
                                         .graphicsLayer { scaleX = iconScale; scaleY = iconScale }
                                         .clip(CircleShape),
                                     contentScale = ContentScale.Crop
@@ -196,7 +196,7 @@ fun PosterGlassDock(
                                     imageVector = if (active) item.selectedIcon else item.icon,
                                     contentDescription = item.label,
                                     modifier = Modifier
-                                        .size(21.dp)
+                                        .size(20.dp)
                                         .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
                                     tint = tint
                                 )
@@ -204,7 +204,7 @@ fun PosterGlassDock(
                             Text(
                                 text = item.label,
                                 color = tint,
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Clip
@@ -221,10 +221,10 @@ fun PosterGlassDock(
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             Box(
-                glass(Modifier.size(52.dp)).clickable(onClick = onSearch),
+                glass(Modifier.size(50.dp)).clickable(onClick = onSearch),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Search, "Search", Modifier.size(22.dp), Color.White)
+                Icon(Icons.Outlined.Search, "Search", Modifier.size(21.dp), Color.White)
             }
         }
     }
