@@ -661,7 +661,7 @@ object TdLibTelegramManager {
                         mapChat(chatObj, starred, isPublic = true)?.let { found[chatObj.id] = it }
                     }
                     if (remaining.decrementAndGet() == 0) {
-                        val ordered = ids.mapNotNull { found[it] }
+                        val ordered = ids.toList().mapNotNull { found[it] }
                         _state.value = _state.value.copy(searchingPublic = false, publicSearchResults = ordered)
                     }
                 }
