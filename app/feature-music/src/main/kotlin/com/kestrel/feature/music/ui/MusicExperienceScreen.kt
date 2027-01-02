@@ -1358,8 +1358,9 @@ private fun MusicSearchTab(
 
         if (hasAnyResults) {
             item(key = "music_search_filter_chips") {
+                val filterLabels = remember { listOf("All", "Songs", "Videos", "Artists", "Albums") }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("All", "Songs", "Videos", "Artists", "Albums").forEachIndexed { idx, label ->
+                    itemsIndexed(filterLabels) { idx, label ->
                         val active = activeFilter == idx
                         Box(
                             modifier = Modifier
