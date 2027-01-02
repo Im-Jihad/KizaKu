@@ -18,10 +18,40 @@ import java.util.Locale
  */
 object KestrelHeaderSanitizer {
 
+    // Aligned with CloudStream MainAPIKt.USER_AGENT so UA-bound CDN tokens minted by
+    // .cs3 plugins (e.g. StreamRuby, StreamWish, VidHide, FileMoon) never HTTP 403 on playback.
     const val CHROME_DESKTOP_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
     const val CHROME_MOBILE_UA =
         "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+
+    /**
+     * Synced from CloudStream's `MainAPIKt.USER_AGENT` inside `CloudStreamApp.init()`.
+     * Playback and fallback extractors default to this exact UA whenever a plugin leaves
+     * `link.headers["User-Agent"]` unset (matching upstream `CS3IPlayer.kt`).
+     */
+    @Volatile
+    var cloudStreamUserAgent: String = CHROME_DESKTOP_UA
+
+    fun mergeCookieHeaders(existing: String?, extra: String?): String {
+        val map = LinkedHashMap<String, String>()
+        fun absorb(raw: String?) {
+            if (raw.isNullOrBlank()) return
+            raw.split(';').forEach { part ->
+                val trimmed = part.trim()
+                val idx = trimmed.indexOf('=')
+                if (idx > 0) {
+                    val k = trimmed.substring(0, idx).trim()
+                    val v = trimmed.substring(idx + 1).trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+                }
+            }
+        }
+        // Absorb jar/extra first so explicit request cookies win on key conflict while keeping cf_clearance.
+        absorb(extra)
+        absorb(existing)
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
     const val YT_VISIONOS_UA =
         "com.google.visionos.youtube/1.02 (Apple Vision Pro; U; visionOS 2.3)"
     const val YT_IOS_PRODUCER_UA =
@@ -71,7 +101,7 @@ object KestrelHeaderSanitizer {
         return sb.toString().replace(Regex("\\s{2,}"), " ").trim()
     }
 
-    fun sanitizeUserAgent(raw: String?, fallback: String = CHROME_DESKTOP_UA): String {
+    fun sanitizeUserAgent(raw: String?, fallback: String = cloudStreamUserAgent): String {
         val cleaned = raw?.let(::sanitizeValue).orEmpty()
         return if (cleaned.length >= 4 && cleaned.contains('/')) cleaned else fallback
     }
@@ -115,7 +145,7 @@ object KestrelHeaderSanitizer {
         url: String,
         rawHeaders: Map<String, String>,
         referer: String?,
-        fallbackUserAgent: String = CHROME_DESKTOP_UA
+        fallbackUserAgent: String = cloudStreamUserAgent
     ): Pair<String, LinkedHashMap<String, String>> {
         val cleanHeaders = sanitizeMap(rawHeaders, stripHopByHop = true)
         val cleanRef = referer?.let(::sanitizeValue)?.takeIf { it.startsWith("http", ignoreCase = true) }

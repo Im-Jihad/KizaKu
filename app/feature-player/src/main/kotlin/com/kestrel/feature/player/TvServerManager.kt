@@ -43,12 +43,18 @@ class TvServerManager @Inject constructor(
         }
         val builder = baseOkHttpClient.newBuilder()
         builder.interceptors().removeAll {
-            it === com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareBypass ||
+            it === com.kestrel.core.network.KestrelGlobalInterceptors.preserveCookieHeaderInterceptor ||
+                it === com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareBypass ||
                 it === com.kestrel.core.network.DisguisedHlsMediaInterceptor
         }
+        builder.networkInterceptors().removeAll {
+            it === com.kestrel.core.network.KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor
+        }
         builder
+            .addInterceptor(com.kestrel.core.network.KestrelGlobalInterceptors.preserveCookieHeaderInterceptor)
             .addInterceptor(com.kestrel.core.network.DisguisedHlsMediaInterceptor)
             .addInterceptor(com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareBypass)
+            .addNetworkInterceptor(com.kestrel.core.network.KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor)
             .dispatcher(streamDispatcher)
             .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .connectTimeout(18, TimeUnit.SECONDS)

@@ -169,7 +169,7 @@ object HikariEmbedAndFallbackResolver {
             // Match official CloudStream CS3IPlayer.kt: NEVER invent a fake Referer for generic
             // signed CDN / Worker URLs when the plugin deliberately left `link.referer` blank.
             if (headers.keys.none { it.equals("User-Agent", true) }) {
-                headers["User-Agent"] = KestrelHeaderSanitizer.CHROME_DESKTOP_UA
+                headers["User-Agent"] = KestrelHeaderSanitizer.cloudStreamUserAgent
             }
             return
         }
@@ -180,7 +180,7 @@ object HikariEmbedAndFallbackResolver {
             }
             headers.keys.removeAll { it.equals("Origin", true) }
             if (headers.keys.none { it.equals("User-Agent", true) }) {
-                headers["User-Agent"] = KestrelHeaderSanitizer.CHROME_DESKTOP_UA
+                headers["User-Agent"] = KestrelHeaderSanitizer.cloudStreamUserAgent
             }
             return
         }
@@ -188,7 +188,7 @@ object HikariEmbedAndFallbackResolver {
             headers["Referer"] = "https://${apexOf(host)}"
         }
         if (headers.keys.none { it.equals("User-Agent", true) }) {
-            headers["User-Agent"] = KestrelHeaderSanitizer.CHROME_DESKTOP_UA
+            headers["User-Agent"] = KestrelHeaderSanitizer.cloudStreamUserAgent
         }
     }
 
@@ -234,7 +234,7 @@ object HikariEmbedAndFallbackResolver {
                 }
             }
             if (!hasUa) {
-                reqBuilder.header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                reqBuilder.header("User-Agent", KestrelHeaderSanitizer.cloudStreamUserAgent)
             }
             if (!referer.isNullOrBlank() && headers.keys.none { it.equals("referer", ignoreCase = true) }) {
                 val cleanRef = KestrelHeaderSanitizer.sanitizeValue(referer)
@@ -599,7 +599,7 @@ object HikariEmbedAndFallbackResolver {
             val low = href.lowercase(Locale.US)
             val label = a.text().trim()
             when {
-                depth < 2 && ("/cloud/" in low || "/cflare/" in low || "/zfile/" in low) && "gdflix." in low -> {
+                depth < 2 && ("/cloud/" in low || "/cflare/" in low || "/zfile/" in low || "/wfile/" in low) && GDFLIX_HINTS.any { it in low } -> {
                     if (visited.add(href)) {
                         out += resolveGdFlix(href, url, providerId, providerName, depth + 1)
                     }

@@ -57,7 +57,7 @@ class KestrelCloudflareAutoBypass(
         // Never intercept explicit bypass-skip calls or player media stream segment fetches.
         if (original.header(HEADER_SKIP_CF) == "1" ||
             original.header(HEADER_MEDIA_STREAM) == "1" ||
-            original.tag(Any::class.java)?.javaClass?.simpleName == "MediaStreamMarker"
+            original.tag(KestrelGlobalInterceptors.MediaStreamMarker::class.java) != null
         ) {
             return chain.proceed(
                 original.newBuilder()
@@ -136,10 +136,10 @@ class KestrelCloudflareAutoBypass(
             val solvedHostUa = cookieJar.getUserAgentForHost(url)
                 ?: cookieJar.getUserAgentForHost("https://$preBaseDomain/")
             val retryUa = KestrelHeaderSanitizer.sanitizeUserAgent(
-                solvedHostUa ?: explicitUa,
-                KestrelHeaderSanitizer.CHROME_DESKTOP_UA
+                solvedHostUa ?: cookieJar.defaultWebViewUserAgent.takeIf { it.isNotBlank() } ?: explicitUa,
+                KestrelHeaderSanitizer.cloudStreamUserAgent
             )
-            val mergedCookies = mergeCookieHeaders(firstReq.header("Cookie"), preCookies)
+            val mergedCookies = KestrelHeaderSanitizer.mergeCookieHeaders(firstReq.header("Cookie"), preCookies)
             val quickRetry = firstReq.newBuilder()
                 .header("User-Agent", retryUa)
                 .header("Cookie", KestrelHeaderSanitizer.sanitizeValue(mergedCookies))
@@ -205,15 +205,17 @@ class KestrelCloudflareAutoBypass(
 
         val explicitUa = firstReq.header("User-Agent")?.takeIf { it.isNotBlank() }
         val resolvedUa = KestrelHeaderSanitizer.sanitizeUserAgent(
-            cookieJar.getUserAgentForHost(url) ?: explicitUa,
-            KestrelHeaderSanitizer.CHROME_DESKTOP_UA
+            cookieJar.getUserAgentForHost(url)
+                ?: cookieJar.defaultWebViewUserAgent.takeIf { it.isNotBlank() }
+                ?: explicitUa,
+            KestrelHeaderSanitizer.cloudStreamUserAgent
         )
         val retryCookies = runCatching {
             CookieManager.getInstance().getCookie(url).orEmpty()
         }.getOrDefault("")
         val retryBuilder = firstReq.newBuilder()
             .header("User-Agent", resolvedUa)
-        val mergedRetryCookies = mergeCookieHeaders(firstReq.header("Cookie"), retryCookies)
+        val mergedRetryCookies = KestrelHeaderSanitizer.mergeCookieHeaders(firstReq.header("Cookie"), retryCookies)
         if (mergedRetryCookies.isNotBlank()) {
             retryBuilder.header("Cookie", KestrelHeaderSanitizer.sanitizeValue(mergedRetryCookies))
         }
@@ -270,25 +272,6 @@ class KestrelCloudflareAutoBypass(
             "turnstile/v0/" in previewLower ||
             "g-recaptcha" in previewLower ||
             "h-captcha" in previewLower
-    }
-
-    private fun mergeCookieHeaders(existing: String?, extra: String?): String {
-        val map = LinkedHashMap<String, String>()
-        fun absorb(raw: String?) {
-            if (raw.isNullOrBlank()) return
-            raw.split(';').forEach { part ->
-                val trimmed = part.trim()
-                val idx = trimmed.indexOf('=')
-                if (idx > 0) {
-                    val k = trimmed.substring(0, idx).trim()
-                    val v = trimmed.substring(idx + 1).trim()
-                    if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
-                }
-            }
-        }
-        absorb(existing)
-        absorb(extra)
-        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private fun isChallengeResponse(response: Response): Boolean {
@@ -410,8 +393,8 @@ class KestrelCloudflareAutoBypass(
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
-            settings.loadsImagesAutomatically = false
-            settings.blockNetworkImage = true
+            settings.loadsImagesAutomatically = true
+            settings.blockNetworkImage = false
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             // Keep the genuine WebView User-Agent so cookies remain consistent with the client engine.

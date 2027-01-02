@@ -551,7 +551,17 @@ class CloudStreamAdapter(
                                             )
                                         }
                                     } else {
-                                        listOf(embed)
+                                        // Never emit a raw un-extracted HTML embed/file-host page (e.g. GDFlix/HubCloud
+                                        // whose only files were .mkv.zip archives or timed out) as a playable stream.
+                                        droppedCount++
+                                        KestrelCrashAndLogcatManager.logDiagnostic(
+                                            component = "CS3Adapter",
+                                            provider = name,
+                                            operation = "resolveEmbedPage",
+                                            status = "DROPPED_UNRESOLVED_EMBED",
+                                            details = "extractor=${embed.extractorName} url=${KestrelHeaderSanitizer.redactUrl(embed.url)}"
+                                        )
+                                        emptyList()
                                     }
                                     toEmit.forEach { src ->
                                         if (seenStreamKeys.add("${src.url}|${src.extractorName}")) {

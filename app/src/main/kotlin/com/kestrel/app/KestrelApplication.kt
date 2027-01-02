@@ -143,6 +143,7 @@ class KestrelApplication : HikariApp() {
                 KestrelGlobalInterceptors.cloudflareDelegate = okhttp3.Interceptor { chain ->
                     val req = chain.request()
                     if (req.header(KestrelCloudflareAutoBypass.HEADER_MEDIA_STREAM) == "1" ||
+                        req.tag(KestrelGlobalInterceptors.MediaStreamMarker::class.java) != null ||
                         KestrelGlobalInterceptors.isMediaHeaderProbe.get() == true
                     ) {
                         return@Interceptor chain.proceed(req)

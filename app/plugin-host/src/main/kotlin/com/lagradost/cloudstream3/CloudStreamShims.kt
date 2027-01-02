@@ -54,7 +54,9 @@ open class CloudStreamApp : Application() {
         private val BROWSER_UA: String = runCatching {
             val cls = Class.forName("com.lagradost.cloudstream3.MainAPIKt")
             cls.getField("USER_AGENT").get(null) as? String
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: KestrelHeaderSanitizer.CHROME_DESKTOP_UA
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.also {
+            KestrelHeaderSanitizer.cloudStreamUserAgent = it
+        } ?: KestrelHeaderSanitizer.CHROME_DESKTOP_UA
 
         @Volatile
         private var _context: WeakReference<Context>? = null
@@ -87,6 +89,7 @@ open class CloudStreamApp : Application() {
             val ctx = context.applicationContext
             appContext = ctx
             _context = WeakReference(ctx)
+            KestrelHeaderSanitizer.cloudStreamUserAgent = BROWSER_UA
             val tunedClient = configureCloudStreamNetworking(ctx)
             ensureNewPipeInitialized(tunedClient)
         }
@@ -155,7 +158,7 @@ open class CloudStreamApp : Application() {
                     }
                 }
                 if (!hasUa) {
-                    reqBuilder.header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                    reqBuilder.header("User-Agent", BROWSER_UA)
                 }
                 client.newCall(reqBuilder.build()).execute().use { response ->
                     if (response.code == 429) {
@@ -262,12 +265,18 @@ open class CloudStreamApp : Application() {
                                 .followSslRedirects(true)
                             builder.interceptors().removeAll {
                                 it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                                    it === KestrelGlobalInterceptors.preserveCookieHeaderInterceptor ||
                                     it === KestrelGlobalInterceptors.cloudflareBypass ||
                                     it.javaClass.simpleName == "DisguisedHlsMediaInterceptor"
                             }
+                            builder.networkInterceptors().removeAll {
+                                it === KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor
+                            }
                             val updated = builder
                                 .addInterceptor(KestrelGlobalInterceptors.acceptEncodingSanitizer)
+                                .addInterceptor(KestrelGlobalInterceptors.preserveCookieHeaderInterceptor)
                                 .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
+                                .addNetworkInterceptor(KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor)
                                 .build()
                             setBaseClient.invoke(requestsObj, updated)
                             Log.i("KestrelCS3", "Tuned ${ownerClass.simpleName}.$getterName with DoH, CookieJar, CF bypass & desktop UA")

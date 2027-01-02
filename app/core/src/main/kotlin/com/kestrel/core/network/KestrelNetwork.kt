@@ -46,7 +46,7 @@ import javax.net.ssl.X509TrustManager
  */
 object KestrelCookieJar : CookieJar {
     private const val FALLBACK_MOBILE_UA =
-        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
 
     @Volatile
     var defaultWebViewUserAgent: String = FALLBACK_MOBILE_UA
@@ -125,6 +125,12 @@ object KestrelCookieJar : CookieJar {
                     k.endsWith(".$host")
                 }?.value?.let { return it }
             }
+        }
+        // When a PhisherRepo plugin's built-in CfWebViewDialog solves Cloudflare directly into
+        // Android CookieManager without calling syncFromWebView, match the device WebView UA
+        // so Cloudflare does not reject the fresh cf_clearance cookie with HTTP 403.
+        if (hasCfClearanceCookie(url)) {
+            return defaultWebViewUserAgent.takeIf { it.isNotBlank() }
         }
         return null
     }
@@ -322,6 +328,22 @@ object KestrelCookieJar : CookieJar {
         val host = url.host.lowercase()
         val merged = LinkedHashMap<String, Cookie>()
 
+        // Load in-memory store FIRST, then overlay Android WebView CookieManager so freshly
+        // solved cf_clearance / dgt_verified / session cookies from CfWebViewDialog or
+        // CloudflareKiller are NEVER overwritten by stale cached cookies.
+        for ((domainKey, list) in store) {
+            if (host == domainKey || host.endsWith(".$domainKey")) {
+                synchronized(list) {
+                    list.removeAll { it.expiresAt < now }
+                    for (c in list) {
+                        if (c.matches(url)) {
+                            merged[c.name] = c
+                        }
+                    }
+                }
+            }
+        }
+
         val webViewHeader = runCatching {
             CookieManager.getInstance().getCookie(url.toString())
         }.getOrNull()
@@ -344,19 +366,6 @@ object KestrelCookieJar : CookieJar {
                         .build()
                 }.getOrNull()?.let { c ->
                     merged[name] = c
-                }
-            }
-        }
-
-        for ((domainKey, list) in store) {
-            if (host == domainKey || host.endsWith(".$domainKey")) {
-                synchronized(list) {
-                    list.removeAll { it.expiresAt < now }
-                    for (c in list) {
-                        if (c.matches(url)) {
-                            merged[c.name] = c
-                        }
-                    }
                 }
             }
         }
@@ -675,6 +684,48 @@ object KestrelNetShieldRuntime {
  * Zangetsu, SkyStream, AnymeX, Coil manga posters/pages, ExoPlayer, Built-in, Stremio).
  */
 object KestrelGlobalInterceptors {
+    /**
+     * Shared zero-leak OkHttp [Request.tag] marking player media requests across `:core`,
+     * `:feature-player`, and `:plugin-host` without sending private headers on the wire.
+     */
+    object MediaStreamMarker
+
+    /**
+     * Zero-leak OkHttp [Request.tag] stashing an explicit plugin/stream `Cookie` header so
+     * [mergeCookieHeaderNetworkInterceptor] can merge it back after OkHttp's `BridgeInterceptor`
+     * runs (which otherwise overwrites `Cookie` whenever `CookieJar` returns any cookie).
+     */
+    data class ExplicitCookieHeader(val value: String)
+
+    val preserveCookieHeaderInterceptor: Interceptor = Interceptor { chain ->
+        val req = chain.request()
+        val explicitCookie = req.header("Cookie")?.takeIf { it.isNotBlank() }
+        val next = if (explicitCookie != null) {
+            req.newBuilder()
+                .tag(ExplicitCookieHeader::class.java, ExplicitCookieHeader(explicitCookie))
+                .build()
+        } else {
+            req
+        }
+        chain.proceed(next)
+    }
+
+    val mergeCookieHeaderNetworkInterceptor: Interceptor = Interceptor { chain ->
+        val req = chain.request()
+        val explicit = req.tag(ExplicitCookieHeader::class.java)?.value
+        if (explicit.isNullOrBlank()) {
+            return@Interceptor chain.proceed(req)
+        }
+        val jarCookie = req.header("Cookie")
+        val merged = KestrelHeaderSanitizer.mergeCookieHeaders(existing = explicit, extra = jarCookie)
+        val next = if (merged.isNotBlank() && merged != jarCookie) {
+            req.newBuilder().header("Cookie", KestrelHeaderSanitizer.sanitizeValue(merged)).build()
+        } else {
+            req
+        }
+        chain.proceed(next)
+    }
+
     @Volatile
     var cloudflareDelegate: Interceptor? = null
 

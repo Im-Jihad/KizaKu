@@ -133,7 +133,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         val isGet = strippedReq.method.equals("GET", ignoreCase = true)
         val isExplicitMediaRequest = hadWireMediaFlag || isCs3CleanPassThrough ||
-            rawIncoming.tag(Any::class.java)?.javaClass?.simpleName == "MediaStreamMarker"
+            rawIncoming.tag(KestrelGlobalInterceptors.MediaStreamMarker::class.java) != null
         val hasRange = strippedReq.header("Range") != null
         val isRealMediaExt = MEDIA_PATH_HINT.containsMatchIn(urlStrRaw)
 
@@ -261,7 +261,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             val missingCookie = cookieHdr.isNotBlank() && initialReq.header("Cookie") != cookieHdr
             val mismatchedUa = !solvedUa.isNullOrBlank() && initialReq.header("User-Agent") != solvedUa
             if (missingCookie || mismatchedUa) {
-                val mergedCookie = mergeCookieHeaders(initialReq.header("Cookie"), cookieHdr)
+                val mergedCookie = KestrelHeaderSanitizer.mergeCookieHeaders(initialReq.header("Cookie"), cookieHdr)
                 val cfSessionReq = initialReq.newBuilder().apply {
                     if (!solvedUa.isNullOrBlank()) header("User-Agent", KestrelHeaderSanitizer.sanitizeValue(solvedUa))
                     if (mergedCookie.isNotBlank()) header("Cookie", KestrelHeaderSanitizer.sanitizeValue(mergedCookie))
@@ -497,6 +497,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 isVideoMp2tDeclared ||
                 rawContentType.isBlank() ||
                 rawContentType.startsWith("image/") ||
+                rawContentType.startsWith("font/") ||
                 rawContentType.startsWith("text/") ||
                 rawContentType.contains("octet-stream") ||
                 rawContentType.contains("javascript") ||
@@ -514,11 +515,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         return try {
             val source = body.source()
-            val reqAmount = if (isMpegUrlDeclared || rawContentType.startsWith("text/") || isHtmlDeclared) {
-                minOf(peekBytes, 512L)
-            } else {
-                minOf(peekBytes, 256L)
-            }
+            // Request at least 1024 bytes on binary disguised segments (.js/.css/.woff/.jpg/.png)
+            // because findVerifiedTsSyncOffset requires >= 377 bytes (2 * 188 + 1) to verify
+            // 3 consecutive MPEG-TS 0x47 sync packets. Previously requesting 256L failed detection!
+            val reqAmount = minOf(peekBytes, 1024L)
             source.request(reqAmount)
             val buffered = source.buffer
             val available = minOf(buffered.size, peekBytes).toInt()
@@ -965,7 +965,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                     val p = u.port
                     if (p > 0 && p != 80 && p != 443) "${u.scheme}://${u.host}:$p" else "${u.scheme}://${u.host}"
                 }.getOrNull()
-                builder.header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+                builder.header("User-Agent", KestrelHeaderSanitizer.cloudStreamUserAgent)
                 if (!streamOrigin.isNullOrBlank()) {
                     builder.header("Referer", "$streamOrigin/")
                     builder.header("Origin", streamOrigin)
@@ -988,25 +988,6 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
         }
         return builder.build()
-    }
-
-    private fun mergeCookieHeaders(existing: String?, extra: String?): String {
-        val map = LinkedHashMap<String, String>()
-        fun absorb(raw: String?) {
-            if (raw.isNullOrBlank()) return
-            raw.split(';').forEach { part ->
-                val trimmed = part.trim()
-                val idx = trimmed.indexOf('=')
-                if (idx > 0) {
-                    val k = trimmed.substring(0, idx).trim()
-                    val v = trimmed.substring(idx + 1).trim()
-                    if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
-                }
-            }
-        }
-        absorb(existing)
-        absorb(extra)
-        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private fun looksLikeZipArchive(bytes: ByteArray): Boolean {
@@ -1039,13 +1020,33 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     }
 
     private fun hasDuplicateExtM3uHeader(bytes: ByteArray, firstOffset: Int): Boolean {
-        val sub = String(bytes, firstOffset, minOf(bytes.size - firstOffset, 128), Charsets.UTF_8)
-        return Regex("""^#EXTM3U(?:\s+#EXTM3U)+""").containsMatchIn(sub)
+        val sub = String(bytes, firstOffset, minOf(bytes.size - firstOffset, 1024), Charsets.UTF_8)
+        var count = 0
+        for (line in sub.lineSequence()) {
+            if (line.trim() == "#EXTM3U") {
+                count++
+                if (count >= 2) return true
+            }
+        }
+        return false
     }
 
     private fun collapseDuplicateExtM3u(playlist: String): String {
         val trimmed = playlist.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
-        return trimmed.replace(Regex("""^#EXTM3U(?:\s*[\r\n]+\s*#EXTM3U)+"""), "#EXTM3U")
+        var keptFirst = false
+        return trimmed.lineSequence().filter { line ->
+            val t = line.trim()
+            if (t == "#EXTM3U") {
+                if (!keptFirst) {
+                    keptFirst = true
+                    true
+                } else {
+                    false
+                }
+            } else {
+                true
+            }
+        }.joinToString("\n")
     }
 
     private fun findExtM3uOffset(bytes: ByteArray): Int {

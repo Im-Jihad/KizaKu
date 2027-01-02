@@ -6,6 +6,7 @@ import android.webkit.CookieManager
 import com.hikari.app.net.Http
 import com.kestrel.core.network.KestrelCloudflareAutoBypass
 import com.kestrel.core.network.KestrelCookieJar
+import com.kestrel.core.network.KestrelHeaderSanitizer
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -111,6 +112,11 @@ class CloudflareKiller : Interceptor {
                 if (!isCloudflareChallenge(response)) {
                     return@runBlocking response
                 }
+                // Avoid stacking a second 20s headless WebView solve when
+                // KestrelCloudflareAutoBypass already attempted and returned unsolved.
+                if (response.header("X-Kestrel-Cf-Status") == "unsolved") {
+                    return@runBlocking response
+                }
                 val fallbackResp = snapshotErrorResponse(response)
                 response.close()
                 bypassCloudflare(chain, request, forceWebView = false)?.let {
@@ -182,8 +188,9 @@ class CloudflareKiller : Interceptor {
         val hasClearance = mergedCookies.keys.any { it.equals("cf_clearance", ignoreCase = true) }
         val explicitUa = request.header("User-Agent")?.takeIf { it.isNotBlank() }
         val solvedUa = KestrelCookieJar.getUserAgentForHost(reqUrl)
+            ?: if (hasClearance) KestrelCookieJar.defaultWebViewUserAgent.takeIf { it.isNotBlank() } else null
         if (solvedUa != null && (explicitUa == null || hasClearance)) {
-            builder.header("User-Agent", solvedUa)
+            builder.header("User-Agent", KestrelHeaderSanitizer.sanitizeValue(solvedUa))
         }
         if (mergedCookies.isNotEmpty()) {
             builder.header("Cookie", mergedCookies.entries.joinToString("; ") { "${it.key}=${it.value}" })

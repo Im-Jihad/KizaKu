@@ -284,8 +284,8 @@ private val DrawerAmber: Color @Composable get() = KestrelTheme.colors.accent
 private val DrawerInkPrimary: Color @Composable get() = KestrelTheme.colors.textPrimary
 private val DrawerInkSecondary: Color @Composable get() = KestrelTheme.colors.textSecondary
 
-private const val DEFAULT_PLAYER_UA =
-    "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+private val DEFAULT_PLAYER_UA: String
+    get() = KestrelHeaderSanitizer.cloudStreamUserAgent
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @OptIn(UnstableApi::class)
@@ -407,6 +407,7 @@ fun PlayerScreen(
     var retryCounter by remember { mutableIntStateOf(0) }
     var softReloadCounter by remember { mutableIntStateOf(0) }
     val cf403RetriedUrlRef = remember { arrayOf("") }
+    val mode5TriedUrlRef = remember { arrayOf("") }
     var disableExternalSubtitles by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
@@ -1329,27 +1330,28 @@ fun PlayerScreen(
                         when (latestFormatFallbackMode) {
                             0 -> {
                                 DisguisedHlsMediaInterceptor.clearHostCache()
-                                // Try auto container sniffing first for non-HLS streams (MP4/MKV/WebM),
-                                // and try header-stripped HLS directly for declared HLS streams.
-                                formatFallbackMode = if (isDeclaredHls) 3 else 2
-                                playerError = null
-                                isBuffering = true
-                                return
-                            }
-                            2 -> {
-                                formatFallbackMode = if (isDeclaredHls) 4 else 1
+                                // Always keep Referer/Origin on the first format-mismatch fallback
+                                // (mode 1 for HLS, mode 2 for auto container sniffing) before ever
+                                // trying header-stripping modes 3/4.
+                                formatFallbackMode = if (isDeclaredHls) 1 else 2
                                 playerError = null
                                 isBuffering = true
                                 return
                             }
                             1 -> {
-                                formatFallbackMode = 3
+                                formatFallbackMode = if (isDeclaredHls) 2 else 3
+                                playerError = null
+                                isBuffering = true
+                                return
+                            }
+                            2 -> {
+                                formatFallbackMode = if (isDeclaredHls) 3 else 1
                                 playerError = null
                                 isBuffering = true
                                 return
                             }
                             3 -> {
-                                formatFallbackMode = if (isDeclaredHls) 2 else 4
+                                formatFallbackMode = 4
                                 playerError = null
                                 isBuffering = true
                                 return
@@ -1357,7 +1359,24 @@ fun PlayerScreen(
                         }
                     }
                 }
+                val isGoogleVideoError = KestrelHeaderSanitizer.isGoogleVideoUrl(curSession.selectedSource.url)
+                val isCs3Source = VideoInterceptorRegistry.isCloudStreamProvider(curSession.selectedSource.providerId)
                 val isNonPlayablePayload = httpStatusCode == 502 || httpStatusCode == 415
+                if (httpStatusCode == 502 && !isGoogleVideoError && isCs3Source &&
+                    mode5TriedUrlRef[0] != curSession.selectedSource.url
+                ) {
+                    // Clean CS3 pass-through (mode 0) skips header probing; when the server returns
+                    // an HTTP 200 HTML block page converted to 502, run one header-ladder + CF
+                    // session-cookie recovery pass (mode 5) before failing over or showing an error.
+                    mode5TriedUrlRef[0] = curSession.selectedSource.url
+                    DisguisedHlsMediaInterceptor.clearHostCache()
+                    pendingEngineResumePosRef[0] =
+                        maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    formatFallbackMode = 5
+                    playerError = null
+                    isBuffering = true
+                    return
+                }
                 if (isNonPlayablePayload) {
                     val resumeAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
                     val switched = if (isTvLayout) {
@@ -1389,11 +1408,12 @@ fun PlayerScreen(
                 val isCapsOrDecoder = KestrelDecoderCompat.isCapabilitiesOrDecoderError(error)
                 val isLocalOrSingle = KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url) ||
                     curSession.links.streams.size <= 1
-                val isGoogleVideoError = KestrelHeaderSanitizer.isGoogleVideoUrl(curSession.selectedSource.url)
-                val isCs3Source = VideoInterceptorRegistry.isCloudStreamProvider(curSession.selectedSource.providerId)
-                if (httpStatusCode == 403 && !isGoogleVideoError && isCs3Source && latestFormatFallbackMode == 0) {
-                    // Clean CloudStream pass-through received 403 -> try ONE header-ladder recovery
-                    // pass (mode 5) before resetting Cloudflare cooldowns or failing over.
+                if (httpStatusCode == 403 && !isGoogleVideoError && isCs3Source &&
+                    mode5TriedUrlRef[0] != curSession.selectedSource.url
+                ) {
+                    // Clean CloudStream pass-through (or header-stripped retry mode) received 403 ->
+                    // try ONE header-ladder + CF-cookie recovery pass (mode 5) before failing over.
+                    mode5TriedUrlRef[0] = curSession.selectedSource.url
                     DisguisedHlsMediaInterceptor.clearHostCache()
                     pendingEngineResumePosRef[0] =
                         maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])

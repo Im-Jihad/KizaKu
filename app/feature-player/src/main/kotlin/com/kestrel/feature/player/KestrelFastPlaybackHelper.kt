@@ -52,8 +52,7 @@ import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 object KestrelFastPlaybackHelper {
-    const val DEFAULT_USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    const val DEFAULT_USER_AGENT = KestrelHeaderSanitizer.CHROME_DESKTOP_UA
 
     const val HEADER_MEDIA_STREAM = "X-Kestrel-Media-Stream"
 
@@ -72,35 +71,24 @@ object KestrelFastPlaybackHelper {
         }
     )
 
-    /**
-     * In-memory OkHttp [Request.tag] marking player media requests so we NEVER leak a private
-     * wire header like `X-Kestrel-Media-Stream: 1` to streaming CDNs / Cloudflare Workers.
-     */
-    object MediaStreamMarker
+    private val cs3CleanClientCache: MutableMap<Long, OkHttpClient> = Collections.synchronizedMap(
+        object : LinkedHashMap<Long, OkHttpClient>(MAX_PLUGIN_CLIENTS, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, OkHttpClient>?): Boolean =
+                size > MAX_PLUGIN_CLIENTS
+        }
+    )
 
     /**
-     * In-memory OkHttp [Request.tag] marking initial CloudStream `CS3IPlayer`-parity requests:
-     * skip header-mutation probing and hostStrategyCache so plugins receive exact upstream headers.
-     */
-    object Cs3CleanPlaybackMarker
-
-    private val sharedMediaDispatcher = Dispatcher().apply {
-        maxRequests = 48
-        maxRequestsPerHost = 12
-    }
-
-    private val sharedMediaPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
-
-    /**
-     * Marks initial media requests with an IN-MEMORY OkHttp tag (never sent on the wire!) and
-     * strips any legacy `X-Kestrel-Media-Stream` header so strict CDNs never reject with 403/404.
-     * Forces `Accept-Encoding: identity` so `Content-Length` / `206` ranges stay intact.
+     * Marks initial media requests with the shared zero-leak [KestrelGlobalInterceptors.MediaStreamMarker]
+     * tag (never sent on the wire!) and strips any legacy `X-Kestrel-Media-Stream` header so strict
+     * CDNs never reject with 403/404. Forces `Accept-Encoding: identity` so `Content-Length` / `206`
+     * ranges stay intact.
      */
     private val mediaIdentityEncodingInterceptor = Interceptor { chain ->
         val req = chain.request().newBuilder()
             .removeHeader(HEADER_MEDIA_STREAM)
             .header("Accept-Encoding", "identity")
-            .tag(MediaStreamMarker::class.java, MediaStreamMarker)
+            .tag(KestrelGlobalInterceptors.MediaStreamMarker::class.java, KestrelGlobalInterceptors.MediaStreamMarker)
             .build()
         chain.proceed(req)
     }
@@ -173,18 +161,30 @@ object KestrelFastPlaybackHelper {
         }
     }
 
+    private val sharedMediaDispatcher = Dispatcher().apply {
+        maxRequests = 48
+        maxRequestsPerHost = 12
+    }
+
+    private val sharedMediaPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+
     private fun buildHttp1ResetRetryInterceptor(http1Client: OkHttpClient): Interceptor = Interceptor { chain ->
         val req = chain.request()
         try {
             chain.proceed(req)
         } catch (io: IOException) {
             if (chain.call().isCanceled() || !isRetryableStreamReset(io)) throw io
-            val retryReq = req.newBuilder()
+            val retryBuilder = req.newBuilder()
                 .removeHeader(HEADER_MEDIA_STREAM)
                 .header("Accept-Encoding", "identity")
-                .tag(MediaStreamMarker::class.java, MediaStreamMarker)
-                .build()
-            val retryCall = http1Client.newCall(retryReq)
+                .tag(KestrelGlobalInterceptors.MediaStreamMarker::class.java, KestrelGlobalInterceptors.MediaStreamMarker)
+            req.tag(DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker::class.java)?.let { clean ->
+                retryBuilder.tag(DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker::class.java, clean)
+            }
+            req.tag(KestrelGlobalInterceptors.ExplicitCookieHeader::class.java)?.let { cookie ->
+                retryBuilder.tag(KestrelGlobalInterceptors.ExplicitCookieHeader::class.java, cookie)
+            }
+            val retryCall = http1Client.newCall(retryBuilder.build())
             if (chain.call().isCanceled()) {
                 retryCall.cancel()
                 throw io
@@ -211,16 +211,20 @@ object KestrelFastPlaybackHelper {
 
         builder.interceptors().removeAll {
             it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                it === KestrelGlobalInterceptors.preserveCookieHeaderInterceptor ||
                 it === KestrelGlobalInterceptors.cloudflareBypass ||
                 it === DisguisedHlsMediaInterceptor ||
                 it === mediaIdentityEncodingInterceptor
         }
         builder.networkInterceptors().removeAll {
-            it === redirectHeaderSanitizerNetworkInterceptor
+            it === redirectHeaderSanitizerNetworkInterceptor ||
+                it === KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor
         }
         builder.addInterceptor(mediaIdentityEncodingInterceptor)
+        builder.addInterceptor(KestrelGlobalInterceptors.preserveCookieHeaderInterceptor)
         builder.addInterceptor(DisguisedHlsMediaInterceptor)
         builder.addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
+        builder.addNetworkInterceptor(KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor)
         builder.addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
         return builder.build()
     }
@@ -287,7 +291,7 @@ object KestrelFastPlaybackHelper {
         val req = chain.request().newBuilder()
             .removeHeader(HEADER_MEDIA_STREAM)
             .header("Accept-Encoding", "identity")
-            .tag(MediaStreamMarker::class.java, MediaStreamMarker)
+            .tag(KestrelGlobalInterceptors.MediaStreamMarker::class.java, KestrelGlobalInterceptors.MediaStreamMarker)
             .tag(DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker::class.java, DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker)
             .build()
         chain.proceed(req)
@@ -297,75 +301,92 @@ object KestrelFastPlaybackHelper {
         effectiveBase: OkHttpClient,
         pluginInterceptor: Interceptor?
     ): OkHttpClient {
-        // Exact official CloudStream CS3IPlayer.kt:801-843 parity:
-        // start from CloudStream's live app.baseClient (cookies, SSL, DNS), attach the
-        // Cs3CleanPlaybackMarker at index 0 BEFORE DisguisedHlsMediaInterceptor so plugin
-        // headers/Referer/Origin/User-Agent/Cookie are NEVER mutated, and omit headless
-        // Cloudflare WebView stalls mid-playback while retaining HTTP/1.1 reset recovery.
-        val http1Base = effectiveBase.newBuilder()
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .dispatcher(sharedMediaDispatcher)
-            .connectionPool(sharedMediaPool)
-            .retryOnConnectionFailure(true)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .apply {
-                interceptors().removeAll {
-                    it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
-                        it === KestrelGlobalInterceptors.cloudflareBypass ||
-                        it === DisguisedHlsMediaInterceptor ||
-                        it === mediaIdentityEncodingInterceptor ||
-                        it === cs3CleanMarkerInterceptor
+        val cacheKey = (System.identityHashCode(effectiveBase).toLong() shl 32) or
+            (System.identityHashCode(pluginInterceptor).toLong() and 0xFFFF_FFFFL)
+        cs3CleanClientCache[cacheKey]?.let { return it }
+        synchronized(this) {
+            cs3CleanClientCache[cacheKey]?.let { return it }
+            // Exact official CloudStream CS3IPlayer.kt:801-843 parity:
+            // start from CloudStream's live app.baseClient (cookies, SSL, DNS), attach the
+            // Cs3CleanPlaybackMarker BEFORE DisguisedHlsMediaInterceptor so plugin
+            // headers/Referer/Origin/User-Agent/Cookie are NEVER mutated, merge Cookie headers
+            // across BridgeInterceptor, and omit headless Cloudflare WebView stalls mid-playback
+            // while retaining HTTP/1.1 reset recovery.
+            val http1Base = effectiveBase.newBuilder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .dispatcher(sharedMediaDispatcher)
+                .connectionPool(sharedMediaPool)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .apply {
+                    interceptors().removeAll {
+                        it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                            it === KestrelGlobalInterceptors.preserveCookieHeaderInterceptor ||
+                            it === KestrelGlobalInterceptors.cloudflareBypass ||
+                            it === DisguisedHlsMediaInterceptor ||
+                            it === mediaIdentityEncodingInterceptor ||
+                            it === cs3CleanMarkerInterceptor
+                    }
+                    networkInterceptors().removeAll {
+                        it === redirectHeaderSanitizerNetworkInterceptor ||
+                            it === KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor
+                    }
+                    interceptors().add(0, cs3CleanMarkerInterceptor)
+                    interceptors().add(1, KestrelGlobalInterceptors.preserveCookieHeaderInterceptor)
+                    addInterceptor(DisguisedHlsMediaInterceptor)
+                    addNetworkInterceptor(KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor)
+                    addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
                 }
-                networkInterceptors().removeAll {
-                    it === redirectHeaderSanitizerNetworkInterceptor
-                }
-                interceptors().add(0, cs3CleanMarkerInterceptor)
-                addInterceptor(DisguisedHlsMediaInterceptor)
-                addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
+                .build()
+            val http1Client = if (pluginInterceptor != null) {
+                VideoInterceptorRegistry.wrapWithInterceptor(http1Base, pluginInterceptor)
+            } else {
+                http1Base
             }
-            .build()
-        val http1Client = if (pluginInterceptor != null) {
-            VideoInterceptorRegistry.wrapWithInterceptor(http1Base, pluginInterceptor)
-        } else {
-            http1Base
-        }
-        val mainBase = effectiveBase.newBuilder()
-            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .dispatcher(sharedMediaDispatcher)
-            .connectionPool(sharedMediaPool)
-            .retryOnConnectionFailure(true)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .apply {
-                interceptors().removeAll {
-                    it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
-                        it === KestrelGlobalInterceptors.cloudflareBypass ||
-                        it === DisguisedHlsMediaInterceptor ||
-                        it === mediaIdentityEncodingInterceptor ||
-                        it === cs3CleanMarkerInterceptor
+            val mainBase = effectiveBase.newBuilder()
+                .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+                .dispatcher(sharedMediaDispatcher)
+                .connectionPool(sharedMediaPool)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .apply {
+                    interceptors().removeAll {
+                        it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                            it === KestrelGlobalInterceptors.preserveCookieHeaderInterceptor ||
+                            it === KestrelGlobalInterceptors.cloudflareBypass ||
+                            it === DisguisedHlsMediaInterceptor ||
+                            it === mediaIdentityEncodingInterceptor ||
+                            it === cs3CleanMarkerInterceptor
+                    }
+                    networkInterceptors().removeAll {
+                        it === redirectHeaderSanitizerNetworkInterceptor ||
+                            it === KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor
+                    }
+                    interceptors().add(0, cs3CleanMarkerInterceptor)
+                    interceptors().add(1, KestrelGlobalInterceptors.preserveCookieHeaderInterceptor)
+                    addInterceptor(DisguisedHlsMediaInterceptor)
+                    addInterceptor(buildHttp1ResetRetryInterceptor(http1Client))
+                    addNetworkInterceptor(KestrelGlobalInterceptors.mergeCookieHeaderNetworkInterceptor)
+                    addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
                 }
-                networkInterceptors().removeAll {
-                    it === redirectHeaderSanitizerNetworkInterceptor
-                }
-                interceptors().add(0, cs3CleanMarkerInterceptor)
-                addInterceptor(DisguisedHlsMediaInterceptor)
-                addInterceptor(buildHttp1ResetRetryInterceptor(http1Client))
-                addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
+                .build()
+            val built = if (pluginInterceptor != null) {
+                VideoInterceptorRegistry.wrapWithInterceptor(mainBase, pluginInterceptor)
+            } else {
+                mainBase
             }
-            .build()
-        return if (pluginInterceptor != null) {
-            VideoInterceptorRegistry.wrapWithInterceptor(mainBase, pluginInterceptor)
-        } else {
-            mainBase
+            cs3CleanClientCache[cacheKey] = built
+            return built
         }
     }
 
@@ -407,7 +428,7 @@ object KestrelFastPlaybackHelper {
             ?: if (isGoogleVideo) {
                 KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(source.url)
             } else {
-                DEFAULT_USER_AGENT
+                KestrelHeaderSanitizer.cloudStreamUserAgent
             }
         val requestHeaders = rawHeaders.filterKeys { k ->
             val lk = k.lowercase(Locale.US)
@@ -453,7 +474,7 @@ object KestrelFastPlaybackHelper {
             ?: if (isGoogleVideo) {
                 KestrelHeaderSanitizer.resolveGoogleVideoUserAgent(audioUrl)
             } else {
-                DEFAULT_USER_AGENT
+                KestrelHeaderSanitizer.cloudStreamUserAgent
             }
         val requestHeaders = prepared.filterKeys { k ->
             val lk = k.lowercase(Locale.US)
@@ -736,6 +757,7 @@ object KestrelFastPlaybackHelper {
 
     fun clearPluginClientCache() {
         pluginClientCache.clear()
+        cs3CleanClientCache.clear()
     }
 }
 
