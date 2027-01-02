@@ -2,6 +2,11 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
+## [0.10.1] - 2027-01-02
+
+### Fixed
+- **Android TV Onboarding Fix** — Disabled the phone-only 5-page setup onboarding overlay on Android TV so TV users launch straight into the TV interface.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added

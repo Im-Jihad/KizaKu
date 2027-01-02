@@ -269,10 +269,15 @@ class MainActivity : com.hikari.app.MainActivity() {
                     val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
                     val onboardingCompleted by appPreferences.onboardingCompleted.collectAsState(initial = true)
                     var onboardingHoldingOverlay by remember { mutableStateOf(false) }
-                    LaunchedEffect(onboardingCompleted) {
-                        if (!onboardingCompleted) onboardingHoldingOverlay = true
+                    LaunchedEffect(onboardingCompleted, isTvLayout) {
+                        if (isTvLayout) {
+                            onboardingHoldingOverlay = false
+                        } else if (!onboardingCompleted) {
+                            onboardingHoldingOverlay = true
+                        }
                     }
-                    val showingOnboarding = !onboardingCompleted || onboardingHoldingOverlay
+                    // Phone-only onboarding: never show on Android TV layouts.
+                    val showingOnboarding = !isTvLayout && (!onboardingCompleted || onboardingHoldingOverlay)
                     LaunchedEffect(showingOnboarding) {
                         if (!showingOnboarding) onboardingLightBars = null
                     }
