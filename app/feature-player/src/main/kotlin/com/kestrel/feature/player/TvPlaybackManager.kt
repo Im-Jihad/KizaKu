@@ -478,7 +478,7 @@ class TvPlaybackManager(
                 !((isGoogleVideo || isStrictSigned) && (lk == "referer" || lk == "origin"))
         }
 
-        dataSourceFactory.updateRequestConfig(userAgent, requestHeaders, source.id, source.url)
+        dataSourceFactory.updateRequestConfig(userAgent, requestHeaders, source.id, source.url, source.providerId)
         serverManager.recordPlaybackStart(source)
 
         val mediaItemBuilder = MediaItem.Builder()
@@ -718,7 +718,8 @@ class TvPlaybackManager(
             val userAgent: String,
             val headers: Map<String, String>,
             val sourceId: String? = null,
-            val sourceUrl: String? = null
+            val sourceUrl: String? = null,
+            val providerId: String? = null
         )
 
         @Volatile
@@ -728,22 +729,44 @@ class TvPlaybackManager(
             userAgent: String,
             headers: Map<String, String>,
             sourceId: String? = null,
-            sourceUrl: String? = null
+            sourceUrl: String? = null,
+            providerId: String? = null
         ) {
-            config = RequestConfig(userAgent, headers.toMap(), sourceId, sourceUrl)
+            config = RequestConfig(userAgent, headers.toMap(), sourceId, sourceUrl, providerId)
         }
 
         override fun createDataSource(): DataSource {
             val snapshot = config
-            val effectiveClient = KestrelFastPlaybackHelper.buildResilientPlayerHttpClient(
-                baseClient = okHttpClient,
-                sourceId = snapshot.sourceId,
-                sourceUrl = snapshot.sourceUrl
-            )
-            val httpFactory = OkHttpDataSource.Factory(effectiveClient)
-                .setUserAgent(snapshot.userAgent)
-                .setDefaultRequestProperties(snapshot.headers)
-            return DefaultDataSource.Factory(appContext, httpFactory).createDataSource()
+            val effectiveClient = if (com.kestrel.core.network.VideoInterceptorRegistry.isCloudStreamProvider(snapshot.providerId)) {
+                val mergedHeaders = if (snapshot.headers.keys.any { it.equals("user-agent", ignoreCase = true) }) {
+                    snapshot.headers
+                } else {
+                    snapshot.headers + ("User-Agent" to snapshot.userAgent)
+                }
+                KestrelFastPlaybackHelper.createDataSourceFactoryForSource(
+                    baseClient = okHttpClient,
+                    source = StreamSource(
+                        id = snapshot.sourceId.orEmpty(),
+                        providerId = snapshot.providerId.orEmpty(),
+                        providerName = "",
+                        extractorName = "",
+                        url = snapshot.sourceUrl.orEmpty(),
+                        headers = mergedHeaders
+                    ),
+                    useCleanCs3PassThrough = true
+                ).createDataSource()
+            } else {
+                val client = KestrelFastPlaybackHelper.buildResilientPlayerHttpClient(
+                    baseClient = okHttpClient,
+                    sourceId = snapshot.sourceId,
+                    sourceUrl = snapshot.sourceUrl
+                )
+                OkHttpDataSource.Factory(client)
+                    .setUserAgent(snapshot.userAgent)
+                    .setDefaultRequestProperties(snapshot.headers)
+                    .createDataSource()
+            }
+            return DefaultDataSource.Factory(appContext) { effectiveClient }.createDataSource()
         }
     }
 

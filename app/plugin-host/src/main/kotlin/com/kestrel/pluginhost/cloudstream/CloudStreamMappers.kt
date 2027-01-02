@@ -228,21 +228,27 @@ internal object CloudStreamMappers {
             rawHeaders = decodedHeaders,
             rawReferer = decodedReferer
         )
-        // Enrich missing hotlink headers (Fastream, StreamRuby, VidHide, StreamWish, FileMoon,
-        // Lulu, Dood, MixDrop, etc.) just like Hikari, without overriding explicit plugin headers
-        // or re-adding headers onto strictly headerless signed cloud storage URLs.
+        // Match official CloudStream CS3IPlayer.kt:830-842: preserve the plugin's exact Referer,
+        // headers, and User-Agent verbatim (only sanitizing non-ASCII homoglyphs & hop-by-hop
+        // headers, and stripping Referer/Origin on strictly headerless signed cloud storage).
         val enrichedHeaders = LinkedHashMap<String, String>(patched.headers)
         val wasStrippedByPatch = patched.referer == null &&
             decodedReferer != null &&
             patched.headers.keys.none { it.equals("Referer", true) }
-        if (!wasStrippedByPatch) {
-            HikariEmbedAndFallbackResolver.enrichHotlinkHeaders(patched.url, enrichedHeaders)
+        val isStrictSigned = KestrelHeaderSanitizer.isStrictlyHeaderlessSignedUrl(patched.url)
+        if (isStrictSigned) {
+            enrichedHeaders.keys.removeAll { it.equals("Referer", true) || it.equals("Origin", true) }
         }
-        val finalReferer = patched.referer?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() }
-            ?: if (!wasStrippedByPatch) {
-                enrichedHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+        val finalReferer = if (isStrictSigned || wasStrippedByPatch) {
+            null
+        } else {
+            patched.referer?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() }
+                ?: enrichedHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
                     ?.let(KestrelHeaderSanitizer::sanitizeValue)?.takeIf { it.isNotBlank() }
-            } else null
+        }
+        if (finalReferer != null && enrichedHeaders.keys.none { it.equals("Referer", true) }) {
+            enrichedHeaders["Referer"] = finalReferer
+        }
         // Check URL hints even when link.type == ExtractorLinkType.VIDEO (the default in
         // CloudStream's newExtractorLink), and keep ambiguous/extension-less links as OTHER
         // so ExoPlayer + DisguisedHlsMediaInterceptor auto-sniff HLS/DASH/MP4/MKV/TS cleanly.

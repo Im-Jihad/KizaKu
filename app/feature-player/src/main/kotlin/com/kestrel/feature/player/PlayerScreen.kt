@@ -872,6 +872,7 @@ fun PlayerScreen(
             1, 3 -> MimeTypes.APPLICATION_M3U8
             2 -> null
             4 -> null
+            5 -> inferStreamMime(src)
             else -> inferStreamMime(src)
         }
         // Decouple external HTTP subtitle fetching from ExoPlayer MediaSource preparation so a slow,
@@ -1221,14 +1222,17 @@ fun PlayerScreen(
                 val httpErr = causeChain.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 if (httpErr != null) {
                     val statusMsg = httpErr.responseMessage?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-                    return if (httpErr.responseCode == 429) {
-                        "HTTP 429 Rate limited by server. Wait briefly or switch servers (${error.errorCodeName})"
-                    } else {
-                        KestrelHeaderSanitizer.redactSecrets("HTTP ${httpErr.responseCode}$statusMsg (${error.errorCodeName})")
+                    return when (httpErr.responseCode) {
+                        403 -> "HTTP 403 Forbidden — Server rejected headers or expired token (${error.errorCodeName})"
+                        404 -> "HTTP 404 Not Found — Video link removed or expired (${error.errorCodeName})"
+                        415 -> "Server returned a ZIP/archive file instead of a video stream (${error.errorCodeName})"
+                        429 -> "HTTP 429 Rate limited by server. Wait briefly or switch servers (${error.errorCodeName})"
+                        502 -> "Server returned an HTML block/error page instead of video (${error.errorCodeName})"
+                        else -> KestrelHeaderSanitizer.redactSecrets("HTTP ${httpErr.responseCode}$statusMsg (${error.errorCodeName})")
                     }
                 }
                 if (causeChain.any { it is UnrecognizedInputFormatException }) {
-                    return "Unsupported stream format (${error.errorCodeName})"
+                    return "Unsupported stream format — container may be HTML/ZIP or mislabeled (${error.errorCodeName})"
                 }
                 val specificCause = causeChain.drop(1).firstNotNullOfOrNull { c ->
                     c.message?.takeIf { it.isNotBlank() && !it.equals("Source error", ignoreCase = true) }
@@ -1353,8 +1357,8 @@ fun PlayerScreen(
                         }
                     }
                 }
-                val isHtmlInsteadOfStream = httpStatusCode == 502
-                if (isHtmlInsteadOfStream) {
+                val isNonPlayablePayload = httpStatusCode == 502 || httpStatusCode == 415
+                if (isNonPlayablePayload) {
                     val resumeAt = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
                     val switched = if (isTvLayout) {
                         viewModel.tryNextHealthyStreamSourceForTv(resumeAt, fromAutoFailover = true)
@@ -1367,7 +1371,11 @@ fun PlayerScreen(
                         return
                     }
                     isBuffering = false
-                    playerError = "Server returned an HTML block/error page instead of a playable stream. Try another server or Bypass Cloudflare."
+                    playerError = if (httpStatusCode == 415) {
+                        "Server returned a ZIP archive instead of a playable video stream. Try another server."
+                    } else {
+                        "Server returned an HTML block/error page instead of a playable stream. Try another server or Bypass Cloudflare."
+                    }
                     return
                 }
                 val isSubtitleCause = generateSequence<Throwable>(error) { it.cause }
@@ -1382,7 +1390,17 @@ fun PlayerScreen(
                 val isLocalOrSingle = KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url) ||
                     curSession.links.streams.size <= 1
                 val isGoogleVideoError = KestrelHeaderSanitizer.isGoogleVideoUrl(curSession.selectedSource.url)
-                if (httpStatusCode == 403 && !isGoogleVideoError && cf403RetriedUrlRef[0] != curSession.selectedSource.url) {
+                val isCs3Source = VideoInterceptorRegistry.isCloudStreamProvider(curSession.selectedSource.providerId)
+                if (httpStatusCode == 403 && !isGoogleVideoError && isCs3Source && latestFormatFallbackMode == 0) {
+                    // Clean CloudStream pass-through received 403 -> try ONE header-ladder recovery
+                    // pass (mode 5) before resetting Cloudflare cooldowns or failing over.
+                    DisguisedHlsMediaInterceptor.clearHostCache()
+                    pendingEngineResumePosRef[0] =
+                        maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), lastGoodPositionRef[0])
+                    formatFallbackMode = 5
+                    playerError = null
+                    isBuffering = true
+                } else if (httpStatusCode == 403 && !isGoogleVideoError && cf403RetriedUrlRef[0] != curSession.selectedSource.url) {
                     // Reset Cloudflare cooldowns and soft-reload this server once WITHOUT tearing
                     // down ExoPlayer / MediaCodec / SurfaceView (prevents black screen flashes).
                     cf403RetriedUrlRef[0] = curSession.selectedSource.url

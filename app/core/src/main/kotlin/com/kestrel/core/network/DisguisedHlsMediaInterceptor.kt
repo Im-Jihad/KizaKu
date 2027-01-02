@@ -158,20 +158,25 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             urlStr.contains("/ajax/", ignoreCase = true) ||
             pathOnly.endsWith(".json")
 
-        val canProbeHeaders = !isApiLike && (isExplicitMediaRequest || hasRange || isSignedCloud || isRealMediaExt)
+        // True CS3IPlayer pass-through: NEVER mutate plugin Referer/Origin/User-Agent/Cookie,
+        // NEVER read/write hostStrategyCache, and NEVER run the 10-strategy probe loop.
+        val canProbeHeaders = !isCs3CleanPassThrough && !isApiLike &&
+            (isExplicitMediaRequest || hasRange || isSignedCloud || isRealMediaExt)
         val cacheKey = strategyCacheKey(hostLower, originalReq)
         val isMultiTenantCdn = KestrelHeaderSanitizer.isSharedMultiTenantCdnHost(hostLower)
 
-        val cachedStrategy = if (canProbeHeaders && !isStrictSigned && !isCs3CleanPassThrough) hostStrategyCache[cacheKey] else null
+        val cachedStrategy = if (canProbeHeaders && !isStrictSigned) hostStrategyCache[cacheKey] else null
         val startStrategy = when {
             isCs3CleanPassThrough -> HeaderStrategy.ORIGINAL
             isStrictSigned -> HeaderStrategy.UA_ONLY
             cachedStrategy != null -> cachedStrategy
             else -> HeaderStrategy.ORIGINAL
         }
-        val needsCustomSanitize = originalReq.header("Connection") != null ||
-            originalReq.header("Keep-Alive") != null ||
-            originalReq.header("Accept-Encoding")?.let { !it.equals("identity", ignoreCase = true) } == true
+        val needsCustomSanitize = !isCs3CleanPassThrough && (
+            originalReq.header("Connection") != null ||
+                originalReq.header("Keep-Alive") != null ||
+                originalReq.header("Accept-Encoding")?.let { !it.equals("identity", ignoreCase = true) } == true
+            )
 
         val initialReq = if (canProbeHeaders && (
                 startStrategy != HeaderStrategy.ORIGINAL ||
@@ -189,7 +194,11 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         // Retry HTTP 416 Range Not Satisfiable once without Range header.
         if (response.code == 416 && !initialReq.header("Range").isNullOrBlank() && !chain.call().isCanceled()) {
             response.close()
-            val noRangeReq = applyStrategy(originalReq, startStrategy, stripRange = true)
+            val noRangeReq = if (isCs3CleanPassThrough) {
+                originalReq.newBuilder().removeHeader("Range").build()
+            } else {
+                applyStrategy(originalReq, startStrategy, stripRange = true)
+            }
             response = proceedWithProbeFlag(chain, noRangeReq, markProbe = canProbeHeaders)
         }
 
@@ -252,9 +261,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             val missingCookie = cookieHdr.isNotBlank() && initialReq.header("Cookie") != cookieHdr
             val mismatchedUa = !solvedUa.isNullOrBlank() && initialReq.header("User-Agent") != solvedUa
             if (missingCookie || mismatchedUa) {
+                val mergedCookie = mergeCookieHeaders(initialReq.header("Cookie"), cookieHdr)
                 val cfSessionReq = initialReq.newBuilder().apply {
                     if (!solvedUa.isNullOrBlank()) header("User-Agent", KestrelHeaderSanitizer.sanitizeValue(solvedUa))
-                    if (cookieHdr.isNotBlank()) header("Cookie", KestrelHeaderSanitizer.sanitizeValue(cookieHdr))
+                    if (mergedCookie.isNotBlank()) header("Cookie", KestrelHeaderSanitizer.sanitizeValue(mergedCookie))
                 }.build()
                 val cfSessionResp = runCatching {
                     proceedWithProbeFlag(chain, cfSessionReq, markProbe = true)
@@ -430,6 +440,32 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             return response
         }
 
+        val isZipDeclared = rawContentType.contains("application/zip") ||
+            rawContentType.contains("application/x-zip") ||
+            rawContentType.contains("application/x-rar") ||
+            rawContentType.contains("application/x-7z-compressed")
+        if (isExplicitMediaRequest && isZipDeclared) {
+            KestrelCrashAndLogcatManager.logDiagnostic(
+                component = "MediaHTTP",
+                provider = hostLower,
+                operation = "sniff",
+                status = "ARCHIVE_INSTEAD_OF_MEDIA",
+                details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)} ct=$rawContentType"
+            )
+            response.close()
+            return response.newBuilder()
+                .code(415)
+                .message("Stream URL returned an archive instead of video")
+                .removeHeader("Content-Encoding")
+                .removeHeader("Content-Range")
+                .header("Content-Type", "text/plain; charset=utf-8")
+                .body(
+                    "Server returned a downloadable archive ($rawContentType) instead of a playable video stream. Try another server."
+                        .toResponseBody(TEXT_PLAIN_MIME)
+                )
+                .build()
+        }
+
         val isMpegUrlDeclared = rawContentType.contains("mpegurl")
         val isVideoMp2tDeclared = rawContentType.contains("mp2t")
         val isStandardSegmentExt = pathOnly.endsWith(".mp4") ||
@@ -493,6 +529,28 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
 
             val sample = buffered.clone().readByteArray(available.toLong())
+
+            if (isExplicitMediaRequest && looksLikeZipArchive(sample)) {
+                KestrelCrashAndLogcatManager.logDiagnostic(
+                    component = "MediaHTTP",
+                    provider = hostLower,
+                    operation = "sniff",
+                    status = "ZIP_MAGIC_INSTEAD_OF_MEDIA",
+                    details = "url=${KestrelHeaderSanitizer.redactUrl(urlStr)} declaredCt=$rawContentType"
+                )
+                response.close()
+                return response.newBuilder()
+                    .code(415)
+                    .message("Stream URL returned a ZIP archive instead of video")
+                    .removeHeader("Content-Encoding")
+                    .removeHeader("Content-Range")
+                    .header("Content-Type", "text/plain; charset=utf-8")
+                    .body(
+                        "Server returned a ZIP archive instead of a playable video stream. Try another server."
+                            .toResponseBody(TEXT_PLAIN_MIME)
+                    )
+                    .build()
+            }
 
             // Never feed an HTTP 200 HTML block/error/challenge page into ExoPlayer regardless of
             // declared Content-Type (text/html, octet-stream, text/plain, blank, mpegurl, or spoofed video/*).
@@ -930,6 +988,33 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
         }
         return builder.build()
+    }
+
+    private fun mergeCookieHeaders(existing: String?, extra: String?): String {
+        val map = LinkedHashMap<String, String>()
+        fun absorb(raw: String?) {
+            if (raw.isNullOrBlank()) return
+            raw.split(';').forEach { part ->
+                val trimmed = part.trim()
+                val idx = trimmed.indexOf('=')
+                if (idx > 0) {
+                    val k = trimmed.substring(0, idx).trim()
+                    val v = trimmed.substring(idx + 1).trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+                }
+            }
+        }
+        absorb(existing)
+        absorb(extra)
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun looksLikeZipArchive(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        return bytes[0] == 0x50.toByte() &&
+            bytes[1] == 0x4B.toByte() &&
+            bytes[2] == 0x03.toByte() &&
+            bytes[3] == 0x04.toByte()
     }
 
     private fun looksLikeHtmlDocument(bytes: ByteArray): Boolean {

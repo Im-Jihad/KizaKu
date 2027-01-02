@@ -199,11 +199,20 @@ class CloudStreamAdapter(
             }.getOrNull()
             if (fromLinkSource != null) return fromLinkSource
 
-            // 3. Finally check registered ExtractorApi instances (e.g. GDFlix, Vidstack, MegaCloud).
+            // 3. Finally check registered ExtractorApi instances (e.g. GDFlix, Vidstack, MegaCloud),
+            // including display labels like "GDFlix [FAST CLOUD]" or "SRuby • Multi-Audio".
+            val linkSrcLow = link.source.trim().lowercase()
+            val linkNameLow = link.name.trim().lowercase()
             val match = runCatching {
-                extractorApis.firstOrNull { ext ->
-                    ext.name.equals(link.source, ignoreCase = true) ||
-                        ext.name.equals(link.name, ignoreCase = true)
+                val list = extractorApis.toList()
+                list.lastOrNull { ext ->
+                    val en = ext.name.trim().lowercase()
+                    en.isNotEmpty() && (en == linkSrcLow || en == linkNameLow)
+                } ?: list.lastOrNull { ext ->
+                    val en = ext.name.trim().lowercase()
+                    en.length >= 3 &&
+                        (ext.sourcePlugin == api.sourcePlugin) &&
+                        (linkSrcLow.startsWith(en) || linkNameLow.startsWith(en))
                 }
             }.getOrNull() ?: return null
             return runCatching {
@@ -484,11 +493,10 @@ class CloudStreamAdapter(
                             subtitleCallback = subCb,
                             callback = linkCb
                         )
-                        // Hikari parity: retry once when a plugin exits empty quickly (cold cookie/session init).
+                        // Only retry when zero streams/embeds were emitted quickly (cold cookie/session init);
+                        // never re-run loadLinks when the plugin already delivered servers (prevents 429s).
                         val elapsed = System.currentTimeMillis() - startMs
-                        if ((loadLinksReturned != true || (collectedStreams.isEmpty() && pendingEmbedPages.isEmpty())) &&
-                            elapsed < 15_000L
-                        ) {
+                        if (collectedStreams.isEmpty() && pendingEmbedPages.isEmpty() && elapsed < 15_000L) {
                             loadLinksReturned = api.loadLinks(
                                 data = safeData,
                                 isCasting = false,

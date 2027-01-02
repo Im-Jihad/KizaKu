@@ -51,7 +51,10 @@ open class CloudStreamApp : Application() {
     }
 
     companion object {
-        private const val BROWSER_UA = KestrelHeaderSanitizer.CHROME_DESKTOP_UA
+        private val BROWSER_UA: String = runCatching {
+            val cls = Class.forName("com.lagradost.cloudstream3.MainAPIKt")
+            cls.getField("USER_AGENT").get(null) as? String
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: KestrelHeaderSanitizer.CHROME_DESKTOP_UA
 
         @Volatile
         private var _context: WeakReference<Context>? = null
@@ -213,7 +216,39 @@ open class CloudStreamApp : Application() {
                                 maxRequests = 128
                                 maxRequestsPerHost = 24
                             }
-                            val builder = KestrelNetShieldRuntime.applyNetShield(client.newBuilder())
+                            val isInsecureClient = getterName == "getInsecureApp"
+                            val baseBuilder = if (isInsecureClient) {
+                                // Match official CloudStream MainActivity.kt: insecureApp uses ignoreSSL = true
+                                // so plugins talking to mirrors with expired/self-signed certs do not fail.
+                                client.newBuilder().apply {
+                                    runCatching {
+                                        val trustAll = arrayOf<javax.net.ssl.TrustManager>(
+                                            object : javax.net.ssl.X509TrustManager {
+                                                override fun checkClientTrusted(
+                                                    chain: Array<out java.security.cert.X509Certificate>?,
+                                                    authType: String?
+                                                ) = Unit
+                                                override fun checkServerTrusted(
+                                                    chain: Array<out java.security.cert.X509Certificate>?,
+                                                    authType: String?
+                                                ) = Unit
+                                                override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> =
+                                                    emptyArray()
+                                            }
+                                        )
+                                        val sslContext = javax.net.ssl.SSLContext.getInstance("TLS")
+                                        sslContext.init(null, trustAll, java.security.SecureRandom())
+                                        sslSocketFactory(
+                                            sslContext.socketFactory,
+                                            trustAll[0] as javax.net.ssl.X509TrustManager
+                                        )
+                                        hostnameVerifier { _, _ -> true }
+                                    }
+                                }
+                            } else {
+                                KestrelNetShieldRuntime.applyNetShield(client.newBuilder())
+                            }
+                            val builder = baseBuilder
                                 .dispatcher(csDispatcher)
                                 .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
                                 .dns(KestrelDohDns)

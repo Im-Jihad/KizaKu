@@ -283,37 +283,105 @@ object KestrelFastPlaybackHelper {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+    private val cs3CleanMarkerInterceptor = Interceptor { chain ->
+        val req = chain.request().newBuilder()
+            .removeHeader(HEADER_MEDIA_STREAM)
+            .header("Accept-Encoding", "identity")
+            .tag(MediaStreamMarker::class.java, MediaStreamMarker)
+            .tag(DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker::class.java, DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker)
+            .build()
+        chain.proceed(req)
+    }
+
+    private fun buildCs3CleanStreamingClient(
+        effectiveBase: OkHttpClient,
+        pluginInterceptor: Interceptor?
+    ): OkHttpClient {
+        // Exact official CloudStream CS3IPlayer.kt:801-843 parity:
+        // start from CloudStream's live app.baseClient (cookies, SSL, DNS), attach the
+        // Cs3CleanPlaybackMarker at index 0 BEFORE DisguisedHlsMediaInterceptor so plugin
+        // headers/Referer/Origin/User-Agent/Cookie are NEVER mutated, and omit headless
+        // Cloudflare WebView stalls mid-playback while retaining HTTP/1.1 reset recovery.
+        val http1Base = effectiveBase.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .dispatcher(sharedMediaDispatcher)
+            .connectionPool(sharedMediaPool)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .apply {
+                interceptors().removeAll {
+                    it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                        it === KestrelGlobalInterceptors.cloudflareBypass ||
+                        it === DisguisedHlsMediaInterceptor ||
+                        it === mediaIdentityEncodingInterceptor ||
+                        it === cs3CleanMarkerInterceptor
+                }
+                networkInterceptors().removeAll {
+                    it === redirectHeaderSanitizerNetworkInterceptor
+                }
+                interceptors().add(0, cs3CleanMarkerInterceptor)
+                addInterceptor(DisguisedHlsMediaInterceptor)
+                addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
+            }
+            .build()
+        val http1Client = if (pluginInterceptor != null) {
+            VideoInterceptorRegistry.wrapWithInterceptor(http1Base, pluginInterceptor)
+        } else {
+            http1Base
+        }
+        val mainBase = effectiveBase.newBuilder()
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .dispatcher(sharedMediaDispatcher)
+            .connectionPool(sharedMediaPool)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .apply {
+                interceptors().removeAll {
+                    it === KestrelGlobalInterceptors.acceptEncodingSanitizer ||
+                        it === KestrelGlobalInterceptors.cloudflareBypass ||
+                        it === DisguisedHlsMediaInterceptor ||
+                        it === mediaIdentityEncodingInterceptor ||
+                        it === cs3CleanMarkerInterceptor
+                }
+                networkInterceptors().removeAll {
+                    it === redirectHeaderSanitizerNetworkInterceptor
+                }
+                interceptors().add(0, cs3CleanMarkerInterceptor)
+                addInterceptor(DisguisedHlsMediaInterceptor)
+                addInterceptor(buildHttp1ResetRetryInterceptor(http1Client))
+                addNetworkInterceptor(redirectHeaderSanitizerNetworkInterceptor)
+            }
+            .build()
+        return if (pluginInterceptor != null) {
+            VideoInterceptorRegistry.wrapWithInterceptor(mainBase, pluginInterceptor)
+        } else {
+            mainBase
+        }
+    }
+
     fun createDataSourceFactoryForSource(
         baseClient: OkHttpClient,
         source: StreamSource,
         stripRefererAndOrigin: Boolean = false,
         useCleanCs3PassThrough: Boolean = false
     ): OkHttpDataSource.Factory {
-        val isCs3 = source.providerId.startsWith("cs3:", ignoreCase = true) ||
-            source.providerId.contains("cloudstream", ignoreCase = true)
+        val isCs3 = VideoInterceptorRegistry.isCloudStreamProvider(source.providerId)
         val effectiveBase = resolveEffectiveBaseClient(baseClient, isCs3)
         val pluginInterceptor = VideoInterceptorRegistry.find(source.id, source.url)
-        val rawPlayerClient = if (isCs3 && effectiveBase !== baseClient) {
-            val baseBuilt = buildBaseStreamingClient(effectiveBase, listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            if (pluginInterceptor != null) VideoInterceptorRegistry.wrapWithInterceptor(baseBuilt, pluginInterceptor) else baseBuilt
+        val playerClient = if (useCleanCs3PassThrough && isCs3) {
+            buildCs3CleanStreamingClient(effectiveBase, pluginInterceptor)
         } else {
             buildResilientPlayerHttpClient(effectiveBase, source.id, source.url)
-        }
-        val playerClient = if (useCleanCs3PassThrough && isCs3) {
-            // Exact CloudStream CS3IPlayer parity: tag request so DisguisedHlsMediaInterceptor
-            // leaves plugin Referer/Origin/User-Agent untouched & skips hostStrategyCache.
-            rawPlayerClient.newBuilder()
-                .addInterceptor { chain ->
-                    chain.proceed(
-                        chain.request().newBuilder()
-                            .removeHeader(HEADER_MEDIA_STREAM)
-                            .tag(DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker::class.java, DisguisedHlsMediaInterceptor.Cs3CleanPlaybackMarker)
-                            .build()
-                    )
-                }
-                .build()
-        } else {
-            rawPlayerClient
         }
         val rawHeaders = KestrelHeaderSanitizer.sanitizeMap(source.headers).apply {
             if (!stripRefererAndOrigin) {
@@ -497,6 +565,7 @@ object KestrelFastPlaybackHelper {
         }
         val hlsExtractorFactory = DefaultHlsExtractorFactory(hlsTsFlags, true)
         val isLocal = KestrelDecoderCompat.isLocalSource(patchedSource.url)
+        val isCs3Source = VideoInterceptorRegistry.isCloudStreamProvider(patchedSource.providerId)
         val videoSource: MediaSource = if (isLocal) {
             val localDs = DefaultDataSource.Factory(context)
             when (mimeType) {
@@ -526,10 +595,12 @@ object KestrelFastPlaybackHelper {
                     .setAllowChunklessPreparation(allowChunklessPreparation)
                     .setLoadErrorHandlingPolicy(errorPolicy)
                     .createMediaSource(mediaItem)
+                forceFallbackMode == 0 && isCs3Source ->
+                    // Match official CloudStream CS3IPlayer.kt:1437/1503 exactly for all CS3 links.
+                    DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                        .setLoadErrorHandlingPolicy(errorPolicy)
+                        .createMediaSource(mediaItem)
                 mimeType == MimeTypes.APPLICATION_M3U8 || mimeType == MimeTypes.APPLICATION_MPD ->
-                    // Match official CloudStream CS3IPlayer.kt:1437/1503: route HLS/DASH through
-                    // DefaultMediaSourceFactory with explicit MimeType so container sniffing and
-                    // redirects behave identically to CloudStream.
                     DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                         .setLoadErrorHandlingPolicy(errorPolicy)
                         .createMediaSource(mediaItem)
@@ -678,7 +749,7 @@ internal fun kestrelFastLoadErrorPolicy(): LoadErrorHandlingPolicy =
                 .firstOrNull()
             if (httpErr != null) {
                 when (httpErr.responseCode) {
-                    403, 404, 410, 502 -> return C.TIME_UNSET
+                    403, 404, 410, 415, 502 -> return C.TIME_UNSET
                     429 -> {
                         if (loadErrorInfo.errorCount > 2) return C.TIME_UNSET
                         val retryAfterSec = httpErr.headerFields.entries

@@ -64,9 +64,11 @@ object HikariEmbedAndFallbackResolver {
         "streamvid", "lulustream", "wish", "vidhide", "vidstream", "vidara",
         "hsxcon", "hsx", "byse"
     )
-    private val HUBCLOUD_HINTS = listOf("hubcloud", "hubcdn", "hubdrive", "hubstream", "hubcloud.php", "vcloud.")
-    private val GDFLIX_HINTS = listOf("gdflix.", "gdlink.", "goflix.", "fastdl")
+    private val HUBCLOUD_HINTS = listOf("hubcloud", "hubdrive", "hubstream", "vcloud.")
+    private val GDFLIX_HINTS = listOf("gdflix.", "gdlink.", "goflix.")
     private val MIXDROP_HINTS = listOf("mixdrop", "mxdrop", "mdy.", "mxcontent")
+    private val ARCHIVE_EXT = listOf(".zip", ".rar", ".7z", ".tar", ".gz")
+    private const val MAX_EMBED_HTML_BYTES = 2L * 1024L * 1024L
 
     private val embedCache = ConcurrentHashMap<String, Pair<Long, List<StreamSource>>>()
     private const val EMBED_CACHE_TTL_MS = 3 * 60_000L
@@ -192,16 +194,76 @@ object HikariEmbedAndFallbackResolver {
 
     fun isHubCloudLink(url: String): Boolean {
         val h = hostOf(url) ?: return false
-        if (HUBCLOUD_HINTS.none { h.contains(it) || url.contains(it, ignoreCase = true) }) return false
         val path = pathOf(url)
-        return VIDEO_EXT.none { path.endsWith(it) }
+        if (VIDEO_EXT.any { path.endsWith(it) } || ARCHIVE_EXT.any { path.endsWith(it) } || "/api/file/" in path) {
+            return false
+        }
+        if (path.contains("hubcloud.php") && (h.contains("hubcdn.") || HUBCLOUD_HINTS.any { h.contains(it) })) {
+            return true
+        }
+        if (h.startsWith("gpdl.") || h.contains(".workers.dev") || h.contains("r2.dev") || h.contains("r2.cloudflarestorage.com")) {
+            return false
+        }
+        return HUBCLOUD_HINTS.any { h.contains(it) }
     }
 
     fun isGdFlixLink(url: String): Boolean {
-        val lower = url.lowercase(Locale.US)
-        if (GDFLIX_HINTS.none { lower.contains(it) }) return false
+        val h = hostOf(url) ?: return false
+        if (GDFLIX_HINTS.none { h.contains(it) }) return false
         val path = pathOf(url)
-        return VIDEO_EXT.none { path.endsWith(it) }
+        if (VIDEO_EXT.any { path.endsWith(it) } || ARCHIVE_EXT.any { path.endsWith(it) } || "/api/file/" in path) {
+            return false
+        }
+        return true
+    }
+
+    private suspend fun fetchHtmlIfNotBinary(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        referer: String? = null
+    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val reqBuilder = okhttp3.Request.Builder().url(url).get()
+            var hasUa = false
+            headers.forEach { (k, v) ->
+                val cleanK = KestrelHeaderSanitizer.sanitizeName(k)
+                val cleanV = KestrelHeaderSanitizer.sanitizeValue(v)
+                if (cleanK.isNotEmpty() && cleanV.isNotEmpty()) {
+                    if (cleanK.equals("user-agent", ignoreCase = true)) hasUa = true
+                    reqBuilder.header(cleanK, cleanV)
+                }
+            }
+            if (!hasUa) {
+                reqBuilder.header("User-Agent", KestrelHeaderSanitizer.CHROME_DESKTOP_UA)
+            }
+            if (!referer.isNullOrBlank() && headers.keys.none { it.equals("referer", ignoreCase = true) }) {
+                val cleanRef = KestrelHeaderSanitizer.sanitizeValue(referer)
+                if (cleanRef.isNotBlank()) reqBuilder.header("Referer", cleanRef)
+            }
+            app.baseClient.newCall(reqBuilder.build()).execute().use { r ->
+                val ct = r.header("Content-Type").orEmpty().lowercase(Locale.US)
+                if (ct.startsWith("video/") ||
+                    ct.startsWith("audio/") ||
+                    ct.contains("application/octet-stream") ||
+                    ct.contains("application/zip") ||
+                    ct.contains("application/x-zip") ||
+                    ct.contains("application/x-rar") ||
+                    ct.contains("application/x-7z") ||
+                    ct.contains("mpegurl") ||
+                    ct.contains("dash+xml")
+                ) {
+                    return@use null
+                }
+                val contentLen = r.header("Content-Length")?.toLongOrNull() ?: -1L
+                if (contentLen > MAX_EMBED_HTML_BYTES) {
+                    return@use null
+                }
+                val src = r.body?.source() ?: return@use null
+                src.request(MAX_EMBED_HTML_BYTES + 1L)
+                val available = minOf(src.buffer.size, MAX_EMBED_HTML_BYTES)
+                src.buffer.readUtf8(available)
+            }
+        }.getOrNull()
     }
 
     fun isMixDropPage(url: String): Boolean {
@@ -300,9 +362,7 @@ object HikariEmbedAndFallbackResolver {
             }
         }
 
-        val html = runCatching {
-            app.get(clean, referer = clean).text
-        }.getOrNull().orEmpty()
+        val html = fetchHtmlIfNotBinary(clean, referer = clean).orEmpty()
         if (html.isBlank()) return emptyList<StreamSource>() to emptyList()
 
         val embeds = collectEmbedUrls(html, clean).take(12)
@@ -402,7 +462,7 @@ object HikariEmbedAndFallbackResolver {
         }
 
         val html = try {
-            app.get(clean, referer = pageUrl).text
+            fetchHtmlIfNotBinary(clean, referer = pageUrl)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -425,7 +485,7 @@ object HikariEmbedAndFallbackResolver {
             put("Accept-Language", "en-US,en;q=0.9")
             if (!referer.isNullOrBlank()) put("Referer", referer)
         }
-        val first = runCatching { app.get(url, headers = headers).text }.getOrNull() ?: return emptyList()
+        val first = fetchHtmlIfNotBinary(url, headers = headers) ?: return emptyList()
         val base = originOf(url).orEmpty()
 
         val hops = LinkedHashSet<String>()
@@ -486,14 +546,14 @@ object HikariEmbedAndFallbackResolver {
         for (h in hops.take(2)) {
             val nextUrl = absolutize(decodeHtmlEntities(h), base) ?: continue
             if (nextUrl == url) continue
-            val body = runCatching { app.get(nextUrl, referer = url, headers = headers).text }.getOrNull() ?: continue
+            val body = fetchHtmlIfNotBinary(nextUrl, headers = headers, referer = url) ?: continue
             collectFromHtml(body)
             if (candidates.isEmpty()) {
                 Regex("""id=["']download["'][^>]*href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                     .findAll(body).forEach { m ->
                         val secondHop = absolutize(decodeHtmlEntities(m.groupValues[1]), base) ?: return@forEach
-                        runCatching { app.get(secondHop, referer = nextUrl, headers = headers).text }
-                            .getOrNull()?.let(::collectFromHtml)
+                        fetchHtmlIfNotBinary(secondHop, headers = headers, referer = nextUrl)
+                            ?.let(::collectFromHtml)
                     }
             }
         }
@@ -528,7 +588,7 @@ object HikariEmbedAndFallbackResolver {
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Referer" to (referer ?: "${originOf(url).orEmpty()}/")
         )
-        val html = runCatching { app.get(url, headers = headers).text }.getOrNull() ?: return emptyList()
+        val html = fetchHtmlIfNotBinary(url, headers = headers) ?: return emptyList()
         val base = originOf(url).orEmpty()
         val doc = runCatching { Jsoup.parse(html, url) }.getOrNull() ?: return emptyList()
         val out = mutableListOf<StreamSource>()
@@ -578,7 +638,16 @@ object HikariEmbedAndFallbackResolver {
             }
             if (out.size >= 10) break
         }
-        return out.distinctBy { it.url }
+        return out.distinctBy { it.url }.sortedBy { src ->
+            val low = src.url.lowercase(Locale.US)
+            when {
+                "pixeldrain." in low -> 0
+                "cloudpaglu." in low -> 1
+                VIDEO_EXT.any { pathOf(low).endsWith(it) } -> 2
+                "workers.dev" in low -> 4
+                else -> 3
+            }
+        }
     }
 
     private suspend fun resolveMixDrop(
@@ -595,7 +664,7 @@ object HikariEmbedAndFallbackResolver {
             val r = origin?.let { "$it/" } ?: referer
             if (!r.isNullOrBlank()) put("Referer", r)
         }
-        val html = runCatching { app.get(url, headers = headers).text }.getOrNull() ?: return emptyList()
+        val html = fetchHtmlIfNotBinary(url, headers = headers) ?: return emptyList()
         val unpacked = unpackAndUnescape(html)
         val urls = LinkedHashSet<String>()
         Regex("""MDCore\.wurl\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -793,12 +862,14 @@ object HikariEmbedAndFallbackResolver {
     private fun isCloudFileCandidate(url: String): Boolean {
         val l = url.lowercase(Locale.US)
         if (!l.startsWith("http")) return false
+        val path = l.substringBefore('?').substringBefore('#')
+        if (ARCHIVE_EXT.any { path.endsWith(it) }) return false
         return l.contains("pixeldrain") || l.contains("r2.cloudflarestorage.com") ||
             l.contains("r2.dev") || l.contains("workers.dev") ||
             l.contains("hubcdn") || l.contains("cloudpaglu") ||
             l.contains("googleusercontent") || l.contains("fsl") ||
             l.contains("amazonaws") || l.contains("googlevideo") ||
-            l.contains("mxcontent") || VIDEO_EXT.any { l.substringBefore('?').endsWith(it) }
+            l.contains("mxcontent") || VIDEO_EXT.any { path.endsWith(it) }
     }
 
     private fun normalizePixeldrain(url: String): String {

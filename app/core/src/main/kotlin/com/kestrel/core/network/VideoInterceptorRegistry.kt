@@ -28,6 +28,28 @@ object VideoInterceptorRegistry {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Interceptor>?): Boolean =
             size > MAX_ENTRIES
     }
+    private val cloudStreamProviderIds: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+
+    fun registerCloudStreamProvider(providerId: String?) {
+        providerId?.trim()?.takeIf { it.isNotEmpty() }?.let { cloudStreamProviderIds.add(it) }
+    }
+
+    fun unregisterCloudStreamProvider(providerId: String?) {
+        providerId?.trim()?.takeIf { it.isNotEmpty() }?.let { cloudStreamProviderIds.remove(it) }
+    }
+
+    fun unregisterCloudStreamProvidersByPlugin(pluginId: String?) {
+        val prefix = pluginId?.trim()?.takeIf { it.isNotEmpty() }?.let { "$it:" } ?: return
+        cloudStreamProviderIds.removeAll { it.startsWith(prefix) }
+    }
+
+    fun isCloudStreamProvider(providerId: String?): Boolean {
+        val id = providerId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return id in cloudStreamProviderIds ||
+            id.startsWith("cs3:", ignoreCase = true) ||
+            id.contains("cloudstream", ignoreCase = true)
+    }
 
     fun register(sourceId: String?, url: String?, interceptor: Interceptor) {
         synchronized(lock) {

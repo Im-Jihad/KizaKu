@@ -93,6 +93,16 @@ class KestrelCloudflareAutoBypass(
         val challengeCt = firstResp.header("Content-Type").orEmpty().ifBlank { "text/html; charset=utf-8" }
         val challengeRay = firstResp.header("cf-ray").orEmpty()
         val challengePreviewBytes = runCatching { firstResp.peekBody(65_536L).bytes() }.getOrDefault(ByteArray(0))
+        val previewLower = runCatching {
+            String(challengePreviewBytes, 0, minOf(challengePreviewBytes.size, 16_384), Charsets.UTF_8)
+                .lowercase(Locale.US)
+        }.getOrDefault("")
+        // Do not stall for 12s in a headless WebView on interactive Turnstile widgets that require
+        // a visible browser dialog (e.g. plugin CfWebViewDialog / user action).
+        if (isInteractiveChallengeHtml(previewLower)) {
+            challengeFailedFlag.set(true)
+            return firstResp
+        }
         val now = System.currentTimeMillis()
         val cooldownEnd = hostCooldownUntilMs[host] ?: 0L
         if (now < cooldownEnd && !isExplicitCfMitigated) {
@@ -122,13 +132,17 @@ class KestrelCloudflareAutoBypass(
                 )
         ) {
             firstResp.close()
+            val explicitUa = firstReq.header("User-Agent")?.takeIf { it.isNotBlank() }
+            val solvedHostUa = cookieJar.getUserAgentForHost(url)
+                ?: cookieJar.getUserAgentForHost("https://$preBaseDomain/")
             val retryUa = KestrelHeaderSanitizer.sanitizeUserAgent(
-                cookieJar.getUserAgentForHost(url) ?: cookieJar.getUserAgentForHost("https://$preBaseDomain/"),
-                KestrelHeaderSanitizer.CHROME_MOBILE_UA
+                solvedHostUa ?: explicitUa,
+                KestrelHeaderSanitizer.CHROME_DESKTOP_UA
             )
+            val mergedCookies = mergeCookieHeaders(firstReq.header("Cookie"), preCookies)
             val quickRetry = firstReq.newBuilder()
                 .header("User-Agent", retryUa)
-                .header("Cookie", KestrelHeaderSanitizer.sanitizeValue(preCookies))
+                .header("Cookie", KestrelHeaderSanitizer.sanitizeValue(mergedCookies))
                 .build()
             val quickResp = chain.proceed(quickRetry)
             if (!isChallengeResponse(quickResp)) {
@@ -189,17 +203,19 @@ class KestrelCloudflareAutoBypass(
                 .build()
         }
 
+        val explicitUa = firstReq.header("User-Agent")?.takeIf { it.isNotBlank() }
         val resolvedUa = KestrelHeaderSanitizer.sanitizeUserAgent(
-            cookieJar.getUserAgentForHost(url),
-            KestrelHeaderSanitizer.CHROME_MOBILE_UA
+            cookieJar.getUserAgentForHost(url) ?: explicitUa,
+            KestrelHeaderSanitizer.CHROME_DESKTOP_UA
         )
         val retryCookies = runCatching {
             CookieManager.getInstance().getCookie(url).orEmpty()
         }.getOrDefault("")
         val retryBuilder = firstReq.newBuilder()
             .header("User-Agent", resolvedUa)
-        if (retryCookies.isNotBlank()) {
-            retryBuilder.header("Cookie", KestrelHeaderSanitizer.sanitizeValue(retryCookies))
+        val mergedRetryCookies = mergeCookieHeaders(firstReq.header("Cookie"), retryCookies)
+        if (mergedRetryCookies.isNotBlank()) {
+            retryBuilder.header("Cookie", KestrelHeaderSanitizer.sanitizeValue(mergedRetryCookies))
         }
         val retryResp = chain.proceed(retryBuilder.build())
         if (retryResp.code == 403 || retryResp.code == 503) {
@@ -245,6 +261,34 @@ class KestrelCloudflareAutoBypass(
         }
         val pathOnly = lower.substringBefore('?').substringBefore('#')
         return STATIC_MEDIA_EXTS.any { pathOnly.endsWith(it) }
+    }
+
+    private fun isInteractiveChallengeHtml(previewLower: String): Boolean {
+        if (previewLower.isBlank()) return false
+        return "cf-turnstile" in previewLower ||
+            "challenges.cloudflare.com/turnstile" in previewLower ||
+            "turnstile/v0/" in previewLower ||
+            "g-recaptcha" in previewLower ||
+            "h-captcha" in previewLower
+    }
+
+    private fun mergeCookieHeaders(existing: String?, extra: String?): String {
+        val map = LinkedHashMap<String, String>()
+        fun absorb(raw: String?) {
+            if (raw.isNullOrBlank()) return
+            raw.split(';').forEach { part ->
+                val trimmed = part.trim()
+                val idx = trimmed.indexOf('=')
+                if (idx > 0) {
+                    val k = trimmed.substring(0, idx).trim()
+                    val v = trimmed.substring(idx + 1).trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+                }
+            }
+        }
+        absorb(existing)
+        absorb(extra)
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private fun isChallengeResponse(response: Response): Boolean {

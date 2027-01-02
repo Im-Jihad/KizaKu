@@ -237,7 +237,10 @@ class Cs3PluginLoader @Inject constructor(
                         )
                     }
 
-                    adapters.forEach { adapterRegistry.register(it) }
+                    adapters.forEach {
+                        com.kestrel.core.network.VideoInterceptorRegistry.registerCloudStreamProvider(it.providerId)
+                        adapterRegistry.register(it)
+                    }
                     loadedByPluginId[plugin.id] = LoadedPluginRecord(
                         pluginId = plugin.id,
                         filePath = file.absolutePath,
@@ -593,7 +596,11 @@ class Cs3PluginLoader @Inject constructor(
         val record = loadedByPluginId.remove(pluginId)
         _configurablePluginIds.update { it - pluginId }
         adapterRegistry.unregisterByPlugin(pluginId)
+        com.kestrel.core.network.VideoInterceptorRegistry.unregisterCloudStreamProvidersByPlugin(pluginId)
         if (record != null) {
+            record.providers.forEach {
+                com.kestrel.core.network.VideoInterceptorRegistry.unregisterCloudStreamProvider(it.providerId)
+            }
             PluginManager.plugins.remove(record.filePath)
             runCatching { record.instance.beforeUnload() }
             runCatching { APIHolder.allProviders.removeAll { it.sourcePlugin == record.filePath } }
